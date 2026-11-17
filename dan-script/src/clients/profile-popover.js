@@ -4,7 +4,7 @@ import {
 } from "../auth/auth-error-handler.js";
 import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 import { RouterModule } from "../routers.js";
-import { TableModule } from "../tables/tables.js";
+import { ActivityToday } from "../tables/activity-today.js";
 import { AppUtils } from "../utils/utils.js";
 
 const ProfilePopoverModule = (() => {
@@ -116,7 +116,7 @@ const ProfilePopoverModule = (() => {
       $firstGroup.removeClass("element-hidden");
     }
 
-    TableModule.addClientHours(clientName);
+    ActivityToday.addClientHours(clientName);
   }
 
   async function openClientSheet(clientName) {
@@ -170,8 +170,10 @@ const ProfilePopoverModule = (() => {
     }
   }
 
-  function openAsanaModal(url) {
-    if (!url) {return;}
+  function openAsanaModal(url, clientName = "") {
+    if (!url) {
+      return;
+    }
 
     let parsedUrl;
 
@@ -234,6 +236,20 @@ const ProfilePopoverModule = (() => {
             Close
           </button>
 
+          ${
+            clientName
+              ? `
+                <button
+                  type="button"
+                  class="btn btn-primary btn-asana-add-hours"
+                >
+                  <i class="pe-7s-plus me-1"></i>
+                  Add Hours
+                </button>
+              `
+              : ""
+          }
+
           <a
             href="${AppUtils.escapeHtml(parsedUrl.href)}"
             target="_blank"
@@ -266,6 +282,33 @@ const ProfilePopoverModule = (() => {
             .find(".asana-day-chevron")
             .toggleClass("is-expanded", !isExpanded);
         });
+
+        if (clientName) {
+          $modal
+            .on(`click${ns}`, ".btn-asana-add-hours", function (event) {
+              event.preventDefault();
+              event.stopPropagation();
+
+              const modalEl = $modal[0];
+
+              if (!modalEl) {
+                return;
+              }
+
+              const openAddHours = () => {
+                if (clientName) {
+                  ActivityToday.addClientHours(clientName);
+                }
+              };
+
+              // Listen before requesting the modal to close.
+              modalEl.addEventListener("hidden.bs.modal", openAddHours, {
+                once: true,
+              });
+
+              AppUtils.closeModal("#app-modal");
+            });
+        }
 
         loadAsanaComments(parsedUrl.href, $modal);
       },

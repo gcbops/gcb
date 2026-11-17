@@ -2,6 +2,7 @@ import { DataTableModule } from "../components/data-table";
 import { ChartModule } from "../components/charts";
 import { AppUtils } from "../utils/utils";
 import { GcbAuthModule } from "../auth/auth";
+import { AuthorizationUIModule } from "../auth/authorization-ui";
 
 const performanceOverviewPage = (() => {
   let initialized = false;
@@ -11,6 +12,8 @@ const performanceOverviewPage = (() => {
   const TABLE_TITLE = "Yearly Performance";
   const CACHE_KEY = "performanceOverview";
 
+  let isAdmin = false;
+
   function init() {
     if (initialized) {
       return;
@@ -18,9 +21,30 @@ const performanceOverviewPage = (() => {
 
     initialized = true;
 
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
     bindEvents();
+    loadData();
+  }
+
+  function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    ChartModule.loadAdminMonthlyTargetChart();
+  }
+
+  function loadMemberData() {
     loadPerformanceOverview();
-    loadMonthlyPerformanceChart();
+    ChartModule.loadMonthlyTargetChart();
   }
 
   function destroy() {
@@ -80,79 +104,6 @@ const performanceOverviewPage = (() => {
         error?.message || "Unable to load performance data.",
       );
     }
-  }
-
-  async function loadMonthlyPerformanceChart(log = false, refresh = false) {
-    try {
-      const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        "performanceMonthlyChart",
-        "getCurrentYearTargetChartData",
-        [sessionId, signature],
-        (data) => {
-          if (!Array.isArray(data)) {
-            renderMonthlyPerformanceChart([]);
-            return;
-          }
-
-          if (log) {
-            console.log("[PerformanceOverview] Monthly chart data:", data);
-          }
-
-          renderMonthlyPerformanceChart(data);
-        },
-        log,
-        refresh,
-      );
-    } catch (error) {
-      console.error(
-        "[PerformanceOverview] Failed to load monthly chart:",
-        error,
-      );
-
-      renderMonthlyPerformanceChart([]);
-    }
-  }
-
-  function renderMonthlyPerformanceChart(data) {
-    const container = document.getElementById("performance-monthly-chart");
-
-    if (!container) {
-      return;
-    }
-
-    if (!data.length) {
-      container.innerHTML = `
-      <div class="text-center text-muted py-5">
-        No monthly hours data available.
-      </div>
-    `;
-
-      return;
-    }
-
-    container.innerHTML = "";
-
-    const canvas = document.createElement("canvas");
-
-    canvas.id = "performance-monthly-hours-chart";
-
-    container.appendChild(canvas);
-
-    const ctx = canvas.getContext("2d");
-
-    if (!ctx) {
-      return;
-    }
-
-    const existing = Chart.getChart(canvas);
-
-    if (existing) {
-      existing.destroy();
-    }
-
-    ChartModule.drawMonthlyTargetChart(ctx, "performance_monthly_hours", data);
   }
 
   function renderPerformanceOverview(data, log = false, refresh = false) {

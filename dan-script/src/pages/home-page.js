@@ -10,6 +10,16 @@ import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 
 const HomePage = (() => {
   let initialized = false;
+  let isAdmin = false;
+
+  const DAILY_CHART_OPTIONS = {
+    showAxes: false,
+    showGrid: false,
+    showPoints: false,
+    showTooltip: false,
+    showLegend: false,
+    showLabel: false,
+  };
 
   function init() {
     if (initialized) {
@@ -18,50 +28,73 @@ const HomePage = (() => {
 
     initialized = true;
 
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
     loadData();
     bindEvents();
   }
 
   function loadData() {
-
-    if (AuthorizationUIModule.canAccessRequirement({ role: "admin" })) {
-      HourSummary.loadAdminHoursSummary("#hours-summary");
-      ChartModule.loadAdminMonthlyChart();
-      ChartModule.loadAdminMonthlyComparisonChart();
-
-    } else {
-      HourSummary.loadHoursSummary("#hours-summary");
-      ChartModule.loadChart("monthly");
-      ChartModule.loadPrevYearCombinedChart();
-      
-      PerformanceMetrics.loadPerformanceSummary(
-        "current-performance-summary",
-        "current-paid-growth",
-        "current",
-      );
-
-      PerformanceMetrics.loadPerformanceSummary(
-        "previous-performance-summary",
-        "previous-paid-growth",
-        "previous",
-      );
-
-      HourSummary.loadTodayChargedHours();
-      ChartModule.loadChart("daily", false, false, false, false, {
-        showAxes: false,
-        showGrid: false,
-        showPoints: false,
-        showTooltip: false,
-        showLegend: false,
-        showLabel: false,
-      });
-      clientRankings.renderTopPaidClients();
-      ProjectRankings.renderTopProjects();
-
-      ClientDataService.renderActivePaidOwedClients();
+    if (isAdmin) {
+      loadAdminData();
+      return;
     }
 
-    
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    HourSummary.loadAdminHoursSummary("#hours-summary");
+    HourSummary.loadAdminTodayChargedHours();
+
+    ChartModule.loadAdminMonthlyChart();
+    ChartModule.loadAdminMonthlyComparisonChart();
+    loadDailyChart();
+
+    PerformanceMetrics.loadAdminPerformanceSummary(
+      "current-performance-summary",
+      "current-paid-growth",
+      "current",
+    );
+
+    PerformanceMetrics.loadAdminPerformanceSummary(
+      "previous-performance-summary",
+      "previous-paid-growth",
+      "previous",
+    );
+
+    clientRankings.renderAdminRankings();
+    ProjectRankings.renderAdminTopProjects();
+
+    ClientDataService.renderAdminActivePaidOwedClients();
+  }
+
+  function loadMemberData() {
+    HourSummary.loadHoursSummary("#hours-summary");
+    HourSummary.loadTodayChargedHours();
+
+    ChartModule.loadChart("monthly");
+    ChartModule.loadPrevYearCombinedChart();
+    loadDailyChart();
+
+    PerformanceMetrics.loadPerformanceSummary(
+      "current-performance-summary",
+      "current-paid-growth",
+      "current",
+    );
+
+    PerformanceMetrics.loadPerformanceSummary(
+      "previous-performance-summary",
+      "previous-paid-growth",
+      "previous",
+    );
+
+    clientRankings.renderTopPaidClients();
+    ProjectRankings.renderTopProjects();
+
+    ClientDataService.renderActivePaidOwedClients();
   }
 
   function bindEvents() {
@@ -75,8 +108,13 @@ const HomePage = (() => {
 
     initialized = false;
 
-    TableFilterService.destroy("categoryDtFilter");
     document.removeEventListener("click", handleClientDetailsClick);
+    TableFilterService.destroy("categoryDtFilter");
+    ClientDataService.destroy?.();
+    clientRankings.destroy?.();
+    ProjectRankings.destroy?.();
+    PerformanceMetrics.destroy?.();
+    HourSummary.destroy?.();
   }
 
   function handleClientDetailsClick(event) {
@@ -95,7 +133,21 @@ const HomePage = (() => {
     ProfilePopoverModule.openClientDetails(clientName);
   }
 
-  return { init, destroy };
+  function loadDailyChart() {
+    ChartModule.loadChart(
+      "daily",
+      false,
+      false,
+      false,
+      false,
+      DAILY_CHART_OPTIONS,
+    );
+  }
+
+  return {
+    init,
+    destroy,
+  };
 })();
 
 export { HomePage };

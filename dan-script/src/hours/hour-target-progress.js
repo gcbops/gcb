@@ -2,7 +2,6 @@ import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
-import { ChartModule } from "../components/charts.js";
 import { AppUtils } from "../utils/utils.js";
 
 const HourTargetProgress = (() => {
@@ -220,98 +219,8 @@ const HourTargetProgress = (() => {
     }
   }
 
-  async function loadTargetChart(
-    cacheKey = "targetChart",
-    functionName = "getCurrentYearTargetChartData",
-    debug = false,
-    reset = false,
-  ) {
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        cacheKey,
-        functionName,
-        [sessionId, signature],
-        (data) => {
-          if (!Array.isArray(data)) {
-            AppUtils.showError("⚠️ Invalid target chart data.");
-            return;
-          }
-
-          if (debug) {
-            console.log("[HourTargetProgress] chart data:", data);
-          }
-
-          renderTargetChart(data);
-        },
-        debug,
-        reset,
-      );
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      AppUtils.showError(error?.message || "Failed to load target chart data.");
-    }
-  }
-
-  function renderTargetChart(data) {
-    const container = document.getElementById("chart-monthly-targets");
-
-    if (!container) {
-      console.warn(
-        "[HourTargetProgress] Chart container not found:",
-        "chart-monthly-targets",
-      );
-      return;
-    }
-
-    /*
-     * No monthly data.
-     */
-    if (!data.length) {
-      container.innerHTML = `
-        <div class="text-center text-muted py-5">
-          No monthly hours data available.
-        </div>
-      `;
-      return;
-    }
-
-    /*
-     * Remove loader.
-     */
-    container.innerHTML = "";
-
-    const canvas = document.createElement("canvas");
-
-    canvas.id = "monthly-target-hours-chart";
-
-    container.appendChild(canvas);
-
-    const ctx = canvas.getContext("2d");
-
-    if (!ctx) {
-      return;
-    }
-
-    /*
-     * Destroy an existing chart if one exists.
-     */
-    const existing = Chart.getChart(canvas);
-
-    if (existing) {
-      existing.destroy();
-    }
-
-    ChartModule.drawMonthlyTargetChart(ctx, "monthly_target_hours", data);
-  }
-
   return {
     loadTargetProgress,
-    loadTargetChart,
   };
 })();
 

@@ -103,7 +103,7 @@ const clientActivityPage = (() => {
     ClientDataService.renderClientDataByStatus(
       "Client Tracker - Today",
       "Activity Today",
-      "Activity Today",
+      "Activity Today"
     );
 
     TableClientSelector.init();
@@ -144,6 +144,7 @@ const clientActivityPage = (() => {
 
     TableClientSelector.destroy?.();
     CustomCarousel.destroyAll();
+    ActivityToday.destroy?.();
 
     carouselInstance = null;
     bound = false;

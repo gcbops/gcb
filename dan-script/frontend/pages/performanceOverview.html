@@ -238,12 +238,46 @@
           </div>
         </div>
 
-        <div id="performance-monthly-chart" style="height:250px;">
-            <div class="bar-loader">
-              <span></span>
-              <span></span>
-              <span></span>
+        <div class="chart-loading-container">
+            <div class="chart-float-panel">
+
+                <div class="admin-chart-filters d-flex align-items-stretch gap-2 ml-md-auto me-2 mt-2" data-admin-chart="monthly_target_hours" data-required-role="admin" data-admin-chart-filters="">
+
+                    <select class="custom-select js-select2 select2-sm select2-muted admin-chart-selection">
+                        <optgroup label="Overview">
+                        <option value="overall">Overall</option>
+                        <option value="comparison">Comparison</option>
+                        </optgroup>
+
+                        <optgroup label="Manager" class="admin-manager-options">
+                        </optgroup>
+                    </select>
+
+                </div>
+
             </div>
+
+            <div
+                id="chart-monthly_target_hours-loading"
+                class="chart-loading-overlay"
+            >
+                <div class="chart-loading-content">
+
+                <div class="bar-loader">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </div>
+
+                <div class="chart-loading-text">
+                    Updating chart...
+                </div>
+
+                </div>
+            </div>
+
+            <div id="chart-monthly_target_hours" style="height:400px;"></div>
+
         </div>
 
       </div>

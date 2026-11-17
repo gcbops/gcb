@@ -53,7 +53,7 @@ const ReportsOverview = (() => {
       return;
     }
 
-    DataTableModule.hideTableOverlay(TABLE_ID);
+    DataTableModule.hideLoader(TABLE_ID);
 
     if (!Array.isArray(logs) || !logs.length) {
       DataTableModule.showEmpty(TABLE_ID, "No reports generated yet.");

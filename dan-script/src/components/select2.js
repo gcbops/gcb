@@ -57,6 +57,28 @@ const Select2Module = (() => {
     });
   }
 
+  function getSelect2VariantClasses($el) {
+    const variantClasses = [];
+
+    if ($el.hasClass("select2-sm")) {
+      variantClasses.push("select2-sm");
+    }
+
+    if ($el.hasClass("select2-muted")) {
+      variantClasses.push("select2-muted");
+    }
+
+    if ($el.hasClass("select2-faded")) {
+      variantClasses.push("select2-faded");
+    }
+
+    if ($el.hasClass("select2-dim")) {
+      variantClasses.push("select2-dim");
+    }
+
+    return variantClasses.join(" ");
+  }
+
   function init(parent, options = {}) {
     if (!isAvailable()) {
       console.warn("[Select2Module] jQuery Select2 is not available.");
@@ -91,8 +113,10 @@ const Select2Module = (() => {
         .text()
         .trim();
 
+      const variantClasses = getSelect2VariantClasses($el);
+      const isSmall = $el.hasClass("select2-sm");
+
       const selectOptions = {
-        width: "100%",
         placeholder:
           $el.data("placeholder") ||
           (isMultiple
@@ -103,8 +127,23 @@ const Select2Module = (() => {
         matcher: createPrioritizedMatcher(),
         sorter: sortResults,
 
-        selectionCssClass: $el.hasClass("select2-sm") ? "select2-sm" : "",
-        dropdownCssClass: $el.hasClass("select2-sm") ? "select2-sm" : "",
+        dropdownAutoWidth: isSmall,
+        width: isSmall ? "auto" : "100%",
+
+        selectionCssClass: variantClasses,
+        dropdownCssClass: variantClasses,
+
+        templateSelection: function (option) {
+          const $option = $(option.element || option);
+          const groupLabel = $option.closest("optgroup").attr("label") || "";
+          const optionText = ($option.text() || "").trim();
+
+          if (!groupLabel || !optionText) {
+            return optionText;
+          }
+
+          return `${groupLabel}: ${optionText}`;
+        },
 
         ...options,
       };

@@ -31,7 +31,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   
   AuthorizationUIModule.applyNavigationPermissions();
 
-  RequestWidget.init();
+  RequestWidget.init(GcbAuthModule.getGoogleSub());
 
   RouterModule.init();
 

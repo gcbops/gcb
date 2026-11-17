@@ -46,9 +46,6 @@ function getPerformanceOverview(sessionId, signature) {
      */
     const targetValues = analyticsSheet.getRange("P1:Y5").getValues();
 
-    const targetHeaders = targetValues[0];
-    const targetData = targetValues[1];
-
     const calculatedHeaders = targetValues[3];
     const calculatedData = targetValues[4];
 
@@ -399,4 +396,173 @@ function getPerformanceSummary(sessionId, signature, yearType) {
     percentages,
     paidGrowth,
   };
+}
+
+// admin
+
+function getAdminPerformanceSummary(sessionId, signature, yearType) {
+  requireAdminSession_(sessionId, signature);
+
+  if (!["current", "previous"].includes(yearType)) {
+    throw new Error("Invalid performance year type.");
+  }
+
+  const currentYear = new Date().getFullYear();
+  const selectedYear = yearType === "current" ? currentYear : currentYear - 1;
+
+  const managers = getAdminDashboardManagers_();
+
+  const totals = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    net: 0,
+    lifetimeHours: 0,
+  };
+
+  const errors = [];
+
+  const toNumber = (value) => {
+    const number = Number(String(value ?? "").replace(/,/g, ""));
+    return Number.isFinite(number) ? number : 0;
+  };
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Other Analytics");
+
+      if (!sheet) {
+        throw new Error('Missing "Other Analytics" sheet.');
+      }
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 5) return;
+
+      // A:F contains yearly performance metrics.
+      const rows = sheet.getRange(5, 1, lastRow - 4, 6).getValues();
+
+      rows.forEach((row) => {
+        const year = Number(row[0]);
+
+        if (!year) return;
+
+        const hours = toNumber(row[1]);
+        const paid = toNumber(row[2]);
+        const owed = toNumber(row[3]);
+        const net = toNumber(row[4]);
+
+        // Lifetime volume denominator.
+        totals.lifetimeHours += hours;
+
+        // Only aggregate the requested year.
+        if (year !== selectedYear) return;
+
+        totals.hours += hours;
+        totals.paid += paid;
+        totals.owed += owed;
+        totals.net += net;
+      });
+    } catch (error) {
+      console.error(
+        `[Admin Performance] Failed to read ${manager.managerId}:`,
+        error,
+      );
+
+      errors.push(manager.managerId);
+    }
+  });
+
+  const percentages = [
+    [
+      "Collection Rate",
+      totals.hours > 0 ? (totals.paid / totals.hours) * 100 : 0,
+    ],
+    [
+      "Debt Exposure Rate",
+      totals.hours > 0 ? (totals.owed / totals.hours) * 100 : 0,
+    ],
+    [
+      "Net Hours Yield",
+      totals.hours > 0 ? (totals.net / totals.hours) * 100 : 0,
+    ],
+    [
+      "% of Lifetime Vol",
+      totals.lifetimeHours > 0
+        ? (totals.hours / totals.lifetimeHours) * 100
+        : 0,
+    ],
+  ];
+
+  let paidGrowth = 0;
+
+  if (yearType === "current") {
+    const previous = getAdminPerformanceTotals_(managers, currentYear - 1);
+
+    if (previous.paid > 0) {
+      paidGrowth = (totals.paid / previous.paid - 1) * 100;
+    }
+  } else {
+    const previous = getAdminPerformanceTotals_(managers, currentYear - 2);
+
+    if (previous.paid > 0) {
+      paidGrowth = (totals.paid / previous.paid - 1) * 100;
+    }
+  }
+
+  console.log(
+    `[Admin Performance] ${selectedYear}: ${managers.length - errors.length}/${managers.length} managers loaded. Failed: ${errors.length}.`,
+  );
+
+  return {
+    year: selectedYear,
+    percentages,
+    paidGrowth,
+    errors,
+  };
+}
+
+function getAdminPerformanceTotals_(managers, targetYear) {
+  const totals = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    net: 0,
+  };
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Other Analytics");
+
+      if (!sheet) return;
+
+      const lastRow = sheet.getLastRow();
+      if (lastRow < 5) return;
+
+      const rows = sheet.getRange(5, 1, lastRow - 4, 5).getValues();
+
+      rows.forEach((row) => {
+        if (Number(row[0]) !== targetYear) return;
+
+        const number = (value) => {
+          const parsed = Number(String(value ?? "").replace(/,/g, ""));
+          return Number.isFinite(parsed) ? parsed : 0;
+        };
+
+        totals.hours += number(row[1]);
+        totals.paid += number(row[2]);
+        totals.owed += number(row[3]);
+        totals.net += number(row[4]);
+      });
+    } catch (error) {
+      console.error(
+        `[Admin Performance Growth] Failed: ${manager.managerId}`,
+        error,
+      );
+    }
+  });
+
+  return totals;
 }

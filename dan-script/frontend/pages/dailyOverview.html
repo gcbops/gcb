@@ -1,275 +1,356 @@
-<div class="row" id="daily-overview-summary">
+<div id="daily-overview-page">
 
-  <!-- HOURS TODAY -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+    <!-- =====================================================
+         1. DAILY OVERVIEW
+    ====================================================== -->
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Hours Today
+    <div class="d-flex align-items-center justify-content-between flex-wrap mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">WORKSPACE</span>
+                <span data-required-role="admin">ADMINISTRATION</span>
             </div>
 
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="today-hours">0.0</span>
-            </div>
-          </div>
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="manager">
+                Dashboard
+            </h4>
 
-          <div class="text-right">
-            <div
-              data-metric="yesterday-hours-secondary"
-              class="text-primary font-weight-bold h5 mb-0"
-            >
-              0.0
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="admin">
+                Executive Dashboard
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Your organization's activity, working hours, and performance at a glance
+                </span>
+                <span data-required-role="admin">
+                    Organization-wide activity, working hours, and performance at a glance
+                </span>
             </div>
-            <div class="text-muted font-size-xs opacity-7">
-              yesterday
-            </div>
-          </div>
         </div>
-
-        <div
-          data-metric="hours-yesterday"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          No comparison available
-        </div>
-
-      </div>
     </div>
-  </div>
 
+    <div class="row" id="daily-overview-summary">
 
-  <!-- ACTIVE CLIENTS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+        <!-- HOURS TODAY -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Active Clients
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Hours Today
+                        </span>
+                        <span class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-clock font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-end">
+                        <div class="h2 font-weight-bold text-dark mb-0">
+                            <span data-metric="today-hours">0.0</span>
+                            <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                        </div>
+
+                        <div class="text-right">
+                            <div data-metric="yesterday-hours-secondary"
+                                 class="text-primary font-weight-bold font-size-sm">
+                                0.0
+                            </div>
+                            <div class="text-muted font-size-xs">yesterday</div>
+                        </div>
+                    </div>
+
+                    <div data-metric="hours-yesterday"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        No comparison available
+                    </div>
+
+                </div>
             </div>
-
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="active-clients">0</span>
-            </div>
-          </div>
-
-          <div class="text-right">
-            <div
-              data-metric="clients-yesterday-secondary"
-              class="text-primary font-weight-bold h5 mb-0"
-            >
-              0
-            </div>
-            <div class="text-muted font-size-xs opacity-7">
-              yesterday
-            </div>
-          </div>
         </div>
 
-        <div
-          data-metric="clients-yesterday"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          No comparison available
+
+        <!-- ACTIVE CLIENTS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Active Clients
+                        </span>
+                        <span class="rounded-circle bg-success-light text-success p-2 pb-1">
+                            <i class="pe-7s-users font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-end">
+                        <div class="h2 font-weight-bold text-dark mb-0">
+                            <span data-metric="active-clients">0</span>
+                        </div>
+
+                        <div class="text-right">
+                            <div data-metric="clients-yesterday-secondary"
+                                 class="text-primary font-weight-bold font-size-sm">
+                                0
+                            </div>
+                            <div class="text-muted font-size-xs">yesterday</div>
+                        </div>
+                    </div>
+
+                    <div data-metric="clients-yesterday"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        No comparison available
+                    </div>
+
+                </div>
+            </div>
         </div>
 
-      </div>
+
+        <!-- MONTHLY HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Monthly Hours
+                        </span>
+                        <span class="rounded-circle bg-info-light text-info p-2 pb-1">
+                            <i class="pe-7s-graph1 font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-0">
+                        <span data-metric="month-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                    </div>
+
+                    <div data-metric="month-previous"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        No comparison available
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- DAILY AVERAGE -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Daily Average
+                        </span>
+                        <span class="rounded-circle bg-warning-light text-warning p-2 pb-1">
+                            <i class="pe-7s-timer font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-end">
+                        <div class="h2 font-weight-bold text-dark mb-0">
+                            <span data-metric="month-average">0.0 hrs/day</span>
+                        </div>
+
+                        <div class="text-right">
+                            <div data-metric="month-hours-secondary"
+                                 class="text-primary font-weight-bold font-size-sm">
+                                0.0
+                            </div>
+                            <div class="text-muted font-size-xs">month total</div>
+                        </div>
+                    </div>
+
+                    <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        Average hours per day this month
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- YESTERDAY -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Yesterday
+                        </span>
+                        <span class="rounded-circle bg-secondary-light text-secondary p-2 pb-1">
+                            <i class="pe-7s-back font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-0">
+                        <span data-metric="yesterday-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                    </div>
+
+                    <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        Previous day's tracked hours
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- OVERALL HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Overall Working Hours
+                        </span>
+                        <span class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-hourglass font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-0">
+                        <span data-metric="overall-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                    </div>
+
+                    <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        Total tracked working hours
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
     </div>
-  </div>
 
 
-  <!-- MONTHLY HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+    <!-- =====================================================
+         2. DAILY HOURS ANALYTICS
+    ====================================================== -->
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Monthly Hours
+    <div class="d-flex align-items-center justify-content-between flex-wrap mt-4 mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">ANALYTICS</span>
+                <span data-required-role="admin">PERFORMANCE</span>
             </div>
 
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="month-hours">0.0</span>
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading">
+                <span data-required-role="manager">Daily Activity Analytics</span>
+                <span data-required-role="admin">Organization Daily Analytics</span>
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Daily working hours and client activity across your organization
+                </span>
+                <span data-required-role="admin">
+                    Daily working hours and manager-level comparisons
+                </span>
             </div>
-          </div>
         </div>
-
-        <div
-          data-metric="month-previous"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          No comparison available
-        </div>
-
-      </div>
     </div>
-  </div>
 
+    <div class="card skeleton-target border-0 card-shadow-sm mb-4">
 
-  <!-- DAILY AVERAGE -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+        <div class="card-body px-3 px-lg-4 pt-4">
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Daily Average
+            <!-- CHART HEADER -->
+            <div class="d-flex justify-content-between align-items-center flex-wrap pb-3">
+
+                <div>
+                    <h5 class="font-weight-bold mb-1">
+                        Daily Hours
+                    </h5>
+                    <div class="text-muted font-size-xs">
+                        Hours logged per client
+                    </div>
+                </div>
+
+                <div class="chart-filters d-flex align-items-center gap-2 mt-3 mt-md-0">
+
+                    <input
+                        type="text"
+                        id="dailyOverviewDateRange"
+                        class="chart-filter-control custom-flatpickr form-control"
+                        placeholder="Select date range"
+                        readonly
+                    />
+
+                    <button
+                        type="button"
+                        id="dailyOverviewFilterSubmit"
+                        class="btn btn-light chart-filter-control chart-filter-submit"
+                    >
+                        Apply
+                    </button>
+
+                </div>
+
             </div>
 
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="month-average">0.0 hrs/day</span>
-            </div>
-          </div>
 
-          <div class="text-right">
-            <div
-              data-metric="month-hours-secondary"
-              class="text-primary font-weight-bold h5 mb-0"
-            >
-              0.0
+            <!-- CHART -->
+            <div class="chart-loading-container position-relative">
+
+                <!-- ADMIN FILTER -->
+                <div class="chart-float-panel">
+                    <div
+                        class="admin-chart-filters d-flex align-items-stretch gap-2 ms-md-auto me-2 mt-2"
+                        data-admin-chart="daily_overview"
+                        data-required-role="admin"
+                        data-admin-chart-filters=""
+                    >
+                        <select class="custom-select js-select2 select2-sm select2-muted admin-chart-selection">
+
+                            <optgroup label="Overview">
+                                <option value="overall">Overall</option>
+                                <option value="comparison">Comparison</option>
+                            </optgroup>
+
+                            <optgroup label="Manager" class="admin-manager-options"></optgroup>
+
+                        </select>
+                    </div>
+                </div>
+
+
+                <!-- LOADING -->
+                <div
+                    id="chart-daily_overview-loading"
+                    class="chart-loading-overlay"
+                >
+                    <div class="chart-loading-content">
+
+                        <div class="bar-loader">
+                            <span></span>
+                            <span></span>
+                            <span></span>
+                        </div>
+
+                        <div class="chart-loading-text">
+                            Updating chart...
+                        </div>
+
+                    </div>
+                </div>
+
+
+                <!-- CHART CONTAINER -->
+                <div id="chart-daily_overview" style="height:420px;"></div>
+
             </div>
-            <div class="text-muted font-size-xs opacity-7">
-              month total
-            </div>
-          </div>
+
         </div>
-
-        <div class="pt-2 border-top font-size-xs text-secondary">
-          Average hours per day this month
-        </div>
-
-      </div>
     </div>
-  </div>
 
-
-  <!-- YESTERDAY -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
-
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Yesterday
-            </div>
-
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="yesterday-hours">0.0</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="pt-2 border-top font-size-xs text-secondary">
-          Previous day's tracked hours
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  <!-- OVERALL HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
-
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Overall Working Hours
-            </div>
-
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="overall-hours">0.0</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="pt-2 border-top font-size-xs text-secondary">
-          Total tracked working hours
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-</div>
-
-<div class="row">
-  <div class="col-md-12">
-    <div class="main-card mb-3 card skeleton-target">
-      <div class="card-body">
-
-        <div class="chart-header">
-          <div class="chart-title">
-            <h5 class="card-title mb-1">
-              Daily Hours
-            </h5>
-
-            <p class="text-secondary m-0 fs-7">
-              Hours logged per client
-            </p>
-          </div>
-
-          <div class="chart-filters d-flex align-items-center gap-2">
-
-            <input
-              type="text"
-              id="dailyOverviewDateRange"
-              class="chart-filter-control custom-flatpickr form-control"
-              placeholder="Select date range"
-              readonly
-            />
-
-            <button
-              type="button"
-              id="dailyOverviewFilterSubmit"
-              class="btn btn-light chart-filter-control chart-filter-submit"
-            >
-              Apply
-            </button>
-
-          </div>
-        </div>
-
-        <div class="chart-loading-container">
-
-          <div
-            id="chart-daily_overview-loading"
-            class="chart-loading-overlay d-none"
-          >
-            <div class="chart-loading-content">
-
-              <div class="chart-loading-spinner"></div>
-
-              <div class="chart-loading-text">
-                Updating chart...
-              </div>
-
-            </div>
-          </div>
-
-          <div
-            id="chart-daily_overview"
-            style="height:400px;"
-          >
-            <div class="bar-loader">
-              <span></span>
-              <span></span>
-              <span></span>
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-    </div>
-  </div>
 </div>

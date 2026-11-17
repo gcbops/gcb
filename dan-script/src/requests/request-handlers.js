@@ -7,6 +7,7 @@ import { RequestManager } from "./request-manager.js";
 import { AppUtils } from "../utils/utils.js";
 import { ReportGenerator } from "../reports/generator.js";
 import { ActivityToday } from "../tables/activity-today.js";
+import { settingsConfigurationPage } from "../pages/config-page.js";
 
 function callGScriptAsync(gscriptFunc, args) {
   return new Promise((resolve, reject) => {
@@ -765,5 +766,127 @@ RequestManager.registerHandler(
       clientName,
       results,
     };
+  },
+);
+
+// formula-clone — Settings
+RequestManager.registerHandler(
+  "formula-clone",
+  async (payload, { requestId, updateProgress }) => {
+    if (!requestId) {
+      throw new Error("Missing request ID for formula clone.");
+    }
+
+    const { target, sheetName, cloneMode } = payload || {};
+
+    if (!target || !sheetName || !cloneMode) {
+      throw new Error("Formula clone configuration is incomplete.");
+    }
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    updateProgress("Preparing formula clone deployment");
+
+    const result = await callGScriptAsync("executeFormulaClone", [
+      sessionId,
+      signature,
+      target,
+      sheetName,
+      cloneMode,
+      true,
+    ]);
+
+    if (!result || typeof result !== "object") {
+      throw new Error("The formula clone operation returned an invalid response.");
+    }
+
+    updateProgress(
+      result.success
+        ? "Formula clone deployment completed"
+        : "Formula clone deployment finished with errors",
+    );
+
+    return result;
+  },
+);
+
+// formula-injection — Settings
+RequestManager.registerHandler(
+  "formula-injection",
+  async (payload, { requestId, updateProgress }) => {
+    if (!requestId) {
+      throw new Error("Missing request ID for formula injection.");
+    }
+
+    const { target, scope, sheetName, cellRef, formula } = payload || {};
+
+    if (!target || !scope || !cellRef || !formula) {
+      throw new Error("Incomplete formula injection request.");
+    }
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    updateProgress("Preparing formula injection");
+
+    const result = await callGScriptAsync("applyFormulaInjection", [
+      sessionId,
+      signature,
+      target,
+      scope,
+      sheetName || "",
+      cellRef,
+      formula,
+    ]);
+
+    if (!result || typeof result !== "object") {
+      throw new Error("Invalid formula injection response.");
+    }
+
+    updateProgress(
+      result.success
+        ? "Formula injection completed"
+        : "Formula injection finished with errors",
+    );
+
+    return result;
+  },
+);
+
+// backup — Settings
+RequestManager.registerHandler(
+  "admin-combined-backup",
+  async (payload, { requestId, updateProgress }) => {
+    if (!requestId) {
+      throw new Error("Missing backup request ID.");
+    }
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    updateProgress("Preparing admin combined backup");
+
+    const result = await callGScriptAsync("backupAllSheets", [
+      sessionId,
+      signature,
+      requestId,
+    ]);
+
+    if (!result || typeof result !== "object") {
+      throw new Error("The backup operation returned an invalid response.");
+    }
+
+    updateProgress(
+      result.success
+        ? result.status === "PARTIAL"
+          ? "Admin combined backup partially completed"
+          : "Admin combined backup completed"
+        : "Admin combined backup failed",
+    );
+
+    // Refresh backup history after the operation completes.
+    if (result.success) {
+      await settingsConfigurationPage.fetchBackupHistory(null, true);
+    }
+
+    return result;
   },
 );

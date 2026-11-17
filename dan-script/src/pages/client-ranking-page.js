@@ -1,3 +1,4 @@
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 import { clientRankings } from "../clients/client-ranking.js";
 
 const clientRankingsPage = (() => {
@@ -10,7 +11,15 @@ const clientRankingsPage = (() => {
 
     bound = true;
 
-    clientRankings.init();
+    const isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
+    if (isAdmin) {
+      clientRankings.renderAdminRankings();
+    } else {
+      clientRankings.init();
+    }
   }
 
   function destroy() {

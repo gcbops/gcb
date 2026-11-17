@@ -2,18 +2,42 @@ import { AppUtils } from "../utils/utils.js";
 import { ChartModule } from "../components/charts.js";
 import { HourSummary } from "../hours/hour-summary.js";
 import { ValidationModule } from "../utils/validations.js";
-import { GcbAuthModule } from "../auth/auth.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 
 const dailyOverviewPage = (() => {
   const DATE_RANGE_CACHE_KEY = "dailyOverviewSelectedRange";
 
   let datePicker = null;
+  let isAdmin = false;
 
   function init() {
-    HourSummary.loadDailyOverviewSummary();
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
 
     initDateRangePicker();
     bindDateRangeFilter();
+    loadData();
+  }
+
+  function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    HourSummary.loadAdminDailyOverviewSummary();
+    
+    loadInitialChart();
+  }
+
+  function loadMemberData() {
+    HourSummary.loadDailyOverviewSummary();
+
     loadInitialChart();
   }
 
@@ -26,13 +50,11 @@ const dailyOverviewPage = (() => {
     }
 
     const today = new Date();
-
     const todayString = formatDate(today);
 
     const cachedRange = AppUtils.cacheGet(DATE_RANGE_CACHE_KEY);
 
     const startDate = cachedRange?.startDate || todayString;
-
     const endDate = cachedRange?.endDate || todayString;
 
     datePicker = window.flatpickr($input[0], {
@@ -68,8 +90,7 @@ const dailyOverviewPage = (() => {
           return;
         }
 
-        const startDate = formatDate(dates[0]);
-        const endDate = formatDate(dates[1] || dates[0]);
+        const { startDate, endDate } = getSelectedDateRange(dates);
 
         const validation = validateDateRange(startDate, endDate);
 
@@ -78,13 +99,20 @@ const dailyOverviewPage = (() => {
           return;
         }
 
-        const { startDate: validatedStartDate, endDate: validatedEndDate } =
-          validation.value;
+        saveDateRange(validation.value.startDate, validation.value.endDate);
 
-        saveDateRange(validatedStartDate, validatedEndDate);
-
-        loadDailyOverviewChart(validatedStartDate, validatedEndDate);
+        loadDailyOverviewChart(
+          validation.value.startDate,
+          validation.value.endDate,
+        );
       });
+  }
+
+  function getSelectedDateRange(dates) {
+    return {
+      startDate: formatDate(dates[0]),
+      endDate: formatDate(dates[1] || dates[0]),
+    };
   }
 
   function validateDateRange(startDate, endDate) {
@@ -146,59 +174,27 @@ const dailyOverviewPage = (() => {
   }
 
   function loadInitialChart() {
-    if (!datePicker) {
-      return;
-    }
-
-    const dates = datePicker.selectedDates;
+    const dates = datePicker?.selectedDates || [];
 
     if (!dates.length) {
       return;
     }
 
-    const startDate = formatDate(dates[0]);
-    const endDate = formatDate(dates[1] || dates[0]);
+    const { startDate, endDate } = getSelectedDateRange(dates);
 
-    loadDailyOverviewChart(startDate, endDate, false);
+    loadDailyOverviewChart(startDate, endDate);
   }
 
-  async function loadDailyOverviewChart(
-    startDate,
-    endDate,
-    showLoading = true,
-  ) {
-    if (showLoading) {
-      showChartLoading();
+  function loadDailyOverviewChart(startDate, endDate) {
+    if (!startDate || !endDate) {
+      return;
     }
 
-    try {
-      const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+    const loader = isAdmin
+      ? ChartModule.loadAdminDailyOverviewChart
+      : ChartModule.loadDailyOverviewChart;
 
-      AppUtils.cachedGScriptCall(
-        `dailyOverviewChart_${startDate}_${endDate}`,
-        "updateDailyOverviewChartRange",
-        [sessionId, signature, startDate, endDate],
-        (data) => {
-          if (showLoading) {
-            hideChartLoading();
-          }
-
-          ChartModule.drawChart("daily_overview", data, false, true);
-        },
-        false,
-        true,
-      );
-    } catch (error) {
-      if (showLoading) {
-        hideChartLoading();
-      }
-
-      console.error("[DailyOverview] Failed to load chart:", error);
-
-      AppUtils.showError(
-        error?.message || "Unable to load daily overview chart.",
-      );
-    }
+    loader(startDate, endDate);
   }
 
   function saveDateRange(startDate, endDate) {
@@ -210,9 +206,7 @@ const dailyOverviewPage = (() => {
 
   function formatDate(date) {
     const year = date.getFullYear();
-
     const month = String(date.getMonth() + 1).padStart(2, "0");
-
     const day = String(date.getDate()).padStart(2, "0");
 
     return `${year}-${month}-${day}`;
@@ -222,24 +216,6 @@ const dailyOverviewPage = (() => {
     const [year, month, day] = dateString.split("-").map(Number);
 
     return new Date(year, month - 1, day);
-  }
-
-  function showChartLoading() {
-    $("#chart-daily_overview-loading").removeClass("d-none");
-
-    $("#dailyOverviewDateRange, #dailyOverviewFilterSubmit").prop(
-      "disabled",
-      true,
-    );
-  }
-
-  function hideChartLoading() {
-    $("#chart-daily_overview-loading").addClass("d-none");
-
-    $("#dailyOverviewDateRange, #dailyOverviewFilterSubmit").prop(
-      "disabled",
-      false,
-    );
   }
 
   function destroy() {

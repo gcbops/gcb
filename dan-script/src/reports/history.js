@@ -59,7 +59,7 @@ const ReportHistory = (() => {
       return;
     }
 
-    DataTableModule.hideTableOverlay(tableId);
+    DataTableModule.hideLoader(tableId);
 
     const table = tbody.closest("table");
 

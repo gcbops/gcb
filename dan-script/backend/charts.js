@@ -981,3 +981,824 @@ function getAdminMonthlyComparisonChartData(sessionId, signature) {
 
   return result;
 }
+
+function getAdminDailyOverviewChartRange(
+  sessionId,
+  signature,
+  startDate,
+  endDate,
+) {
+  requireAdminSession_(sessionId, signature);
+
+  if (!startDate || !endDate) {
+    throw new Error("A start date and end date are required.");
+  }
+
+  const managers = getAdminDashboardManagers_();
+
+  const result = {
+    labels: [],
+    managers: [],
+    overall: [],
+    managerCount: managers.length,
+    successfulManagerCount: 0,
+    errors: [],
+    generatedAt: new Date().toISOString(),
+  };
+
+  // Client name -> combined hours across all managers.
+  const overallByClient = new Map();
+
+  managers.forEach((manager) => {
+    try {
+      const managerSS = openSpreadsheetById(manager.spreadsheetId);
+
+      if (!managerSS) {
+        throw new Error("Unable to open manager spreadsheet.");
+      }
+
+      const timeZone = managerSS.getSpreadsheetTimeZone();
+
+      const startDateKey = getChartDateKey_(startDate, timeZone);
+      const endDateKey = getChartDateKey_(endDate, timeZone);
+
+      if (!startDateKey || !endDateKey || startDateKey > endDateKey) {
+        throw new Error("Invalid Daily Overview date range.");
+      }
+
+      const metricsSheet = managerSS.getSheetByName("Daily Activities Metrics");
+
+      if (!metricsSheet) {
+        throw new Error('Missing "Daily Activities Metrics" sheet.');
+      }
+
+      const lastRow = metricsSheet.getLastRow();
+
+      const managerByClient = new Map();
+
+      if (lastRow >= 2) {
+        // Daily Activities Metrics:
+        // A = Activity Date
+        // B = Client Name
+        const rows = metricsSheet.getRange(2, 1, lastRow - 1, 2).getValues();
+
+        const activeClients = new Set();
+
+        rows.forEach(([activityDate, clientName]) => {
+          const name = String(clientName || "").trim();
+
+          if (!name || !activityDate) return;
+
+          const dateKey = getChartDateKey_(activityDate, timeZone);
+
+          if (!dateKey || dateKey < startDateKey || dateKey > endDateKey) {
+            return;
+          }
+
+          activeClients.add(name);
+        });
+
+        // Reuse the same client-sheet hours/date lookup used by
+        // the manager Daily Overview implementation.
+        activeClients.forEach((clientName) => {
+          const dailyHoursMap = getClientDailyHoursMap_(
+            managerSS,
+            clientName,
+            timeZone,
+            startDateKey,
+            endDateKey,
+          );
+
+          const totalHours = dailyHoursMap
+            ? Array.from(dailyHoursMap.values()).reduce(
+                (total, hours) => total + (Number(hours) || 0),
+                0,
+              )
+            : 0;
+
+          managerByClient.set(clientName, totalHours);
+
+          overallByClient.set(
+            clientName,
+            (overallByClient.get(clientName) || 0) + totalHours,
+          );
+        });
+      }
+
+      result.managers.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        _clientData: managerByClient,
+      });
+
+      result.successfulManagerCount++;
+    } catch (error) {
+      console.error(
+        `[Admin Daily Overview] Failed for ${manager.managerId}: ${error.message}`,
+      );
+
+      result.errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        message: error.message || "Failed to read manager Daily Overview data.",
+      });
+    }
+  });
+
+  // Build one shared client label list so every manager's values
+  // align to the same client at the same array index.
+  const labels = Array.from(overallByClient.keys()).sort(
+    (a, b) =>
+      (overallByClient.get(b) || 0) - (overallByClient.get(a) || 0) ||
+      a.localeCompare(b),
+  );
+
+  result.labels = labels;
+
+  result.managers = result.managers.map((manager) => ({
+    managerId: manager.managerId,
+    managerName: manager.managerName,
+    data: labels.map((clientName) => manager._clientData.get(clientName) || 0),
+  }));
+
+  result.overall = labels.map(
+    (clientName) => overallByClient.get(clientName) || 0,
+  );
+
+  return result;
+}
+
+function getAdminCurrentMonthLogChartData(sessionId, signature, month, year) {
+  requireAdminSession_(sessionId, signature);
+
+  const selectedMonth = Validation.integer(month, "Month", {
+    min: 1,
+    max: 12,
+  });
+
+  const selectedYear = Validation.integer(year, "Year", {
+    min: 2024,
+  });
+
+  const managers = getAdminDashboardManagers_();
+
+  const result = {
+    labels: [],
+    managers: [],
+    overall: [],
+    managerCount: managers.length,
+    successfulManagerCount: 0,
+    errors: [],
+    generatedAt: new Date().toISOString(),
+  };
+
+  const monthName = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ][selectedMonth - 1];
+
+  const targetHeader = `${monthName} ${selectedYear}`;
+  const overallByDay = new Map();
+  const allLabels = new Set();
+
+  managers.forEach((manager) => {
+    try {
+      const managerSS = openSpreadsheetById(manager.spreadsheetId);
+      const logSheet = managerSS.getSheetByName("Monthly Hours Log");
+
+      if (!logSheet) {
+        throw new Error('Missing "Monthly Hours Log" sheet.');
+      }
+
+      const timeZone = managerSS.getSpreadsheetTimeZone();
+      const lastColumn = logSheet.getLastColumn();
+
+      const managerByDay = new Map();
+
+      if (lastColumn >= 13) {
+        const headers = logSheet
+          .getRange(1, 13, 1, lastColumn - 12)
+          .getDisplayValues()[0];
+
+        const monthColumnOffset = headers.findIndex(
+          (header) =>
+            String(header).trim().toLowerCase() === targetHeader.toLowerCase(),
+        );
+
+        if (monthColumnOffset >= 0) {
+          const lastRow = Math.min(Math.max(logSheet.getLastRow(), 3), 1000);
+
+          if (lastRow >= 3) {
+            const rowCount = lastRow - 2;
+
+            const clients = logSheet
+              .getRange(3, 12, rowCount, 1)
+              .getDisplayValues();
+
+            const monthTotals = logSheet
+              .getRange(3, 13 + monthColumnOffset, rowCount, 1)
+              .getValues();
+
+            const activeClients = [];
+            const seenClients = new Set();
+
+            clients.forEach(([name], index) => {
+              const clientName = String(name || "").trim();
+              const total = Number(monthTotals[index][0]);
+
+              if (
+                clientName &&
+                Number.isFinite(total) &&
+                total > 0 &&
+                !seenClients.has(clientName)
+              ) {
+                seenClients.add(clientName);
+                activeClients.push(clientName);
+              }
+            });
+
+            const now = new Date();
+
+            const isCurrentMonth =
+              selectedYear ===
+                Number(Utilities.formatDate(now, timeZone, "yyyy")) &&
+              selectedMonth ===
+                Number(Utilities.formatDate(now, timeZone, "M"));
+
+            const daysInMonth = new Date(
+              selectedYear,
+              selectedMonth,
+              0,
+            ).getDate();
+
+            const maxDay = isCurrentMonth
+              ? Number(Utilities.formatDate(now, timeZone, "d"))
+              : daysInMonth;
+
+            // Match the manager chart: exclude Sundays.
+            for (let day = 1; day <= maxDay; day++) {
+              const date = new Date(selectedYear, selectedMonth - 1, day);
+
+              if (date.getDay() === 0) continue;
+
+              const dateKey = Utilities.formatDate(
+                date,
+                timeZone,
+                "yyyy-MM-dd",
+              );
+
+              managerByDay.set(dateKey, 0);
+            }
+
+            const startDateKey = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-01`;
+
+            const endDateKey = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${String(maxDay).padStart(2, "0")}`;
+
+            activeClients.forEach((clientName) => {
+              const clientMap = getClientDailyHoursMap_(
+                managerSS,
+                clientName,
+                timeZone,
+                startDateKey,
+                endDateKey,
+              );
+
+              clientMap.forEach((hours, dateKey) => {
+                if (managerByDay.has(dateKey)) {
+                  managerByDay.set(dateKey, managerByDay.get(dateKey) + hours);
+                }
+              });
+            });
+          }
+        }
+      }
+
+      // Store daily values by date until all manager labels are known.
+      managerByDay.forEach((hours, dateKey) => {
+        const label = dateKey.slice(5); // MM-DD
+
+        allLabels.add(label);
+
+        overallByDay.set(label, (overallByDay.get(label) || 0) + hours);
+      });
+
+      result.managers.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        _dailyData: managerByDay,
+      });
+
+      result.successfulManagerCount++;
+    } catch (error) {
+      console.error(
+        `[Admin Dashboard] Current month log chart failed for ${manager.managerId}: ${error.message}`,
+      );
+
+      result.errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        message: error.message || "Failed to read monthly hours data.",
+      });
+    }
+  });
+
+  // Common chronological labels across all successful managers.
+  const labels = Array.from(allLabels).sort((a, b) => a.localeCompare(b));
+
+  result.labels = labels;
+
+  result.managers = result.managers.map((manager) => ({
+    managerId: manager.managerId,
+    managerName: manager.managerName,
+    data: labels.map((label) => {
+      const dateKey = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${label.slice(3)}`;
+
+      return manager._dailyData.get(dateKey) || 0;
+    }),
+  }));
+
+  result.overall = labels.map((label) => overallByDay.get(label) || 0);
+
+  return result;
+}
+
+function getAdminYearlyMonthlyHoursChartData(sessionId, signature, year) {
+  requireAdminSession_(sessionId, signature);
+
+  const selectedYear = Validation.integer(year, "Year", {
+    min: 2024,
+  });
+
+  const managers = getAdminDashboardManagers_();
+
+  const result = {
+    labels: [],
+    managers: [],
+    overall: [],
+    managerCount: managers.length,
+    successfulManagerCount: 0,
+    errors: [],
+    generatedAt: new Date().toISOString(),
+  };
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Monthly Hours Log");
+
+      if (!sheet) {
+        throw new Error('Sheet "Monthly Hours Log" was not found.');
+      }
+
+      const lastColumn = sheet.getLastColumn();
+
+      const monthlyMap = {};
+
+      if (lastColumn >= 13) {
+        const values = sheet
+          .getRange(1, 13, 2, lastColumn - 12)
+          .getDisplayValues();
+
+        const headers = values[0];
+        const totals = values[1];
+
+        headers.forEach((header, index) => {
+          const month = parseChartMonthHeader_(header);
+
+          if (!month || month.year !== selectedYear) return;
+
+          const rawTotal = String(totals[index] ?? "")
+            .replace(/,/g, "")
+            .trim();
+
+          const hours = rawTotal === "" ? 0 : Number(rawTotal);
+
+          if (!Number.isFinite(hours)) return;
+
+          // Preserve the source spreadsheet's month order.
+          if (!result.labels.includes(month.label)) {
+            result.labels.push(month.label);
+          }
+
+          monthlyMap[month.label] = hours;
+        });
+      }
+
+      result.successfulManagerCount++;
+
+      result.managers.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        data: monthlyMap,
+      });
+    } catch (error) {
+      result.errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  // Align every manager's monthly values to the same labels.
+  result.managers.forEach((manager) => {
+    manager.data = result.labels.map(
+      (label) => Number(manager.data[label]) || 0,
+    );
+  });
+
+  // Calculate combined monthly hours.
+  result.overall = result.labels.map((label, index) =>
+    result.managers.reduce((total, manager) => total + manager.data[index], 0),
+  );
+
+  return result;
+}
+
+function getAdminMonthlyHoursByYears(sessionId, signature, years) {
+  requireAdminSession_(sessionId, signature);
+
+  const selectedYears = [
+    ...new Set(
+      (Array.isArray(years) ? years : []).map((year) =>
+        Validation.integer(year, "Year", {
+          min: 2024,
+        }),
+      ),
+    ),
+  ].sort((a, b) => a - b);
+
+  if (!selectedYears.length) {
+    throw new Error("Please select at least one year.");
+  }
+
+  const MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+
+  const managers = getAdminDashboardManagers_();
+
+  const result = {
+    years: selectedYears,
+    labels: MONTHS,
+    managers: [],
+    overall: {},
+    managerCount: managers.length,
+    successfulManagerCount: 0,
+    errors: [],
+    generatedAt: new Date().toISOString(),
+  };
+
+  selectedYears.forEach((year) => {
+    result.overall[year] = Array(12).fill(0);
+  });
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Monthly Hours Log");
+
+      if (!sheet) {
+        throw new Error('Sheet "Monthly Hours Log" was not found.');
+      }
+
+      const managerData = {};
+
+      selectedYears.forEach((year) => {
+        managerData[year] = Array(12).fill(0);
+      });
+
+      const lastColumn = sheet.getLastColumn();
+
+      if (lastColumn >= 13) {
+        const values = sheet
+          .getRange(1, 13, 2, lastColumn - 12)
+          .getDisplayValues();
+
+        const headers = values[0];
+        const totals = values[1];
+
+        headers.forEach((header, index) => {
+          const text = String(header || "").trim();
+          const match = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
+
+          if (!match) return;
+
+          const monthIndex = MONTHS.findIndex(
+            (month) => month.toLowerCase() === match[1].toLowerCase(),
+          );
+
+          const year = Number(match[2]);
+
+          if (monthIndex === -1 || !selectedYears.includes(year)) {
+            return;
+          }
+
+          const rawHours = String(totals[index] ?? "")
+            .replace(/,/g, "")
+            .trim();
+
+          const hours = rawHours === "" ? 0 : Number(rawHours);
+
+          if (!Number.isFinite(hours)) return;
+
+          managerData[year][monthIndex] = hours;
+        });
+      }
+
+      result.successfulManagerCount++;
+
+      result.managers.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        data: managerData,
+      });
+
+      selectedYears.forEach((year) => {
+        managerData[year].forEach((hours, index) => {
+          result.overall[year][index] += hours;
+        });
+      });
+    } catch (error) {
+      result.errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  return result;
+}
+
+function getAdminHourlyChartData(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const managerData = [];
+  const overallMap = new Map();
+  const errors = [];
+
+  let successfulManagerCount = 0;
+
+  managers.forEach((manager) => {
+    try {
+      const ss = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = ss?.getSheetByName("Hourly History");
+
+      if (!sheet) {
+        throw new Error("Hourly History sheet not found.");
+      }
+
+      const rows = sheet
+        .getRange("J4:K")
+        .getValues()
+        .filter(([label]) => label !== "" && label !== null);
+
+      const dataMap = new Map();
+
+      rows.forEach(([label, value]) => {
+        const key = String(label).trim();
+        const hours = Number(value) || 0;
+
+        if (!key) return;
+
+        dataMap.set(key, (dataMap.get(key) || 0) + hours);
+        overallMap.set(key, (overallMap.get(key) || 0) + hours);
+      });
+
+      managerData.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        data: Object.fromEntries(dataMap),
+      });
+
+      successfulManagerCount++;
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  // Keep the source order, then append any labels not already encountered.
+  const labels = [...overallMap.keys()];
+
+  const overall = Object.fromEntries(
+    labels.map((label) => [label, overallMap.get(label) || 0]),
+  );
+
+  return {
+    labels,
+    managers: managerData,
+    overall,
+    managerCount: managers.length,
+    successfulManagerCount,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminCurrentYearTargetChartData(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const currentYear = new Date().getFullYear();
+  const monthNames = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+
+  const managerData = [];
+  const overallMap = new Map();
+  const errors = [];
+
+  let successfulManagerCount = 0;
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const analyticsSheet = spreadsheet.getSheetByName("Other Analytics");
+      const hoursSheet = spreadsheet.getSheetByName("Monthly Hours Log");
+
+      if (!analyticsSheet) {
+        throw new Error('Sheet "Other Analytics" was not found.');
+      }
+
+      if (!hoursSheet) {
+        throw new Error('Sheet "Monthly Hours Log" was not found.');
+      }
+
+      const monthlyTarget =
+        Number(analyticsSheet.getRange("R2").getValue()) || 0;
+
+      const lastColumn = hoursSheet.getLastColumn();
+      const managerMonths = [];
+
+      if (lastColumn >= 13 && monthlyTarget > 0) {
+        const values = hoursSheet
+          .getRange(1, 13, 2, lastColumn - 12)
+          .getValues();
+
+        const headers = values[0];
+        const hours = values[1];
+        const timeZone = spreadsheet.getSpreadsheetTimeZone();
+
+        headers.forEach((header, index) => {
+          if (!header) return;
+
+          let date;
+
+          if (header instanceof Date) {
+            date = header;
+          } else {
+            date = new Date(`${String(header).trim()} 1`);
+          }
+
+          if (
+            Number.isNaN(date.getTime()) ||
+            date.getFullYear() !== currentYear
+          ) {
+            return;
+          }
+
+          const actualValue = hours[index];
+
+          if (
+            actualValue === "" ||
+            actualValue === null ||
+            actualValue === undefined
+          ) {
+            return;
+          }
+
+          const actual = Number(actualValue);
+
+          if (!Number.isFinite(actual)) return;
+
+          const monthIndex =
+            Number(Utilities.formatDate(date, timeZone, "M")) - 1;
+
+          const month = monthNames[monthIndex];
+
+          managerMonths.push({
+            month,
+            actual,
+            target: monthlyTarget,
+          });
+
+          const existing = overallMap.get(month) || {
+            actual: 0,
+            target: 0,
+          };
+
+          existing.actual += actual;
+          existing.target += monthlyTarget;
+
+          overallMap.set(month, existing);
+        });
+      }
+
+      managerData.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        data: managerMonths,
+      });
+
+      successfulManagerCount++;
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  const labels = monthNames.filter((month) => overallMap.has(month));
+
+  return {
+    labels,
+    managers: managerData,
+    overall: labels.map((month) => ({
+      month,
+      actual: overallMap.get(month).actual,
+      target: overallMap.get(month).target,
+    })),
+    managerCount: managers.length,
+    successfulManagerCount,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminDailyChartData(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const dailyTotals = new Map();
+
+  managers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Lab 3.0");
+
+      if (!sheet) return;
+
+      const rows = sheet
+        .getRange("AB3:AC")
+        .getValues()
+        .filter(([label, value]) => label && value);
+
+      rows.forEach(([label, value]) => {
+        const key = String(label);
+        const hours = Number(value);
+
+        if (!Number.isFinite(hours)) return;
+
+        dailyTotals.set(key, (dailyTotals.get(key) || 0) + hours);
+      });
+    } catch (error) {
+      console.error(
+        `[AdminDailyChart] Failed to read ${manager.managerName}:`,
+        error,
+      );
+    }
+  });
+
+  return Array.from(dailyTotals.entries());
+}

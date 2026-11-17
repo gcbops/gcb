@@ -1,4 +1,5 @@
 const STORAGE_KEY = "gcb_request_manager_v1";
+
 const MAX_HISTORY = 50;
 const HOURS_BATCH_DELAY = 400;
 const STATUS_BATCH_DELAY = 400;
@@ -10,11 +11,26 @@ const RequestManager = (() => {
   let processing = false;
   let processTimer = null;
 
-  const state = loadState();
+  let state = {
+    queue: [],
+    history: [],
+  };
 
-  function loadState() {
+  let activeStorageKey = null;
+
+  function getAccountStorageKey(googleSub) {
+    if (!googleSub) {
+      throw new Error(
+        "Request Manager requires an authenticated Google account.",
+      );
+    }
+
+    return `gcb_${encodeURIComponent(googleSub)}_${STORAGE_KEY}`;
+  }
+
+  function loadState(storageKey) {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      const saved = JSON.parse(localStorage.getItem(storageKey));
 
       if (!saved || !Array.isArray(saved.queue)) {
         return { queue: [], history: [] };
@@ -38,15 +54,50 @@ const RequestManager = (() => {
         history: Array.isArray(saved.history) ? saved.history : [],
       };
     } catch (error) {
-      console.warn("[RequestManager] Unable to restore requests:", error);
+      console.warn("[RequestManager] Unable to load requests:", error);
 
-      return { queue: [], history: [] };
+      return {
+        queue: [],
+        history: [],
+      };
     }
   }
 
+  function initializeForAccount(googleSub) {
+    const storageKey = getAccountStorageKey(googleSub);
+
+    if (activeStorageKey === storageKey) {
+      return getState();
+    }
+
+    if (activeStorageKey && processing) {
+      throw new Error(
+        "Cannot switch Request Manager accounts while a request is processing. Reload the application first.",
+      );
+    }
+
+    if (processTimer) {
+      clearTimeout(processTimer);
+      processTimer = null;
+    }
+
+    activeStorageKey = storageKey;
+    state = loadState(storageKey);
+
+    // Handlers may have registered before authentication.
+    // Start processing only after the account queue is loaded.
+    scheduleProcessQueue(0);
+
+    return getState();
+  }
+
   function persist() {
+    if (!activeStorageKey) {
+      return;
+    }
+
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(activeStorageKey, JSON.stringify(state));
     } catch (error) {
       console.warn("[RequestManager] Unable to persist requests:", error);
     }
@@ -263,6 +314,10 @@ const RequestManager = (() => {
   }
 
   function scheduleProcessQueue(delay = 0) {
+    if (!activeStorageKey) {
+      return;
+    }
+
     if (processTimer !== null) {
       clearTimeout(processTimer);
     }
@@ -290,6 +345,12 @@ const RequestManager = (() => {
   }
 
   function enqueue(type, payload, title) {
+    if (!activeStorageKey) {
+      throw new Error(
+        "Request Manager is not initialized for an authenticated account.",
+      );
+    }
+    
     if (!handlers.has(type)) {
       throw new Error(`No request handler registered for "${type}".`);
     }
@@ -405,6 +466,10 @@ const RequestManager = (() => {
   }
 
   async function processQueue() {
+    if (!activeStorageKey) {
+      return;
+    }
+
     if (processing) {
       return;
     }
@@ -458,7 +523,24 @@ const RequestManager = (() => {
 
           if (result?.cancelled === true) {
             finishRequest(request, "cancelled", "Cancelled by user", result);
+            continue;
+          }
 
+          if (
+            [
+              "formula-clone",
+              "formula-injection",
+              "admin-combined-backup",
+            ].includes(request.type) &&
+            result?.success === false
+          ) {
+            finishRequest(
+              request,
+              "failed",
+              result.message ||
+                `Deployment completed with errors: ${Number(result.failed || 0)} destination(s) failed.`,
+              result,
+            );
             continue;
           }
 
@@ -898,6 +980,7 @@ const RequestManager = (() => {
   }
 
   return {
+    initializeForAccount,
     registerHandler,
     subscribe,
     enqueue,

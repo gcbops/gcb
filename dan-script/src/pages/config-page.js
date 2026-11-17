@@ -6,6 +6,7 @@ import {
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { DataTableModule } from "../components/data-table.js";
+import { RequestManager } from "../requests/request-manager.js";
 
 const settingsConfigurationPage = (() => {
   let initialized = false;
@@ -32,6 +33,7 @@ const settingsConfigurationPage = (() => {
     "#btnSyncExternalClients",
     "#btnRefreshOperationLogs",
     "#btnOpenFormulaInjection",
+    "#btnExportFormulaList",
   ].join(", ");
 
   const tabHandlers = {
@@ -133,6 +135,10 @@ const settingsConfigurationPage = (() => {
 
       case "sync-backup-history":
         refreshBackupHistory($(btn));
+        break;
+
+      case "btnExportFormulaList":
+        openFormulaListExportModal();
         break;
 
       default:
@@ -295,79 +301,39 @@ const settingsConfigurationPage = (() => {
     }
   }
 
-  async function BackupAllSheets(btn) {
-    const loading = AppUtils.setButtonLoading(btn, "Creating Backup");
+  function BackupAllSheets(btn) {
+    const loading = AppUtils.setButtonLoading(btn, "Queueing Backup");
 
     try {
-      const [sessionId, signature] = await getAuthArgs();
+      const requestId = RequestManager.enqueue(
+        "admin-combined-backup",
+        {},
+        "Admin Combined Backup",
+      );
 
-      AppUtils.gScriptRun({
-        gscriptFunc: "backupAllSheets",
-        args: [sessionId, signature],
+      if (!requestId) {
+        throw new Error("Unable to add the backup to Request Manager.");
+      }
 
-        onSuccess: (result) => {
-          if (!result?.success) {
-            AppUtils.showDashboardToast(
-              "Backup failed. Please check the operation logs.",
-              "error",
-            );
+      loading.setSuccess("Queued");
 
-            loading.restore();
-            return;
-          }
+      AppUtils.closeModal(MODAL_ID);
 
-          if (result.status === "PARTIAL") {
-            AppUtils.showDashboardToast(
-              "Admin combined backup partially completed. Some spreadsheets may have failed.",
-              "warning",
-            );
-          } else {
-            AppUtils.showDashboardToast(
-              "Admin combined backup completed.",
-              "success",
-            );
-          }
-
-          loading.setSuccess(
-            result.status === "PARTIAL"
-              ? "Backup Partially Completed"
-              : "Backup Completed",
-          );
-
-          AppUtils.closeModal(MODAL_ID);
-
-          refreshBackupHistory();
-        },
-
-        onError: (err) => {
-          console.error("Backup failed:", err);
-
-          AppUtils.showDashboardToast("Something went wrong", "error");
-
-          loading.restore();
-        },
-      });
+      AppUtils.showDashboardToast(
+        "Admin combined backup added to Request Manager.",
+        "success",
+      );
     } catch (error) {
       loading.restore();
 
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      AppUtils.showDashboardToast(
-        error?.message || "Unable to backup the sheets.",
-        "error",
+      AppUtils.showError(
+        error?.message || "Unable to queue the admin combined backup.",
       );
     }
   }
 
   function loadBackupHistory() {
     const cached = AppUtils.cacheGet(BACKUP_HISTORY_CACHE_KEY);
-
-    loadPropertyStatus(
-      "ADMIN_COMBINED_BACKUP_FOLDER_ID",
-      updateBackupDestinationStatus,
-    );
 
     if (Array.isArray(cached) && cached.length > 0) {
       renderBackupHistory(cached);
@@ -382,7 +348,7 @@ const settingsConfigurationPage = (() => {
     fetchBackupHistory();
   }
 
-  async function fetchBackupHistory(callback = null) {
+  async function fetchBackupHistory(callback = null, forceRefresh = false) {
     try {
       const [sessionId, signature] = await getAuthArgs();
 
@@ -403,8 +369,11 @@ const settingsConfigurationPage = (() => {
             return;
           }
 
+          updateBackupDestinationStatus(result);
           renderBackupHistory(result.backups, callback);
         },
+        false,
+        forceRefresh,
       );
     } catch (error) {
       if (handleInvalidSessionError(error)) {
@@ -431,7 +400,7 @@ const settingsConfigurationPage = (() => {
 
     // console.log("[BackupHistory] Rendering", backups?.length, "records");
 
-    DataTableModule.hideTableOverlay(BACKUP_HISTORY_TABLE_ID);
+    DataTableModule.hideLoader(BACKUP_HISTORY_TABLE_ID);
 
     updateBackupSummary(backups);
 
@@ -451,7 +420,7 @@ const settingsConfigurationPage = (() => {
       return;
     }
 
-    message.textContent = `${backups.length} backup archive(s) found.`;
+    message.textContent = `${backups.length} backup(s) found across all destinations.`;
 
     backups.forEach((backup) => {
       tbody.appendChild(createBackupHistoryRow(backup));
@@ -494,7 +463,7 @@ const settingsConfigurationPage = (() => {
     filesCell.textContent = String(backup.fileCount ?? 0);
 
     const actionsCell = document.createElement("td");
-    actionsCell.className = "text-nowrap";
+    actionsCell.className = "action-btn-group";
 
     actionsCell.appendChild(createBackupDownloadAction(backup));;
 
@@ -502,28 +471,36 @@ const settingsConfigurationPage = (() => {
 
     return row;
   }
-
+  
   function createBackupDownloadAction(backup) {
     const link = document.createElement("a");
     const zipUrl = backup.zipDownloadUrl || backup.zipUrl;
 
     link.className = "btn btn-link p-0 border-0";
-    link.title = "Download backup ZIP";
-    link.setAttribute("aria-label", `Download ${backup.name || "backup ZIP"}`);
 
     if (zipUrl) {
+      // Existing ZIP backup.
       link.href = zipUrl;
+      link.title = "Download backup ZIP";
+      link.setAttribute("aria-label", `Download ${backup.name || "backup ZIP"}`);
+    } else if (backup.folderUrl) {
+      // Native Drive backup: open its folder.
+      link.href = backup.folderUrl;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
+      link.title = "Open backup folder";
+      link.setAttribute("aria-label", `Open ${backup.name || "backup folder"}`);
     } else {
       link.href = "#";
       link.classList.add("disabled");
       link.setAttribute("aria-disabled", "true");
-      link.title = "Backup ZIP is not available";
+      link.title = "Backup is not available";
     }
 
     const icon = document.createElement("i");
-    icon.className = "pe-7s-download";
+
+    icon.className = zipUrl ? "pe-7s-download" : "pe-7s-folder";
+
     icon.setAttribute("aria-hidden", "true");
 
     link.appendChild(icon);
@@ -545,42 +522,7 @@ const settingsConfigurationPage = (() => {
     }
   }
 
-  async function loadPropertyStatus(propertyId, onSuccess) {
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.gScriptRun({
-        gscriptFunc: "getPropertyStatus",
-        args: [sessionId, signature, propertyId],
-
-        onSuccess: (result) => {
-          if (typeof onSuccess === "function") {
-            onSuccess(result);
-          }
-        },
-
-        onError: (error) => {
-          console.error(`Failed to load status for ${propertyId}:`, error);
-
-          if (typeof onSuccess === "function") {
-            onSuccess(null);
-          }
-        },
-      });
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      console.error(`Failed to request status for ${propertyId}:`, error);
-
-      if (typeof onSuccess === "function") {
-        onSuccess(null);
-      }
-    }
-  }
-
-  function updateBackupDestinationStatus(destination) {
+  function updateBackupDestinationStatus(result) {
     const destinationStatus = document.getElementById(
       "backup-destination-status",
     );
@@ -589,15 +531,26 @@ const settingsConfigurationPage = (() => {
       return;
     }
 
-    const configured = Boolean(destination?.configured);
+    const configured = Boolean(result?.success && result?.destinationUrl);
 
     destinationStatus.textContent = configured
       ? "Configured"
-      : "Not configured";
+      : result?.success
+        ? "Not configured"
+        : "Unable to verify";
 
     destinationStatus.classList.toggle("text-success", configured);
+    destinationStatus.classList.toggle(
+      "text-danger",
+      result?.success === true && !configured,
+    );
 
-    destinationStatus.classList.toggle("text-danger", !configured);
+    destinationStatus.classList.toggle(
+      "text-muted",
+      !configured && result?.success !== true,
+    );
+
+    destinationStatus.title = configured ? result.destinationUrl : "";
   }
 
   async function refreshBackupHistory(button = null, callback = null) {
@@ -626,6 +579,7 @@ const settingsConfigurationPage = (() => {
             return;
           }
 
+          updateBackupDestinationStatus(result);
           renderBackupHistory(result.backups, callback);
         },
         false,
@@ -661,6 +615,7 @@ const settingsConfigurationPage = (() => {
             return;
           }
 
+          updateBackupDestinationStatus(result);
           renderBackupHistory(fresh);
         },
         false,
@@ -748,7 +703,7 @@ const settingsConfigurationPage = (() => {
 
     const tableSelector = `#${OPERATION_LOGS_TABLE_ID}`;
 
-    DataTableModule.hideTableOverlay(OPERATION_LOGS_TABLE_ID);
+    DataTableModule.hideLoader(OPERATION_LOGS_TABLE_ID);
 
     if ($.fn.DataTable.isDataTable(tableSelector)) {
       DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
@@ -987,6 +942,21 @@ const settingsConfigurationPage = (() => {
         <div id="formula-injection-main">
 
           <div class="mb-3">
+            <label for="formulaInjectionMode" class="form-label">
+              Deployment Mode
+            </label>
+
+            <select
+              id="formulaInjectionMode"
+              class="form-control js-select2"
+              data-placeholder="Select deployment mode"
+            >
+              <option value="manual">Manual Formula Injection</option>
+              <option value="clone">Clone Template Tab</option>
+            </select>
+          </div>
+
+          <div class="mb-3">
             <label for="formulaInjectionTarget" class="form-label">
               Spreadsheet Target
             </label>
@@ -1019,66 +989,86 @@ const settingsConfigurationPage = (() => {
             class="mb-3 d-none"
             id="formulaIndividualSheetGroup"
           >
-            <label
-              for="formulaIndividualSheetName"
-              class="form-label"
-            >
-              Sheet Tab Name
+            <label for="formulaIndividualSheetName" class="form-label">
+              Template Sheet Tab
             </label>
 
-            <input
-              type="text"
-              class="form-control"
+            <select
               id="formulaIndividualSheetName"
-              placeholder="Enter exact sheet tab name"
-              maxlength="100"
-              autocomplete="off"
+              class="form-control js-select2"
+              data-placeholder="Select template sheet tab"
+              disabled
             >
+              <option value=""></option>
+            </select>
 
-            <div class="form-text">
-              The exact tab name will be matched across the applicable spreadsheets.
+            <div class="form-text" id="formulaSheetHelp">
+              Select the exact tab to update across applicable manager spreadsheets.
             </div>
           </div>
 
-          <div class="mb-3">
-            <label
-              for="formulaInjectionCell"
-              class="form-label"
-            >
-              Cell Reference
+          <div class="mb-3 d-none" id="formulaCloneModeGroup">
+            <label for="formulaCloneMode" class="form-label">
+              Clone Operation
             </label>
 
-            <input
-              type="text"
-              class="form-control"
-              id="formulaInjectionCell"
-              placeholder="B39"
-              autocomplete="off"
+            <select
+              id="formulaCloneMode"
+              class="form-control js-select2"
+              data-placeholder="Select clone operation"
             >
+              <option value="full">Full Copy — Formulas, Values & Formatting</option>
+              <option value="formulas">Formulas Only</option>
+              <option value="formatting">Formatting Only</option>
+            </select>
 
             <div class="form-text">
-              Example: B39, N18, or AB25.
+              Only the selected template tab will be copied to matching existing
+              destination tabs. Other tabs will not be affected.
             </div>
           </div>
 
-          <div class="mb-3">
-            <label
-              for="formulaInjectionValue"
-              class="form-label"
-            >
-              Formula
-            </label>
+          <div id="formulaManualFields">
+            <div class="mb-3">
+              <label
+                for="formulaInjectionCell"
+                class="form-label"
+              >
+                Cell Reference
+              </label>
 
-            <textarea
-              class="form-control"
-              id="formulaInjectionValue"
-              rows="8"
-              style="height: 200px;"
-              placeholder='=COUNTIF(B41:B,"<>")'
-            ></textarea>
+              <input
+                type="text"
+                class="form-control"
+                id="formulaInjectionCell"
+                placeholder="B39"
+                autocomplete="off"
+              >
+
+              <div class="form-text">
+                Example: B39, N18, or AB25.
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label
+                for="formulaInjectionValue"
+                class="form-label"
+              >
+                Formula
+              </label>
+
+              <textarea
+                class="form-control"
+                id="formulaInjectionValue"
+                rows="8"
+                style="height: 200px;"
+                placeholder='=COUNTIF(B41:B,"<>")'
+              ></textarea>
+            </div>
           </div>
 
-          <div class="small text-muted">
+          <div class="small text-muted" id="formulaInjectionHelp">
             Review the deployment target and formula carefully before proceeding.
           </div>
         </div>
@@ -1145,6 +1135,51 @@ const settingsConfigurationPage = (() => {
             target and formula are correct before continuing.
           </div>
         </div>
+
+        <div id="formulaCloneReviewScreen" class="d-none">
+          <div class="mb-4">
+            <h5 class="mb-1">Review Template Clone</h5>
+            <p class="text-muted mb-0">
+              Review the deployment details and backup plan before proceeding.
+            </p>
+          </div>
+
+          <div class="card card-shadow-sm border-0 mb-3">
+            <div class="card-body">
+              <div id="formulaCloneReviewDetails"></div>
+            </div>
+          </div>
+
+          <div class="card card-shadow-sm border-0 mb-3">
+            <div class="card-body">
+              <h6 class="mb-2">Destination Sheets</h6>
+              <div id="formulaCloneReviewDestinations"></div>
+            </div>
+          </div>
+
+          <div class="card card-shadow-sm border-0 mb-3">
+            <div class="card-body">
+              <h6 class="mb-2">Backup Plan</h6>
+              <p class="mb-1">
+                <i class="pe-7s-file"></i>
+                Spreadsheet backups for every eligible destination
+              </p>
+              <p class="mb-0">
+                <i class="pe-7s-note2"></i>
+                TXT audit backup containing existing formulas and static values
+              </p>
+              <small class="text-muted">
+                Both backup types will be saved in your configured Google Drive backup folder
+                before any destination is modified.
+              </small>
+            </div>
+          </div>
+
+          <div class="alert alert-warning mb-0">
+            <strong>Important:</strong> This operation will modify the selected destination
+            tabs. Confirm only after reviewing the destinations and backup plan.
+          </div>
+        </div>
       `,
 
       footer: `
@@ -1187,6 +1222,22 @@ const settingsConfigurationPage = (() => {
             Proceed
           </button>
         </div>
+
+        <button
+          type="button"
+          class="btn btn-primary btn-preview-clone d-none"
+        >
+          <i class="fa fa-eye me-1"></i>
+          Preview & Backup
+        </button>
+
+        <button type="button" class="btn btn-light btn-back-clone d-none">
+          Back
+        </button>
+
+        <button type="button" class="btn btn-primary btn-confirm-clone d-none">
+          Confirm & Deploy
+        </button>
       `,
 
       review: {
@@ -1247,17 +1298,55 @@ const settingsConfigurationPage = (() => {
         $modal.off(ns);
 
         renderFormulaInjectionScopes($modal);
+        syncFormulaInjectionMode($modal);
 
-        $modal.on("change" + ns, "#formulaInjectionTarget", () => {
+        $modal.on(`change${ns}`, "#formulaInjectionTarget", () => {
           renderFormulaInjectionScopes($modal);
+          loadFormulaInjectionSheetOptions($modal);
         });
 
-        $modal.on("change" + ns, '[name="formulaInjectionScope"]', () =>
-          syncFormulaInjectionScope($modal),
-        );
+        $modal.on(`change${ns}`, "#formulaInjectionMode", () => {
+          syncFormulaInjectionMode($modal);
+        });
+
+        $modal.on(`change${ns}`, '[name="formulaInjectionScope"]', () => {
+          syncFormulaInjectionScope($modal);
+        });
+
+        $modal.on(`change${ns}`, "#formulaIndividualSheetName", function () {
+          $(this).removeClass("is-invalid");
+        });
 
         $modal.on(`click${ns}`, ".btn-cancel", () => {
           AppUtils.closeModal(MODAL_ID);
+        });
+
+        $modal.on(`click${ns}`, ".btn-preview-clone", function () {
+          previewAndExecuteFormulaClone($modal, $(this));
+        });
+
+        $modal.on(`click${ns}`, ".btn-back-clone", function () {
+          $modal.find("#formulaCloneReviewScreen").addClass("d-none");
+          $modal.find("#formula-injection-main").removeClass("d-none");
+
+          $modal.find("#formula-injection-main-footer").removeClass("d-none");
+          $modal.find(".btn-back-clone, .btn-confirm-clone").addClass("d-none");
+          $modal.find(".btn-preview-clone").removeClass("d-none");
+        });
+
+        $modal.on(`click${ns}`, ".btn-confirm-clone", function () {
+          const config = $modal.data("formulaCloneReview");
+
+          if (!config) {
+            AppUtils.showError("Please preview the clone operation first.");
+            return;
+          }
+
+          executeFormulaCloneRequest({
+            target: config.target,
+            sheetName: config.sheetName,
+            cloneMode: config.cloneMode,
+          });
         });
       },
 
@@ -1333,19 +1422,238 @@ const settingsConfigurationPage = (() => {
     );
 
     syncFormulaInjectionScope($modal);
+    syncFormulaInjectionMode($modal);
+  }
+
+  function renderFormulaCloneReview($modal, config) {
+    const { target, sheetName, cloneMode, preview } = config;
+
+    const targetLabel =
+      target === "main" ? "Main Sheets" : "External Client Sheets";
+
+    const modeLabels = {
+      full: "Full Copy",
+      formulas: "Formulas Only",
+      formatting: "Formatting Only",
+    };
+
+    const eligible = preview.eligible || [];
+    const skipped = preview.skipped || [];
+
+    const escape = (value) => AppUtils.escapeHtml(String(value ?? ""));
+
+    $modal.find("#formulaCloneReviewDetails").html(`
+    <div class="row">
+      <div class="col-md-6 mb-3">
+        <small class="text-muted d-block">Target</small>
+        <strong>${escape(targetLabel)}</strong>
+      </div>
+
+      <div class="col-md-6 mb-3">
+        <small class="text-muted d-block">Template Tab</small>
+        <strong>${escape(sheetName)}</strong>
+      </div>
+
+      <div class="col-md-6 mb-3">
+        <small class="text-muted d-block">Clone Operation</small>
+        <strong>${escape(modeLabels[cloneMode] || cloneMode)}</strong>
+      </div>
+
+      <div class="col-md-6 mb-3">
+        <small class="text-muted d-block">Eligible Destinations</small>
+        <strong>${eligible.length}</strong>
+      </div>
+
+      <div class="col-md-6">
+        <small class="text-muted d-block">Skipped Destinations</small>
+        <strong>${skipped.length}</strong>
+      </div>
+    </div>
+  `);
+
+    const destinationRows = eligible
+      .map(
+        (item) => `
+    <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+      <span>${escape(item.spreadsheetName || item.name || "Spreadsheet")}</span>
+      <span class="text-muted">${escape(item.sheetName || sheetName)}</span>
+    </div>
+  `,
+      )
+      .join("");
+
+    const skippedRows = skipped
+      .map(
+        (item) => `
+    <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+      <span>${escape(item.spreadsheetName || item.name || "Spreadsheet")}</span>
+      <small class="text-muted">${escape(item.reason || "Skipped")}</small>
+    </div>
+  `,
+      )
+      .join("");
+
+    $modal.find("#formulaCloneReviewDestinations").html(`
+    ${destinationRows || '<p class="text-muted mb-0">No eligible destinations found.</p>'}
+
+    ${
+      skipped.length
+        ? `
+      <div class="mt-3">
+        <strong class="text-warning">Skipped</strong>
+        ${skippedRows}
+      </div>
+    `
+        : ""
+    }
+  `);
+  }
+
+  function syncFormulaInjectionMode($modal) {
+    const mode = String($modal.find("#formulaInjectionMode").val() || "manual");
+
+    const isClone = mode === "clone";
+
+    $modal
+      .find("#formulaInjectionScopeOptions")
+      .closest(".mb-3")
+      .toggleClass("d-none", isClone);
+
+    $modal.find("#formulaManualFields").toggleClass("d-none", isClone);
+
+    $modal.find("#formulaCloneModeGroup").toggleClass("d-none", !isClone);
+
+    $modal.find(".btn-review-formula").toggleClass("d-none", isClone);
+
+    $modal.find(".btn-preview-clone").toggleClass("d-none", !isClone);
+
+    $modal
+      .find("#formulaInjectionHelp")
+      .text(
+        isClone
+          ? "Only the selected template tab will be deployed. Existing destination tabs will be backed up before changes."
+          : "Review the deployment target and formula carefully before proceeding.",
+      );
+
+    syncFormulaInjectionScope($modal);
   }
 
   function syncFormulaInjectionScope($modal) {
+    const mode = String($modal.find("#formulaInjectionMode").val() || "manual");
+
     const scope = String(
       $modal.find('[name="formulaInjectionScope"]:checked').val() || "",
     );
 
-    const $sheetGroup = $modal.find("#formulaIndividualSheetGroup");
+    const showSheet =
+      mode === "clone" || (mode === "manual" && scope === "individual");
 
-    $sheetGroup.toggleClass("d-none", scope !== "individual");
+    $modal
+      .find("#formulaIndividualSheetGroup")
+      .toggleClass("d-none", !showSheet);
 
-    if (scope !== "individual") {
+    if (!showSheet) {
       $modal.find("#formulaIndividualSheetName").removeClass("is-invalid");
+    }
+  }
+
+  async function loadFormulaInjectionSheetOptions($modal) {
+    const target = String(
+      $modal.find("#formulaInjectionTarget").val() || "",
+    ).trim();
+
+    const $sheet = $modal.find("#formulaIndividualSheetName");
+
+    $sheet
+      .empty()
+      .append('<option value=""></option>')
+      .prop("disabled", true)
+      .trigger("change");
+
+    if (!target) {return;}
+
+    // The formula export endpoint expects "external", not "external-main".
+    const exportTarget = target === "external-main" ? "external" : "main";
+
+    const requestId = ($modal.data("formulaSheetRequestId") || 0) + 1;
+
+    $modal.data("formulaSheetRequestId", requestId);
+
+    $sheet
+      .append('<option value="">Loading sheet tabs...</option>')
+      .trigger("change.select2");
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.gScriptRun({
+        gscriptFunc: "getFormulaExportSheetOptions",
+        args: [sessionId, signature, exportTarget],
+
+        onSuccess: (result) => {
+          // Ignore responses belonging to an earlier target selection.
+          if (requestId !== $modal.data("formulaSheetRequestId")) {
+            return;
+          }
+
+          $sheet.empty().append('<option value=""></option>');
+
+          if (!result?.success || !Array.isArray(result.sheets)) {
+            $sheet.prop("disabled", true).trigger("change.select2");
+
+            AppUtils.showDashboardToast(
+              "Unable to load template sheet tabs.",
+              "error",
+            );
+            return;
+          }
+
+          result.sheets.forEach((name) => {
+            $("<option>").val(name).text(name).appendTo($sheet);
+          });
+
+          $sheet
+            .prop("disabled", result.sheets.length === 0)
+            .trigger("change.select2");
+
+          if (!result.sheets.length) {
+            AppUtils.showDashboardToast(
+              "No sheet tabs were found in the selected template.",
+              "error",
+            );
+          }
+        },
+
+        onError: (error) => {
+          if (requestId !== $modal.data("formulaSheetRequestId")) {
+            return;
+          }
+
+          $sheet
+            .empty()
+            .append('<option value=""></option>')
+            .prop("disabled", true)
+            .trigger("change.select2");
+
+          if (handleInvalidSessionError(error)) {return;}
+
+          console.error("Formula injection sheet options failed:", error);
+
+          AppUtils.showDashboardToast(
+            error?.message || "Failed to load sheet tabs.",
+            "error",
+          );
+        },
+      });
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {return;}
+
+      console.error("Formula injection sheet authentication failed:", error);
+
+      AppUtils.showDashboardToast(
+        error?.message || "Failed to authenticate.",
+        "error",
+      );
     }
   }
 
@@ -1389,11 +1697,7 @@ const settingsConfigurationPage = (() => {
       if (!sheetName) {
         $sheetName.addClass("is-invalid");
         isValid = false;
-        errorMessage ||= "Please enter the exact sheet tab name.";
-      } else if (sheetName.length > 100) {
-        $sheetName.addClass("is-invalid");
-        isValid = false;
-        errorMessage ||= "Sheet tab name cannot exceed 100 characters.";
+        errorMessage ||= "Please select a sheet tab.";
       }
     }
 
@@ -1429,92 +1733,487 @@ const settingsConfigurationPage = (() => {
       formula: formulaResult.value,
     };
   }
+  
+  async function previewAndExecuteFormulaClone($modal, $btn) {
+    const target = $modal.find("#formulaInjectionTarget").val();
+    const sheetName = $modal.find("#formulaIndividualSheetName").val();
+    const cloneMode = $modal.find("#formulaCloneMode").val();
+
+    if (!target || !sheetName || !cloneMode) {
+      AppUtils.showError("Please complete the clone configuration.");
+      return;
+    }
+
+    const loading = AppUtils.setButtonLoading($btn[0], "Reviewing Request");
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.gScriptRun({
+        gscriptFunc: "previewFormulaClone",
+        args: [sessionId, signature, target, sheetName, cloneMode],
+
+        onSuccess: (result) => {
+          if (!result || !result.success) {
+            AppUtils.showError(
+              result?.message || "Unable to prepare the clone preview.",
+            );
+            return;
+          }
+
+          // Backend returns "destinations", not "eligible".
+          const eligible = Array.isArray(result.destinations)
+            ? result.destinations
+            : [];
+
+          const eligibleCount = eligible.length;
+
+          const preview = {
+            ...result,
+            eligible,
+            eligibleCount,
+          };
+
+          $modal.data("formulaCloneReview", {
+            target,
+            sheetName,
+            cloneMode,
+            preview,
+          });
+
+          renderFormulaCloneReview($modal, {
+            target,
+            sheetName,
+            cloneMode,
+            preview,
+          });
+
+          // Switch to clone review.
+          $modal.find("#formula-injection-main").addClass("d-none");
+          $modal.find("#formula-injection-review").addClass("d-none");
+          $modal.find("#formulaCloneReviewScreen").removeClass("d-none");
+
+          // Switch footer actions.
+          $modal.find("#formula-injection-main-footer").addClass("d-none");
+          $modal.find("#formula-injection-review-footer").addClass("d-none");
+          $modal.find(".btn-preview-clone").addClass("d-none");
+
+          $modal.find(".btn-back-clone").removeClass("d-none");
+
+          // Deploy is available only when destinations exist.
+          $modal
+            .find(".btn-confirm-clone")
+            .prop("disabled", eligibleCount === 0)
+            .toggleClass("d-none", eligibleCount === 0);
+        },
+
+        onError: (error) => {
+          AppUtils.showError(error.message || "Clone preview failed.");
+          loading.restore();
+        },
+      });
+    } catch (error) {
+      AppUtils.showError(error.message || "Authentication failed.");
+      loading.restore();
+    } finally {
+      loading.restore();
+    }
+  }
+
+  function executeFormulaCloneRequest({ target, sheetName, cloneMode }) {
+    try {
+      const requestId = RequestManager.enqueue(
+        "formula-clone",
+        {
+          target,
+          sheetName,
+          cloneMode,
+        },
+        `Formula Clone — ${sheetName}`,
+      );
+
+      if (!requestId) {
+        throw new Error("Unable to queue the formula clone request.");
+      }
+
+      AppUtils.closeModal("#app-modal");
+
+      AppUtils.showDashboardToast(
+        "Formula clone deployment added to Request Manager.",
+        "success",
+      );
+    } catch (error) {
+      AppUtils.showError(
+        error?.message || "Unable to queue the formula clone deployment.",
+      );
+    }
+  }
 
   async function submitFormulaInjection($modal, $btn, data, controls = {}) {
     if (!data) {
       return false;
     }
 
-    const loading = AppUtils.setButtonLoading($btn[0], "Injecting Formula");
+    const loading = AppUtils.setButtonLoading($btn[0], "Queueing Formula");
+
+    try {
+      const requestId = RequestManager.enqueue(
+        "formula-injection",
+        {
+          target: data.target,
+          scope: data.scope,
+          sheetName: data.sheetName || "",
+          cellRef: data.cellRef,
+          formula: data.formula,
+        },
+        `Formula Injection — ${data.cellRef}`,
+      );
+
+      if (!requestId) {
+        throw new Error("Unable to queue the formula injection request.");
+      }
+
+      loading.setSuccess("Queued");
+
+      AppUtils.closeModal(MODAL_ID);
+
+      AppUtils.showDashboardToast(
+        "Formula injection added to Request Manager.",
+        "success",
+      );
+
+      return true;
+    } catch (error) {
+      loading.restore();
+      controls.release?.();
+
+      AppUtils.showError(
+        error?.message || "Failed to queue the formula injection.",
+      );
+
+      return false;
+    }
+  }
+
+  function openFormulaListExportModal() {
+    const ns = ".formulaListExport";
+
+    AppUtils.openModal(MODAL_ID, {
+      size: "md",
+      placement: "center",
+
+      header: `
+      <div>
+        <div class="font-weight-bold">Export Formula List</div>
+        <div class="text-muted small">
+          Export formulas and cell values from a template sheet.
+        </div>
+      </div>
+    `,
+
+      body: `
+      <div class="mb-3">
+        <label for="formulaExportTarget" class="form-label">
+          Spreadsheet Type
+        </label>
+
+        <select
+          id="formulaExportTarget"
+          class="form-control js-select2"
+          data-placeholder="Select spreadsheet type"
+        >
+          <option value=""></option>
+          <option value="main">Main Sheet</option>
+          <option value="external">External Client Sheet</option>
+        </select>
+      </div>
+
+      <div class="mb-3">
+        <label for="formulaExportSheet" class="form-label">
+          Sheet Tab
+        </label>
+
+        <select
+          id="formulaExportSheet"
+          class="form-control js-select2"
+          data-placeholder="Select sheet tab"
+          disabled
+        >
+          <option value=""></option>
+        </select>
+
+        <div class="form-text">
+          Available tabs are loaded from the selected template spreadsheet.
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label for="formulaExportMode" class="form-label">
+          Export Contents
+        </label>
+
+        <select
+          id="formulaExportMode"
+          class="form-control js-select2"
+          data-placeholder="Select export contents"
+        >
+          <option value=""></option>
+          <option value="formulas_headers_only">
+            Formulas and Static Headers Only
+          </option>
+          <option value="formulas_all_values">
+            Formulas and All Static Values
+          </option>
+        </select>
+
+        <div class="form-text">
+          Choose whether to include only header values or all static cell values.
+        </div>
+      </div>
+
+      <div class="alert alert-light border small mb-0">
+        <i class="fa fa-info-circle me-1"></i>
+        Formula cells will always export their formulas. Static values can be
+        limited to headers or include every populated cell.
+      </div>
+    `,
+
+      footer: `
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-secondary btn-cancel">
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-gc btn-export-formula-list"
+          disabled
+        >
+          <i class="fa fa-download me-1"></i>
+          Download TXT
+        </button>
+      </div>
+    `,
+
+      onOpen($modal) {
+        $modal.off(ns);
+
+        $modal.on(`change${ns}`, "#formulaExportTarget", function () {
+          loadFormulaExportSheetOptions($modal);
+        });
+
+        $modal.on(`change${ns}`, "#formulaExportSheet", function () {
+          const hasSelection = Boolean($(this).val());
+
+          $modal
+            .find(".btn-export-formula-list")
+            .prop("disabled", !hasSelection);
+        });
+
+        $modal.on(`click${ns}`, ".btn-cancel", () => {
+          AppUtils.closeModal(MODAL_ID);
+        });
+
+        $modal.on(`click${ns}`, ".btn-export-formula-list", function () {
+          exportSelectedFormulaList($modal, $(this));
+        });
+      },
+
+      onClose($modal) {
+        $modal.off(ns);
+      },
+    });
+  }
+
+  async function loadFormulaExportSheetOptions($modal) {
+    const target = String(
+      $modal.find("#formulaExportTarget").val() || "",
+    ).trim();
+
+    const $sheet = $modal.find("#formulaExportSheet");
+    const $button = $modal.find(".btn-export-formula-list");
+
+    $sheet
+      .empty()
+      .append('<option value=""></option>')
+      .prop("disabled", true)
+      .trigger("change");
+
+    $button.prop("disabled", true);
+
+    if (!target) {return;}
+
+    $sheet
+      .append('<option value="">Loading sheet tabs...</option>')
+      .trigger("change.select2");
 
     try {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.gScriptRun({
-        gscriptFunc: "applyFormulaInjection",
-
-        args: [
-          sessionId,
-          signature,
-          data.target,
-          data.scope,
-          data.sheetName,
-          data.cellRef,
-          data.formula,
-        ],
+        gscriptFunc: "getFormulaExportSheetOptions",
+        args: [sessionId, signature, target],
 
         onSuccess: (result) => {
-          const updated = Number(result?.updated || 0);
-          const failed = Number(result?.failed || 0);
+          $sheet.empty().append('<option value=""></option>');
 
-          // if (Array.isArray(result?.results)) {
-          //   console.table(result.results); 
-          // }
-
-          if (result?.success && failed === 0) {
-            loading.setSuccess("Formula Applied");
-
-            AppUtils.showDashboardToast(
-              `Formula successfully applied to ${updated} sheet(s).`,
-              "success",
-            );
-
-            AppUtils.closeModal(MODAL_ID);
-            return;
+          if (!result?.success || !Array.isArray(result.sheets)) {
+            throw new Error("Unable to load sheet tabs.");
           }
 
-          loading.restore();
+          result.sheets.forEach((name) => {
+            $("<option>").val(name).text(name).appendTo($sheet);
+          });
 
-          const message =
-            failed > 0
-              ? `Formula injection completed with errors. Updated: ${updated}, Failed: ${failed}. Check the console for details.`
-              : "Formula injection completed, but no sheets were updated.";
+          $sheet
+            .prop("disabled", result.sheets.length === 0)
+            .trigger("change.select2");
 
-          AppUtils.showDashboardToast(message, "error");
-
-          // Do not automatically retry partial deployments.
-          AppUtils.closeModal(MODAL_ID);
+          if (!result.sheets.length) {
+            AppUtils.showDashboardToast(
+              "No sheet tabs were found in this template.",
+              "error",
+            );
+          }
         },
 
         onError: (error) => {
-          console.error("applyFormulaInjection failed:", error);
+          $sheet
+            .empty()
+            .append('<option value=""></option>')
+            .prop("disabled", true)
+            .trigger("change.select2");
 
-          loading.restore();
-          controls.release?.();
+          if (handleInvalidSessionError(error)) {return;}
+
+          console.error("getFormulaExportSheetOptions failed:", error);
 
           AppUtils.showDashboardToast(
-            error?.message || "Failed to inject the formula.",
+            error?.message || "Failed to load sheet tabs.",
             "error",
           );
         },
       });
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {return;}
 
-      return true;
+      console.error("Formula export options failed:", error);
+
+      AppUtils.showDashboardToast(
+        error?.message || "Failed to authenticate.",
+        "error",
+      );
+    }
+  }
+
+  async function exportSelectedFormulaList($modal, $btn) {
+    const target = String(
+      $modal.find("#formulaExportTarget").val() || "",
+    ).trim();
+
+    const sheetName = String(
+      $modal.find("#formulaExportSheet").val() || "",
+    ).trim();
+
+    const exportMode = String(
+      $modal.find("#formulaExportMode").val() || "",
+    ).trim();
+
+    if (!target || !sheetName || !exportMode) {
+      AppUtils.showDashboardToast(
+        "Please select a spreadsheet type, sheet tab, and export contents.",
+        "error",
+      );
+      return;
+    }
+
+    const loading = AppUtils.setButtonLoading($btn[0], "Preparing Export");
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.gScriptRun({
+        gscriptFunc: "exportFormulaList",
+        args: [sessionId, signature, target, sheetName, exportMode],
+
+        onSuccess: (result) => {
+          if (
+            !result?.success ||
+            typeof result.content !== "string" ||
+            !result.content
+          ) {
+            loading.restore();
+
+            AppUtils.showDashboardToast(
+              "The formula list could not be generated.",
+              "error",
+            );
+            return;
+          }
+
+          try {
+            const blob = new Blob([result.content], {
+              type: "text/plain;charset=utf-8",
+            });
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+
+            link.href = url;
+            link.download = result.fileName || "Formula-List.txt";
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            URL.revokeObjectURL(url);
+
+            loading.setSuccess("Downloaded");
+
+            AppUtils.showDashboardToast(
+              `Formula list downloaded successfully (${result.totalEntries} entries).`,
+              "success",
+            );
+
+            AppUtils.closeModal(MODAL_ID);
+          } catch (error) {
+            loading.restore();
+
+            console.error("Formula list download failed:", error);
+
+            AppUtils.showDashboardToast(
+              "Failed to download the formula list.",
+              "error",
+            );
+          }
+        },
+
+        onError: (error) => {
+          loading.restore();
+
+          if (handleInvalidSessionError(error)) {
+            return;
+          }
+
+          console.error("exportFormulaList failed:", error);
+
+          AppUtils.showDashboardToast(
+            error?.message || "Failed to export the formula list.",
+            "error",
+          );
+        },
+      });
     } catch (error) {
       loading.restore();
 
-      if (handleInvalidSessionError(error)) {
-        return false;
-      }
+      if (handleInvalidSessionError(error)) {return;}
 
-      console.error("Formula injection authentication failed:", error);
+      console.error("Formula list export authentication failed:", error);
 
       AppUtils.showDashboardToast(
-        error?.message || "Failed to authenticate formula injection.",
+        error?.message || "Failed to authenticate formula export.",
         "error",
       );
-
-      return false;
     }
   }
 
@@ -1588,7 +2287,8 @@ const settingsConfigurationPage = (() => {
 
   return {
     init,
-    destroy
+    destroy,
+    fetchBackupHistory
   };
 })();
 

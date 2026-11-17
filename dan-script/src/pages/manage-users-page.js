@@ -97,7 +97,7 @@ const manageUsersPage = (() => {
     const tbody = document.getElementById(TABLE_BODY_ID);
     if (!tbody) {return;}
 
-    DataTableModule.hideTableOverlay(TABLE_ID);
+    DataTableModule.hideLoader(TABLE_ID);
     DataTableModule.destroy(TABLE_ID);
     tbody.innerHTML = "";
 

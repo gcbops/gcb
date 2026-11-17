@@ -1049,57 +1049,217 @@ function logClientSheetCreation_(
   }
 }
 
-function getClientDirectoryData(sessionId, signature) {
+// function getClientDirectoryData(sessionId, signature) {
+//   const session = requireCapability(sessionId, signature, "clients.view");
+
+//   const workspace = getManagerWorkspaceForSession_(session);
+//   const managerSpreadsheet = workspace.spreadsheet;
+
+//   const analyticsSheet = managerSpreadsheet.getSheetByName("Client Analytics");
+
+//   if (!analyticsSheet) {
+//     return [];
+//   }
+
+//   const lastRow = analyticsSheet.getLastRow();
+
+//   if (lastRow < 2) {
+//     return [];
+//   }
+
+//   const analytics = analyticsSheet
+//     .getRange(2, 1, lastRow - 1, 8)
+//     .getValues()
+//     .filter((row) => row[0] !== "" && row[0] !== null);
+
+//   const externalClientMap = String(
+//     workspace.externalSheetsFolderId || "",
+//   ).trim()
+//     ? getExternalClientMap(managerSpreadsheet)
+//     : new Map();
+
+//   return analytics.map((row) => {
+//     const name = String(row[0] || "").trim();
+
+//     const clientSheet = managerSpreadsheet.getSheetByName(name);
+
+//     const role = clientSheet
+//       ? String(clientSheet.getRange("N17").getValue() || "").trim()
+//       : "";
+
+//     return {
+//       name,
+//       role,
+//       paid: Number(row[1]) || 0,
+//       owed: Number(row[2]) || 0,
+//       netPaid: Number(row[3]) || 0,
+//       collectionRate: Number(row[4]) || 0,
+//       hours: Number(row[5]) || 0,
+//       projects: Number(row[6]) || 0,
+//       debtExposure: Number(row[7]) || 0,
+//       externalUrl: externalClientMap.get(normalizeText(name)) || "",
+//     };
+//   });
+// }
+function getClientDirectoryData(sessionId, signature, request = {}) {
   const session = requireCapability(sessionId, signature, "clients.view");
 
   const workspace = getManagerWorkspaceForSession_(session);
   const managerSpreadsheet = workspace.spreadsheet;
-
   const analyticsSheet = managerSpreadsheet.getSheetByName("Client Analytics");
 
-  if (!analyticsSheet) {
-    return [];
+  const draw = Math.max(0, Number(request.draw) || 0);
+
+  const emptySummary = {
+    totalClients: 0,
+    totalHours: 0,
+    totalPaid: 0,
+    totalOwed: 0,
+  };
+
+  if (!analyticsSheet || analyticsSheet.getLastRow() < 2) {
+    return {
+      draw,
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      data: [],
+      summary: emptySummary,
+    };
   }
 
   const lastRow = analyticsSheet.getLastRow();
 
-  if (lastRow < 2) {
-    return [];
-  }
-
   const analytics = analyticsSheet
     .getRange(2, 1, lastRow - 1, 8)
     .getValues()
-    .filter((row) => row[0] !== "" && row[0] !== null);
+    .filter((row) => row[0] !== "" && row[0] !== null)
+    .map((row, index) => {
+      const name = String(row[0] || "").trim();
 
+      return {
+        name,
+        paid: Number(row[1]) || 0,
+        owed: Number(row[2]) || 0,
+        netPaid: Number(row[3]) || 0,
+        collectionRate: Number(row[4]) || 0,
+        hours: Number(row[5]) || 0,
+        projects: Number(row[6]) || 0,
+        debtExposure: Number(row[7]) || 0,
+        _index: index,
+      };
+    });
+
+  const recordsTotal = analytics.length;
+
+  // Keep the summary independent of the current page and search.
+  const summary = analytics.reduce(
+    (result, client) => {
+      result.totalClients++;
+      result.totalHours += client.hours;
+      result.totalPaid += client.paid;
+      result.totalOwed += client.owed;
+
+      return result;
+    },
+    { ...emptySummary },
+  );
+
+  const search = String(request.search || "")
+    .trim()
+    .toLowerCase();
+
+  let filtered = search
+    ? analytics.filter((client) =>
+        [
+          client.name,
+          client.projects,
+          client.hours,
+          client.paid,
+          client.owed,
+          client.collectionRate,
+          client.debtExposure,
+        ].some((value) => String(value).toLowerCase().includes(search)),
+      )
+    : analytics.slice();
+
+  const recordsFiltered = filtered.length;
+
+  const sortFields = [
+    "name",
+    "projects",
+    "hours",
+    "paid",
+    "owed",
+    "collectionRate",
+    "debtExposure",
+  ];
+
+  const orderColumn = Math.floor(Number(request.orderColumn));
+  const orderField = sortFields[orderColumn] || "name";
+  const orderDirection =
+    String(request.orderDirection || "").toLowerCase() === "desc" ? -1 : 1;
+
+  filtered.sort((a, b) => {
+    const left = a[orderField];
+    const right = b[orderField];
+
+    let comparison;
+
+    if (typeof left === "string" || typeof right === "string") {
+      comparison = String(left).localeCompare(String(right), undefined, {
+        sensitivity: "base",
+      });
+    } else {
+      comparison = (Number(left) || 0) - (Number(right) || 0);
+    }
+
+    return comparison === 0 ? a._index - b._index : comparison * orderDirection;
+  });
+
+  const start = Math.max(0, Math.floor(Number(request.start) || 0));
+  const requestedLength = Math.floor(Number(request.length) || 10);
+  const pageLength =
+    requestedLength === -1
+      ? recordsFiltered
+      : Math.min(Math.max(requestedLength, 1), 100);
+
+  const page = filtered.slice(start, start + pageLength);
+
+  // Only retrieve client-sheet details for the current page.
   const externalClientMap = String(
     workspace.externalSheetsFolderId || "",
   ).trim()
     ? getExternalClientMap(managerSpreadsheet)
     : new Map();
 
-  return analytics.map((row) => {
-    const name = String(row[0] || "").trim();
-
-    const clientSheet = managerSpreadsheet.getSheetByName(name);
+  const data = page.map((client) => {
+    const clientSheet = managerSpreadsheet.getSheetByName(client.name);
 
     const role = clientSheet
       ? String(clientSheet.getRange("N17").getValue() || "").trim()
       : "";
 
     return {
-      name,
+      name: client.name,
       role,
-      paid: Number(row[1]) || 0,
-      owed: Number(row[2]) || 0,
-      netPaid: Number(row[3]) || 0,
-      collectionRate: Number(row[4]) || 0,
-      hours: Number(row[5]) || 0,
-      projects: Number(row[6]) || 0,
-      debtExposure: Number(row[7]) || 0,
-      externalUrl: externalClientMap.get(normalizeText(name)) || "",
+      paid: client.paid,
+      owed: client.owed,
+      netPaid: client.netPaid,
+      collectionRate: client.collectionRate,
+      hours: client.hours,
+      projects: client.projects,
+      debtExposure: client.debtExposure,
+      externalUrl: externalClientMap.get(normalizeText(client.name)) || "",
     };
   });
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
+    summary,
+  };
 }
 
 function getClientPaidOwedDataHistory(sessionId, signature, clientName) {
@@ -1599,27 +1759,31 @@ function getDailyActivityData(sessionId, signature) {
   const workspace = getManagerWorkspaceForSession_(session);
   const managerSS = workspace.spreadsheet;
 
-  // Refresh shared metrics only when needed.
   refreshDailyActivityMetricsIfNeeded_(workspace);
 
   const sheet = managerSS.getSheetByName("Client Tracker - Today");
 
-  if (!sheet) {
-    return [];
-  }
+  if (!sheet) return [];
 
   const lastRow = sheet.getLastRow();
 
-  if (lastRow < 2) {
-    return [];
-  }
+  if (lastRow < 2) return [];
 
-  // B:H = 7 columns, including the new Asana Link field.
-  const values = sheet.getRange(2, 2, lastRow - 1, 7).getValues();
+  // B:I = Client, Task, Status, Asana, Member, Work, Charged, Report
+  const values = sheet.getRange(2, 2, lastRow - 1, 8).getValues();
 
-  return values.filter((row) =>
-    row.some((value) => value !== "" && value != null),
-  );
+  return values
+    .filter((row) => row.some((value) => value !== "" && value != null))
+    .map((row) => [
+      row[0], // Client
+      row[1], // Project / Task Name
+      row[2], // Status
+      row[3], // Asana
+      row[4], // Member
+      row[5], // Work Hour
+      row[6], // Charged Hour
+      row[7], // Report Status
+    ]);
 }
 
 function refreshDailyActivityMetrics_(workspace) {
@@ -1629,7 +1793,7 @@ function refreshDailyActivityMetrics_(workspace) {
     );
 
   const DESTINATION_SHEET_NAME = "Daily Activities Metrics";
-  const OUTPUT_COLUMN_COUNT = 7;
+  const OUTPUT_COLUMN_COUNT = 8;
 
   if (!SOURCE_SPREADSHEET_ID) {
     throw new Error(
@@ -1667,7 +1831,7 @@ function refreshDailyActivityMetrics_(workspace) {
 
   if (sourceFilterSheet) {
     // Prefer the existing manager-specific filter sheet.
-    // A:G now includes the Asana Link in column G.
+    // A:H includes Asana URL in G and Task Name in H.
     const lastRow = sourceFilterSheet.getLastRow();
 
     values =
@@ -1704,9 +1868,10 @@ function refreshDailyActivityMetrics_(workspace) {
       // QUERY(..., 1) treats the first row of A12:P as the header.
       const headers = sourceValues[0];
 
-      // Source columns B, C, E, M, N, P, G.
-      // G = Asana Link (last output column).
-      const selectedColumns = [1, 2, 4, 12, 13, 15, 6];
+      // Source columns B, C, E, M, N, P, G, D.
+      // G = Asana URL (source column G).
+      // H = Task Name (source column D).
+      const selectedColumns = [1, 2, 4, 12, 13, 15, 6, 3];
 
       values = [
         selectedColumns.map((column) => headers[column]),
@@ -1721,10 +1886,27 @@ function refreshDailyActivityMetrics_(workspace) {
   // Update imported values without clearing rows that will be overwritten.
   const existingLastRow = destinationSheet.getLastRow();
 
+  values = values.map((row) => {
+    const newRow = [...row];
+
+    newRow[1] = normalizeDateValue(newRow[1]);
+
+    return newRow;
+  });
+
   if (values.length > 0) {
+    const outputRange = destinationSheet.getRange(
+      1,
+      1,
+      values.length,
+      OUTPUT_COLUMN_COUNT,
+    );
+
+    outputRange.setValues(values);
+
     destinationSheet
-      .getRange(1, 1, values.length, OUTPUT_COLUMN_COUNT)
-      .setValues(values);
+      .getRange(1, 2, values.length, 1)
+      .setNumberFormat("m/d/yyyy");
   }
 
   // Clear only stale rows left over from a previous, larger import.
@@ -1738,6 +1920,23 @@ function refreshDailyActivityMetrics_(workspace) {
       )
       .clearContent();
   }
+
+  // Apply pending spreadsheet changes before dependent data is read.
+  SpreadsheetApp.flush();
+}
+
+function normalizeDateValue(value) {
+  if (value instanceof Date) {
+    return value;
+  }
+
+  if (typeof value === "number") {
+    return new Date(Math.round((value - 25569) * 86400 * 1000));
+  }
+
+  const parsed = new Date(value);
+
+  return Number.isNaN(parsed.getTime()) ? value : parsed;
 }
 
 function refreshDailyActivityMetricsIfNeeded_(workspace) {
@@ -1907,3 +2106,641 @@ function extractAsanaTaskGid_(taskUrl) {
   return taskGid;
 }
 
+// admin
+
+function getAdminActiveClientsPaidOwed(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const results = managers.map((manager) => {
+    const result = {
+      managerId: manager.managerId || "",
+      managerName: manager.managerName || "",
+      clientCount: 0,
+      totalOwed: 0,
+      currentMonthOwed: 0,
+      totalPaid: 0,
+      clients: [],
+      status: "success",
+      error: "",
+    };
+
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+      const sheet = spreadsheet.getSheetByName("Paid & Owed Log");
+
+      if (!sheet) {
+        throw new Error('Sheet "Paid & Owed Log" was not found.');
+      }
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 2) return result;
+
+      const values = sheet.getRange(2, 15, lastRow - 1, 5).getValues();
+
+      result.clients = values
+        .filter((row) => row.some((value) => value !== ""))
+        .map((row) => {
+          const client = row[0] ?? "";
+          const totalOwed = Number(row[1]) || 0;
+          const currentMonthOwed = Number(row[2]) || 0;
+          const totalPaid = Number(row[3]) || 0;
+
+          return {
+            client,
+            totalOwed,
+            currentMonthOwed,
+            totalPaid,
+            today: row[4] ?? "",
+            paidOwedHistory: getClientPaidOwedDataHistoryInternal(
+              spreadsheet,
+              String(client || "").trim(),
+            ),
+          };
+        });
+
+      result.clientCount = result.clients.length;
+
+      result.clients.forEach((client) => {
+        result.totalOwed += client.totalOwed;
+        result.currentMonthOwed += client.currentMonthOwed;
+        result.totalPaid += client.totalPaid;
+      });
+    } catch (error) {
+      result.status = "failed";
+      result.error = error.message || String(error);
+      console.error(
+        `Admin Active Clients failed for ${manager.managerId || manager.managerName}:`,
+        error,
+      );
+    }
+
+    return result;
+  });
+
+  return results;
+}
+
+function getAdminClientRankings(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const clientMap = new Map();
+  const managerClientRows = [];
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Client Analytics");
+
+      if (!sheet) {
+        errors.push({
+          managerId: manager.managerId,
+          managerName: manager.managerName,
+          error: 'Missing "Client Analytics" sheet',
+        });
+        return;
+      }
+
+      const lastRow = sheet.getLastRow();
+      if (lastRow < 2) return;
+
+      const rows = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+
+      rows.forEach((row) => {
+        const client = String(row[0] || "").trim();
+        if (!client) return;
+
+        const key = client.toLowerCase();
+
+        if (!clientMap.has(key)) {
+          clientMap.set(key, {
+            client,
+            paid: 0,
+            owed: 0,
+            netPaid: 0,
+            hours: 0,
+            projects: 0,
+          });
+        }
+
+        const item = clientMap.get(key);
+
+        item.paid += Number(row[1]) || 0;
+        item.owed += Number(row[2]) || 0;
+        item.netPaid += Number(row[3]) || 0;
+        item.hours += Number(row[5]) || 0;
+        item.projects += Number(row[6]) || 0;
+
+        managerClientRows.push({
+          client,
+          paid: Number(row[1]) || 0,
+          owed: Number(row[2]) || 0,
+          netPaid: Number(row[3]) || 0,
+          collectionRate: Number(row[4]) || 0,
+          hours: Number(row[5]) || 0,
+          projects: Number(row[6]) || 0,
+          debtExposure: Number(row[7]) || 0,
+        });
+      });
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  const clients = Array.from(clientMap.values()).map((client) => {
+    const totalPaidAndOwed = client.paid + client.owed;
+
+    return {
+      ...client,
+      collectionRate: totalPaidAndOwed ? client.paid / totalPaidAndOwed : 0,
+      debtExposure: client.hours ? client.owed / client.hours : 0,
+    };
+  });
+
+  const totalPaid = clients.reduce((sum, item) => sum + item.paid, 0);
+  const totalOwed = clients.reduce((sum, item) => sum + item.owed, 0);
+  const totalHours = clients.reduce((sum, item) => sum + item.hours, 0);
+
+  const sortTop = (key) =>
+    [...clients].sort((a, b) => (b[key] || 0) - (a[key] || 0)).slice(0, 10);
+
+  const sortTopFrom = (data, key) =>
+    [...data].sort((a, b) => (b[key] || 0) - (a[key] || 0)).slice(0, 10);
+
+  const eligibleRankingClients = managerClientRows.filter(
+    (item) => item.paid > 0 && item.owed > 0,
+  );
+
+  return {
+    overview: {
+      totalClients: clients.length,
+      totalHours,
+      collectionRate:
+        totalPaid + totalOwed ? totalPaid / (totalPaid + totalOwed) : 0,
+    },
+
+    rankings: {
+      topClients: sortTop("netPaid"),
+      topPaid: sortTop("paid"),
+      highestHours: sortTop("hours"),
+      highestOwed: sortTop("owed"),
+
+      bestCollection: sortTopFrom(eligibleRankingClients, "collectionRate"),
+
+      highestDebtExposure: sortTopFrom(eligibleRankingClients, "debtExposure"),
+    },
+
+    managerCount: managers.length,
+    successfulManagerCount: managers.length - errors.length,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+// function getAdminClientDirectoryData(sessionId, signature) {
+//   requireAdminSession_(sessionId, signature);
+
+//   const managers = getAdminDashboardManagers_();
+
+//   const summary = {
+//     totalManagers: managers.length,
+//     successfulManagerCount: 0,
+//     failedManagerCount: 0,
+//     totalClients: 0,
+//     totalProjects: 0,
+//     totalHours: 0,
+//     totalPaid: 0,
+//     totalOwed: 0,
+//     collectionRate: 0,
+//     debtExposure: 0,
+//   };
+
+//   const managerResults = [];
+//   const errors = [];
+
+//   const parseMetric = (value) => {
+//     const normalized = String(value ?? "")
+//       .replace(/,/g, "")
+//       .replace(/[^\d.-]/g, "");
+
+//     const number = Number(normalized);
+
+//     return Number.isFinite(number) ? number : 0;
+//   };
+
+//   managers.forEach((manager) => {
+//     const managerResult = {
+//       managerId: manager.managerId,
+//       managerName: manager.managerName,
+//       clientCount: 0,
+//       projectCount: 0,
+//       hours: 0,
+//       paid: 0,
+//       owed: 0,
+//       collectionRate: 0,
+//       debtExposure: 0,
+//       status: "success",
+//       error: "",
+//       clients: [],
+//     };
+
+//     try {
+//       const managerSS = openSpreadsheetById(manager.spreadsheetId);
+//       const analyticsSheet = managerSS.getSheetByName("Client Analytics");
+
+//       if (!analyticsSheet) {
+//         throw new Error('Missing "Client Analytics" sheet.');
+//       }
+
+//       const lastRow = analyticsSheet.getLastRow();
+
+//       if (lastRow >= 2) {
+//         const analytics = analyticsSheet
+//           .getRange(2, 1, lastRow - 1, 8)
+//           .getValues()
+//           .filter((row) => row[0] !== "" && row[0] !== null);
+
+//         managerResult.clients = analytics.map((row) => {
+//           const name = String(row[0] || "").trim();
+
+//           const clientSheet = managerSS.getSheetByName(name);
+
+//           const role = clientSheet
+//             ? String(clientSheet.getRange("N17").getValue() || "").trim()
+//             : "";
+
+//           const client = {
+//             name,
+//             role,
+//             paid: parseMetric(row[1]),
+//             owed: parseMetric(row[2]),
+//             netPaid: parseMetric(row[3]),
+//             collectionRate: parseMetric(row[4]),
+//             hours: parseMetric(row[5]),
+//             projects: parseMetric(row[6]),
+//             debtExposure: parseMetric(row[7]),
+//           };
+
+//           managerResult.clientCount++;
+//           managerResult.projectCount += client.projects;
+//           managerResult.hours += client.hours;
+//           managerResult.paid += client.paid;
+//           managerResult.owed += client.owed;
+
+//           return client;
+//         });
+//       }
+
+//       if (managerResult.hours > 0) {
+//         managerResult.collectionRate =
+//           (managerResult.paid / managerResult.hours) * 100;
+
+//         managerResult.debtExposure =
+//           (managerResult.owed / managerResult.hours) * 100;
+//       }
+
+//       summary.totalClients += managerResult.clientCount;
+//       summary.totalProjects += managerResult.projectCount;
+//       summary.totalHours += managerResult.hours;
+//       summary.totalPaid += managerResult.paid;
+//       summary.totalOwed += managerResult.owed;
+
+//       summary.successfulManagerCount++;
+//     } catch (error) {
+//       managerResult.status = "failed";
+//       managerResult.error = error.message || String(error);
+
+//       errors.push({
+//         managerId: manager.managerId,
+//         managerName: manager.managerName,
+//         error: managerResult.error,
+//       });
+
+//       console.error(
+//         `[Admin Client Directory] Failed to read ${manager.managerId}:`,
+//         error,
+//       );
+//     }
+
+//     managerResults.push(managerResult);
+//   });
+
+//   summary.failedManagerCount = errors.length;
+
+//   if (summary.totalHours > 0) {
+//     summary.collectionRate = (summary.totalPaid / summary.totalHours) * 100;
+
+//     summary.debtExposure = (summary.totalOwed / summary.totalHours) * 100;
+//   }
+
+//   console.log(
+//     `[Admin Client Directory] Loaded ${summary.successfulManagerCount}/${managers.length} managers. Failed: ${errors.length}.`,
+//   );
+
+//   return {
+//     summary,
+//     managers: managerResults,
+//     errors,
+//     generatedAt: new Date().toISOString(),
+//   };
+// }
+
+function getAdminClientDirectoryData(sessionId, signature, request = {}) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const draw = Math.max(0, Number(request.draw) || 0);
+
+  const summary = {
+    totalManagers: managers.length,
+    successfulManagerCount: 0,
+    failedManagerCount: 0,
+    totalClients: 0,
+    totalProjects: 0,
+    totalHours: 0,
+    totalPaid: 0,
+    totalOwed: 0,
+    collectionRate: 0,
+    debtExposure: 0,
+  };
+
+  const managerResults = [];
+  const errors = [];
+
+  const parseMetric = (value) => {
+    const normalized = String(value ?? "")
+      .replace(/,/g, "")
+      .replace(/[^\d.-]/g, "");
+
+    const number = Number(normalized);
+
+    return Number.isFinite(number) ? number : 0;
+  };
+
+  managers.forEach((manager, index) => {
+    const result = {
+      managerId: manager.managerId,
+      managerName: manager.managerName,
+      clientCount: 0,
+      projectCount: 0,
+      hours: 0,
+      paid: 0,
+      owed: 0,
+      collectionRate: 0,
+      debtExposure: 0,
+      status: "success",
+      error: "",
+      clients: [],
+      _index: index,
+    };
+
+    try {
+      const managerSS = openSpreadsheetById(manager.spreadsheetId);
+      const analyticsSheet = managerSS.getSheetByName("Client Analytics");
+
+      if (!analyticsSheet) {
+        throw new Error('Missing "Client Analytics" sheet.');
+      }
+
+      const lastRow = analyticsSheet.getLastRow();
+
+      if (lastRow >= 2) {
+        const analytics = analyticsSheet
+          .getRange(2, 1, lastRow - 1, 8)
+          .getValues()
+          .filter((row) => row[0] !== "" && row[0] !== null);
+
+        analytics.forEach((row) => {
+          result.clientCount++;
+          result.paid += parseMetric(row[1]);
+          result.owed += parseMetric(row[2]);
+          result.hours += parseMetric(row[5]);
+          result.projectCount += parseMetric(row[6]);
+        });
+      }
+
+      if (result.hours > 0) {
+        result.collectionRate = (result.paid / result.hours) * 100;
+        result.debtExposure = (result.owed / result.hours) * 100;
+      }
+
+      summary.totalClients += result.clientCount;
+      summary.totalProjects += result.projectCount;
+      summary.totalHours += result.hours;
+      summary.totalPaid += result.paid;
+      summary.totalOwed += result.owed;
+
+      summary.successfulManagerCount++;
+    } catch (error) {
+      result.status = "failed";
+      result.error = error.message || String(error);
+
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: result.error,
+      });
+
+      console.error(
+        `[Admin Client Directory] Failed to read ${manager.managerId}:`,
+        error,
+      );
+    }
+
+    managerResults.push(result);
+  });
+
+  summary.failedManagerCount = errors.length;
+
+  if (summary.totalHours > 0) {
+    summary.collectionRate = (summary.totalPaid / summary.totalHours) * 100;
+
+    summary.debtExposure = (summary.totalOwed / summary.totalHours) * 100;
+  }
+
+  const search = String(request.search || "")
+    .trim()
+    .toLowerCase();
+
+  let filtered = search
+    ? managerResults.filter((manager) =>
+        [
+          manager.managerName,
+          manager.managerId,
+          manager.clientCount,
+          manager.projectCount,
+          manager.hours,
+          manager.paid,
+          manager.owed,
+          manager.collectionRate,
+          manager.debtExposure,
+          manager.status,
+        ].some((value) => String(value).toLowerCase().includes(search)),
+      )
+    : managerResults.slice();
+
+  const recordsTotal = managerResults.length;
+  const recordsFiltered = filtered.length;
+
+  const sortFields = [
+    "managerName",
+    "clientCount",
+    "projectCount",
+    "hours",
+    "paid",
+    "owed",
+    "collectionRate",
+    "debtExposure",
+  ];
+
+  const orderColumn = Math.floor(Number(request.orderColumn));
+  const orderField = sortFields[orderColumn] || "managerName";
+  const orderDirection =
+    String(request.orderDirection || "").toLowerCase() === "desc" ? -1 : 1;
+
+  filtered.sort((a, b) => {
+    const left = a[orderField];
+    const right = b[orderField];
+
+    let comparison;
+
+    if (typeof left === "string" || typeof right === "string") {
+      comparison = String(left).localeCompare(String(right), undefined, {
+        sensitivity: "base",
+      });
+    } else {
+      comparison = (Number(left) || 0) - (Number(right) || 0);
+    }
+
+    return comparison === 0 ? a._index - b._index : comparison * orderDirection;
+  });
+
+  const start = Math.max(0, Math.floor(Number(request.start) || 0));
+  const requestedLength = Math.floor(Number(request.length) || 10);
+  const pageLength =
+    requestedLength === -1
+      ? recordsFiltered
+      : Math.min(Math.max(requestedLength, 1), 100);
+
+  const data = filtered
+    .slice(start, start + pageLength)
+    .map(({ _index, ...manager }) => manager);
+
+  console.log(
+    `[Admin Client Directory] Loaded ${summary.successfulManagerCount}/${managers.length} managers. Failed: ${errors.length}.`,
+  );
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
+    summary,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminManagerClientDetails(sessionId, signature, managerId) {
+  requireAdminSession_(sessionId, signature);
+
+  const targetId = String(managerId || "").trim();
+
+  if (!targetId) {
+    throw new Error("A manager ID is required.");
+  }
+
+  const manager = getAdminDashboardManagers_().find(
+    (item) => String(item.managerId) === targetId,
+  );
+
+  if (!manager) {
+    throw new Error("Manager not found or unavailable.");
+  }
+
+  const managerSS = openSpreadsheetById(manager.spreadsheetId);
+  const analyticsSheet = managerSS.getSheetByName("Client Analytics");
+
+  if (!analyticsSheet) {
+    throw new Error('Missing "Client Analytics" sheet.');
+  }
+
+  const lastRow = analyticsSheet.getLastRow();
+
+  if (lastRow < 2) {
+    return {
+      managerId: targetId,
+      clients: [],
+    };
+  }
+
+  const analytics = analyticsSheet
+    .getRange(2, 1, lastRow - 1, 8)
+    .getValues()
+    .filter((row) => row[0] !== "" && row[0] !== null);
+
+  const clients = analytics.map((row) => {
+    const name = String(row[0] || "").trim();
+    const clientSheet = managerSS.getSheetByName(name);
+
+    const role = clientSheet
+      ? String(clientSheet.getRange("N17").getValue() || "").trim()
+      : "";
+
+    return {
+      name,
+      role,
+      paid: Number(row[1]) || 0,
+      owed: Number(row[2]) || 0,
+      netPaid: Number(row[3]) || 0,
+      collectionRate: Number(row[4]) || 0,
+      hours: Number(row[5]) || 0,
+      projects: Number(row[6]) || 0,
+      debtExposure: Number(row[7]) || 0,
+    };
+  });
+
+  return {
+    managerId: targetId,
+    clients,
+  };
+}
+
+function getClientSelectorData(sessionId, signature) {
+  const session = requireCapability(sessionId, signature, "clients.view");
+
+  const workspace = getManagerWorkspaceForSession_(session);
+  const managerSpreadsheet = workspace.spreadsheet;
+
+  const analyticsSheet = managerSpreadsheet.getSheetByName("Client Analytics");
+
+  if (!analyticsSheet) {
+    return [];
+  }
+
+  const lastRow = analyticsSheet.getLastRow();
+
+  if (lastRow < 2) {
+    return [];
+  }
+
+  const clients = analyticsSheet
+    .getRange(2, 1, lastRow - 1, 1)
+    .getDisplayValues()
+    .flat()
+    .map((name) => String(name || "").trim())
+    .filter(Boolean);
+
+  return [...new Set(clients)]
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name }));
+}

@@ -321,7 +321,7 @@ const reportsDataExportPage = (() => {
       return;
     }
 
-    DataTableModule.hideTableOverlay(BILLING_TABLE_ID);
+    DataTableModule.hideLoader(BILLING_TABLE_ID);
 
     DataTableModule.destroy(BILLING_TABLE_ID);
 

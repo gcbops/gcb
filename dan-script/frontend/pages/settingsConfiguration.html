@@ -80,6 +80,7 @@
                                 class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
                                 id="btnClearCache"
                             >
+                                <i class="fa fa-trash-can me-1"></i>
                                 Run Clean
                             </button>
                         </div>
@@ -269,7 +270,44 @@
                                 class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
                                 id="btnOpenFormulaInjection"
                             >
+                                <i class="fas fa-syringe me-1"></i>
                                 Inject Formula
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Formula List Export -->
+                    <div
+                        data-required-role="admin"
+                        class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all"
+                    >
+                        <div class="d-flex align-items-center me-3">
+                            <div
+                                class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
+                                style="width: 42px; height: 42px; min-width: 42px"
+                            >
+                                <i class="fa fa-file-text font-size-md"></i>
+                            </div>
+
+                            <div>
+                                <div class="font-weight-bold text-dark font-size-sm mb-0">
+                                    Export Formula List
+                                </div>
+
+                                <div class="text-muted font-size-xs">
+                                    Export formulas and static cell values from a selected template sheet.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="action-control-zone">
+                            <button
+                                type="button"
+                                class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
+                                id="btnExportFormulaList"
+                            >
+                                <i class="fa fa-download me-1"></i>
+                                Export List
                             </button>
                         </div>
                     </div>
@@ -305,6 +343,7 @@
                                 class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
                                 id="btnBackupAllSheets"
                             >
+                                <i class="fa fa-box-archive me-1"></i>
                                 Run Backup
                             </button>
                         </div>
@@ -650,7 +689,7 @@
                                 <th>Backup Date</th>
                                 <th>Backup Name</th>
                                 <th>ZIP Contents</th>
-                                <th>Actions</th>
+                                <th class="text-center">Actions</th>
                             </tr>
                         </thead>
                         <tbody id="backup-history-body"></tbody>

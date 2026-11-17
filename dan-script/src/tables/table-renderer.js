@@ -87,7 +87,7 @@ const TableRenderer = (() => {
      * Asana Link and Client-name popover trigger (Activity Today only)
      * Leave raw URL for DataTables rendering.
      */
-    if (isActivityTable && (colIndex === 0 || colIndex === 2)) {
+    if (isActivityTable && (colIndex === 0 || colIndex === 3)) {
       $td.text(isEmptyCell(cell) ? "" : String(cell).trim());
       return $td;
     }
@@ -131,7 +131,7 @@ const TableRenderer = (() => {
     const $table = $tbody.closest("table");
     const tableId = $table.attr("id");
 
-    DataTableModule.hideTableOverlay(tableId);
+    DataTableModule.hideLoader(tableId);
     
     const columnCount = $table.find("thead tr:first th").length;
 

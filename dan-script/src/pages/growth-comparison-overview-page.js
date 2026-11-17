@@ -1,22 +1,43 @@
 import { GcbAuthModule } from "../auth/auth.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 import { ChartModule } from "../components/charts.js";
 import { AppUtils } from "../utils/utils.js";
 
 const growthComparisonOverviewPage = (() => {
   const CACHE_KEY = "growthComparison";
+  let isAdmin = false;
 
   function init() {
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
+    loadData();
+  }
+
+  function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    loadAdminGrowthComparison("#growth-comparison");
+    
+    initMonthlyHoursChart();
+  }
+
+  function loadMemberData() {
     loadGrowthComparison("#growth-comparison");
 
     initMonthlyHoursChart();
-
-    // ChartModule.loadChart("yearly");
   }
 
   function destroy() {
     $(document).off(".monthlyHoursByYear");
-
-    hideMonthlyHoursChartLoading();
 
     ChartModule.destroyChart?.("monthly_hours_by_year");
   }
@@ -35,10 +56,6 @@ const growthComparisonOverviewPage = (() => {
     // Default: previous year + current year
     $year.val([currentYear - 1, currentYear].filter((year) => year >= 2024));
 
-    // Select2Module.init($year, {
-    //   closeOnSelect: false,
-    //   placeholder: "Select years",
-    // });
   }
 
   function bindMonthlyHoursFilters() {
@@ -53,27 +70,23 @@ const growthComparisonOverviewPage = (() => {
     const selectedYears = $("#monthlyHoursYearFilter")
       .val()
       ?.map(Number)
-      .filter((year) => Number.isInteger(year) && year >= 2024);
+      .filter(
+        (year) =>
+          Number.isInteger(year) &&
+          year >= 2024 &&
+          year <= new Date().getFullYear(),
+      );
 
     if (!selectedYears?.length) {
       AppUtils.showError("Please select at least one year.");
       return;
     }
 
-    if (showLoading) {
-      showMonthlyHoursChartLoading();
-    }
+    const loader = isAdmin
+      ? ChartModule.loadAdminMonthlyHoursByYearChart
+      : ChartModule.loadMonthlyHoursByYearChart;
 
-    ChartModule.loadChart(
-      "monthly_hours_by_year",
-      false,
-      selectedYears,
-      false,
-      false,
-      {},
-      undefined,
-      hideMonthlyHoursChartLoading,
-    );
+    loader(selectedYears);
   }
 
   function initMonthlyHoursChart() {
@@ -82,28 +95,6 @@ const growthComparisonOverviewPage = (() => {
     bindMonthlyHoursFilters();
 
     loadMonthlyHoursChart(false);
-  }
-
-  function showMonthlyHoursChartLoading() {
-    $("#chart-monthly_hours_by_year-loading").removeClass("d-none");
-
-    $("#monthlyHoursYearFilter, #monthlyHoursFilterSubmit").prop(
-      "disabled",
-      true,
-    );
-
-    ChartModule.animateChart("monthly_hours_by_year", true, 1800);
-  }
-
-  function hideMonthlyHoursChartLoading() {
-    ChartModule.animateChart("monthly_hours_by_year", false);
-
-    $("#monthlyHoursYearFilter, #monthlyHoursFilterSubmit").prop(
-      "disabled",
-      false,
-    );
-
-    $("#chart-monthly_hours_by_year-loading").addClass("d-none");
   }
 
   async function loadGrowthComparison(
@@ -154,6 +145,51 @@ const growthComparisonOverviewPage = (() => {
 
       AppUtils.showError(
         error?.message || "Unable to load growth comparison data.",
+      );
+    }
+  }
+
+  async function loadAdminGrowthComparison(
+    containerSelector,
+    currentYear = new Date().getFullYear(),
+    comparisonYear = new Date().getFullYear() - 1,
+    refresh = false,
+    log = false,
+  ) {
+    const cacheKey = `admin_${CACHE_KEY}_${currentYear}_${comparisonYear}`;
+
+    try {
+      const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        cacheKey,
+        "getAdminGrowthComparisonSummary",
+        [sessionId, signature, currentYear, comparisonYear],
+        (data) => {
+          if (!data) {
+            console.info(
+              `No admin growth comparison data found for ${currentYear} vs ${comparisonYear}.`,
+            );
+            return;
+          }
+
+          if (log) {
+            console.log("[Admin GrowthComparison] Data:", data);
+          }
+
+          renderGrowthComparison(containerSelector, data);
+        },
+        log,
+        refresh,
+      );
+    } catch (error) {
+      console.error(
+        "[Admin GrowthComparison] Failed to load comparison:",
+        error,
+      );
+
+      AppUtils.showError(
+        error?.message || "Unable to load admin growth comparison data.",
       );
     }
   }

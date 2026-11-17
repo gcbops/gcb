@@ -36,7 +36,9 @@ const RequestWidget = (() => {
 
   const OPERATION_LOG_BATCH_SIZE = 50;
 
-  function init() {
+  function init(googleSub) {
+    RequestManager.initializeForAccount(googleSub);
+
     if (document.getElementById("gcb-request-widget")) {
       return;
     }
@@ -99,6 +101,7 @@ const RequestWidget = (() => {
             type="button"
             class="gcb-request-tab"
             data-request-category="hours"
+            data-required-role="manager"
             aria-pressed="false"
           >
             <i class="pe-7s-clock" aria-hidden="true"></i>
@@ -431,17 +434,17 @@ const RequestWidget = (() => {
                 the browser did not receive confirmation.
               </p>
             `
-                    : "",
-                  hasReportGeneration
-                    ? `
+            : "",
+          hasReportGeneration
+            ? `
               <p>
                 <strong>Report generation:</strong>
                 A PDF or CSV may already exist. Retrying could create another file.
               </p>
             `
-                    : "",
-                  hasDelivery
-                    ? `
+            : "",
+          hasDelivery
+            ? `
               <p class="mb-0">
                 <strong>Message delivery:</strong>
                 An email or Discord message may already have been sent.
@@ -449,7 +452,7 @@ const RequestWidget = (() => {
               </p>
             `
             : "",
-          ]
+        ]
           .filter(Boolean)
           .join("");
 
@@ -852,7 +855,7 @@ const RequestWidget = (() => {
 
         return;
       }
-  
+
       const reportDownloadButton = event.target.closest(
         "[data-request-report-download]",
       );
@@ -944,8 +947,6 @@ const RequestWidget = (() => {
           dismissHistoryButton.dataset.requestDismissHistory,
         );
       }
-
-
     });
 
     root.addEventListener("change", (event) => {
@@ -1161,9 +1162,12 @@ const RequestWidget = (() => {
   }
 
   function getFriendlyRequestProgress(message) {
-    const normalized = String(message || "").toLowerCase();
+    const normalized = String(message || "")
+      .toLowerCase()
+      .trim();
 
     const progressMessages = [
+      // Reports
       {
         match: ["checking for an existing report"],
         title: "Checking existing reports",
@@ -1214,18 +1218,58 @@ const RequestWidget = (() => {
         title: "Saving your report",
         message: "The PDF is being saved to your reports folder.",
       },
+
+      // Formula Clone
+      {
+        match: ["preparing formula clone deployment"],
+        title: "Preparing formula clone",
+        message: "Preparing the template and destination spreadsheets.",
+      },
+      {
+        match: ["formula clone deployment completed"],
+        title: "Formula clone completed",
+        message: "The formula clone deployment has finished.",
+      },
+      {
+        match: ["formula clone deployment finished with errors"],
+        title: "Formula clone finished with errors",
+        message: "Some destination spreadsheets could not be updated.",
+      },
+
+      // Formula Injection
+      {
+        match: ["preparing formula injection"],
+        title: "Preparing formula injection",
+        message: "Preparing the selected sheets and formula deployment.",
+      },
+      {
+        match: ["formula injection completed"],
+        title: "Formula injection completed",
+        message: "The formula deployment has finished.",
+      },
+      {
+        match: ["formula injection finished with errors"],
+        title: "Formula injection finished with errors",
+        message: "Some destination sheets could not be updated.",
+      },
     ];
 
     const matched = progressMessages.find((item) =>
       item.match.some((value) => normalized.includes(value)),
     );
 
-    return (
-      matched || {
-        title: "Processing your request",
-        message: "Your report is being generated. Please wait.",
-      }
-    );
+    if (matched) {
+      return matched;
+    }
+
+    // Never display report-specific text for unrelated requests.
+    return {
+      title: "Processing your request",
+      message:
+        !normalized || normalized === "processing request"
+          ? "Your request is being processed. Please wait."
+          : String(message),
+    };
   }
 
   function getClientGroupKey(request) {
@@ -1237,15 +1281,22 @@ const RequestWidget = (() => {
       request.clientName ||
       request.client;
 
-    // Fallback: extract the client from titles such as
-    // "Add 1.5 hours — Toki Maru"
-    const titleMatch = String(request.title || "").match(/[—–-]\s*(.+)$/);
+    // Only extract a client name from titles for client-related requests.
+    const clientRequestTypes = [
+      "record-hours",
+      "edit-today-hours",
+      "update-client-record-status",
+    ];
+
+    const titleMatch = clientRequestTypes.includes(request.type)
+      ? String(request.title || "").match(/[—–-]\s*(.+)$/)
+      : null;
 
     const resolvedClient = clientName || titleMatch?.[1]?.trim() || "";
 
     return resolvedClient
       ? `client:${String(resolvedClient).trim().toLowerCase()}`
-      : `request:${request.id}`;
+      : "other-requests";
   }
 
   function groupRequestsByClient(requests) {
@@ -1261,14 +1312,24 @@ const RequestWidget = (() => {
         request.payload?.client_name ||
         request.clientName ||
         request.client ||
-        String(request.title || "")
-          .match(/[—–-]\s*(.+)$/)?.[1]
-          ?.trim();
+        "";
+
+      const clientRequestTypes = [
+        "record-hours",
+        "edit-today-hours",
+        "update-client-record-status",
+      ];
+
+      const titleMatch = clientRequestTypes.includes(request.type)
+        ? String(request.title || "").match(/[—–-]\s*(.+)$/)
+        : null;
+
+      const resolvedClient = clientName || titleMatch?.[1]?.trim();
 
       if (!groups.has(key)) {
         groups.set(key, {
           key,
-          clientName: clientName || request.title || "Other request",
+          clientName: resolvedClient || "Other requests",
           requests: [],
         });
       }
@@ -1277,6 +1338,404 @@ const RequestWidget = (() => {
     });
 
     return [...groups.values()];
+  }
+
+  function renderFormulaCloneDetails(result) {
+    const backups = Array.isArray(result.backups) ? result.backups : [];
+    const destinations = Array.isArray(result.results) ? result.results : [];
+
+    const backupLink = (backup, label) => {
+      if (!backup?.url) {return "";}
+
+      let url;
+
+      try {
+        url = new URL(backup.url);
+
+        if (
+          url.protocol !== "https:" ||
+          !["drive.google.com", "docs.google.com"].includes(
+            url.hostname.toLowerCase(),
+          ) ||
+          url.username ||
+          url.password
+        ) {
+          return "";
+        }
+      } catch {
+        return "";
+      }
+
+      return `
+      <a
+        href="${escapeHTML(url.href)}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >${escapeHTML(label)}</a>
+    `;
+    };
+
+    const destinationRows = destinations
+      .map((item) => {
+        const name = item.spreadsheetName || item.managerId || "Destination";
+        const status = item.success ? "Updated" : "Failed";
+
+        return `
+        <div class="gcb-request-detail-row">
+          <div>
+            <strong>${escapeHTML(name)}</strong>
+            <span>${escapeHTML(item.sheetName || "")}</span>
+            ${
+              item.error
+                ? `<span class="text-danger">${escapeHTML(item.error)}</span>`
+                : ""
+            }
+            ${item.details ? `<span>${escapeHTML(item.details)}</span>` : ""}
+          </div>
+          <strong class="${item.success ? "text-success" : "text-danger"}">
+            ${status}
+          </strong>
+        </div>
+      `;
+      })
+      .join("");
+
+    return `
+    <div class="gcb-request-formula-clone-details">
+      <strong class="gcb-request-section-title">
+        Formula Clone Results
+      </strong>
+
+      <div class="gcb-request-detail-row">
+        <span>Updated</span>
+        <strong>${Number(result.updated || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Failed</span>
+        <strong>${Number(result.failed || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Skipped</span>
+        <strong>${Number(result.skipped || 0)}</strong>
+      </div>
+
+      ${
+        backups.length
+          ? `
+            <div class="gcb-request-formula-clone-backups">
+              <strong>Spreadsheet backups</strong>
+              ${backups
+                .map(
+                  (backup) => `
+                    <div class="gcb-request-detail-row">
+                      <span>${escapeHTML(backup.spreadsheetName || backup.name || "Spreadsheet backup")}</span>
+                      ${backupLink(backup, "Open backup")}
+                    </div>
+                  `,
+                )
+                .join("")}
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        result.txtBackup
+          ? `
+            <div class="gcb-request-formula-clone-backups">
+              <strong>Audit backup</strong>
+              <div class="gcb-request-detail-row">
+                <span>${escapeHTML(result.txtBackup.name || "TXT backup")}</span>
+                ${backupLink(result.txtBackup, "Open audit backup")}
+              </div>
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        destinations.length
+          ? `
+            <div class="gcb-request-formula-clone-destinations">
+              <strong>Destination results</strong>
+              ${destinationRows}
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `;
+  }
+
+  function renderFormulaInjectionDetails(request, result) {
+    const destinations = Array.isArray(result.results) ? result.results : [];
+
+    const target = request.payload?.target || result.target || "";
+    const scope = request.payload?.scope || result.scope || "";
+    const sheetName = request.payload?.sheetName || result.sheetName || "";
+    const cellRef = request.payload?.cellRef || result.cellRef || "";
+    const formula = request.payload?.formula || result.formula || "";
+
+    const destinationRows = destinations
+      .map((item) => {
+        const name =
+          item.spreadsheetName ||
+          item.managerId ||
+          item.sheetName ||
+          "Destination";
+
+        return `
+        <div class="gcb-request-detail-row">
+          <div>
+            <strong>${escapeHTML(name)}</strong>
+            ${
+              item.sheetName ? `<span>${escapeHTML(item.sheetName)}</span>` : ""
+            }
+            ${
+              item.error
+                ? `<span class="text-danger">${escapeHTML(item.error)}</span>`
+                : ""
+            }
+            ${
+              item.details
+                ? `<span>${escapeHTML(
+                    typeof item.details === "string"
+                      ? item.details
+                      : JSON.stringify(item.details),
+                  )}</span>`
+                : ""
+            }
+          </div>
+
+          <strong class="${item.success ? "text-success" : "text-danger"}">
+            ${item.success ? "Updated" : "Failed"}
+          </strong>
+        </div>
+      `;
+      })
+      .join("");
+
+    return `
+    <div class="gcb-request-formula-injection-details">
+      <strong class="gcb-request-section-title">
+        Formula Injection Results
+      </strong>
+
+      <div class="gcb-request-detail-row">
+        <span>Target</span>
+        <strong>${escapeHTML(target)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Deployment scope</span>
+        <strong>${escapeHTML(scope)}</strong>
+      </div>
+
+      ${
+        sheetName
+          ? `
+            <div class="gcb-request-detail-row">
+              <span>Sheet</span>
+              <strong>${escapeHTML(sheetName)}</strong>
+            </div>
+          `
+          : ""
+      }
+
+      <div class="gcb-request-detail-row">
+        <span>Cell reference</span>
+        <strong>${escapeHTML(cellRef)}</strong>
+      </div>
+
+      ${
+        formula
+          ? `
+            <div class="gcb-request-formula-value">
+              <span>Formula</span>
+              <code>${escapeHTML(formula)}</code>
+            </div>
+          `
+          : ""
+      }
+
+      <div class="gcb-request-detail-row">
+        <span>Updated</span>
+        <strong>${Number(result.updated || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Failed</span>
+        <strong>${Number(result.failed || 0)}</strong>
+      </div>
+
+      ${
+        destinations.length
+          ? `
+            <div class="gcb-request-formula-injection-destinations">
+              <strong>Destination results</strong>
+              ${destinationRows}
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `;
+  }
+
+  function renderAdminBackupDetails(result) {
+    const zip = result.zip || {};
+    const failedFiles = Array.isArray(result.failedFiles)
+      ? result.failedFiles
+      : [];
+
+    const collectionErrors = Array.isArray(result.collectionErrors)
+      ? result.collectionErrors
+      : [];
+
+    const zipLink = (() => {
+      if (!zip.zipUrl) {return "";}
+
+      try {
+        const url = new URL(zip.zipUrl);
+
+        if (
+          url.protocol !== "https:" ||
+          !["drive.google.com", "docs.google.com"].includes(
+            url.hostname.toLowerCase(),
+          ) ||
+          url.username ||
+          url.password
+        ) {
+          return "";
+        }
+
+        return `
+        <a
+          href="${escapeHTML(url.href)}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Download / Open ZIP</a>
+      `;
+      } catch {
+        return "";
+      }
+    })();
+
+    const status = String(result.status || "UNKNOWN").toUpperCase();
+
+    const statusClass =
+      status === "SUCCESS"
+        ? "text-success"
+        : status === "PARTIAL"
+          ? "text-warning"
+          : "text-danger";
+
+    const failedFileRows = failedFiles
+      .map(
+        (item) => `
+        <div class="gcb-request-detail-row">
+          <div>
+            <strong>${escapeHTML(item.name || "Unknown file")}</strong>
+            <span class="text-danger">${escapeHTML(item.error || "Export failed")}</span>
+          </div>
+        </div>
+      `,
+      )
+      .join("");
+
+    const collectionErrorRows = collectionErrors
+      .map(
+        (item) => `
+        <div class="gcb-request-detail-row">
+          <div>
+            <strong>${escapeHTML(item.managerId || "Unknown manager")}</strong>
+            <span class="text-danger">${escapeHTML(item.error || "Collection failed")}</span>
+          </div>
+        </div>
+      `,
+      )
+      .join("");
+
+    return `
+    <div class="gcb-request-admin-backup-details">
+      <strong class="gcb-request-section-title">
+        Admin Combined Backup Results
+      </strong>
+
+      <div class="gcb-request-detail-row">
+        <span>Backup status</span>
+        <strong class="${statusClass}">
+          ${escapeHTML(status)}
+        </strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Enabled managers</span>
+        <strong>${Number(result.managerCount || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Files processed</span>
+        <strong>${Number(result.processed || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Files exported</span>
+        <strong>${Number(result.exportedFiles || 0)}</strong>
+      </div>
+
+      <div class="gcb-request-detail-row">
+        <span>Skipped / Failed</span>
+        <strong>${Number(result.skipped || 0)}</strong>
+      </div>
+
+      ${
+        zip.zipName
+          ? `
+            <div class="gcb-request-detail-row">
+              <span>Backup archive</span>
+              <strong>${escapeHTML(zip.zipName)}</strong>
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        zipLink
+          ? `
+            <div class="gcb-request-detail-row">
+              <span>ZIP archive</span>
+              ${zipLink}
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        failedFiles.length
+          ? `
+            <div class="gcb-request-formula-clone-destinations">
+              <strong>Failed file exports (${failedFiles.length})</strong>
+              ${failedFileRows}
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        collectionErrors.length
+          ? `
+            <div class="gcb-request-formula-clone-destinations">
+              <strong>Manager collection errors (${collectionErrors.length})</strong>
+              ${collectionErrorRows}
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `;
   }
 
   function renderRequestCard(request, state) {
@@ -1331,6 +1790,56 @@ const RequestWidget = (() => {
     const isEmailDelivery = request.type === "send-report-email";
     const isDiscordDelivery = request.type === "send-report-discord";
     const isDeliveryRequest = isEmailDelivery || isDiscordDelivery;
+
+    const isFormulaClone = request.type === "formula-clone";
+
+    const formulaCloneResult =
+      request.result && typeof request.result === "object"
+        ? request.result
+        : {};
+
+    const hasFormulaCloneDetails =
+      isFormulaClone &&
+      isHistory &&
+      Boolean(
+        formulaCloneResult.backups?.length ||
+        formulaCloneResult.txtBackup ||
+        formulaCloneResult.results?.length,
+      );
+
+    const isFormulaInjection = request.type === "formula-injection";
+
+    const formulaInjectionResult =
+      request.result && typeof request.result === "object"
+        ? request.result
+        : {};
+
+    const hasFormulaInjectionDetails =
+      isFormulaInjection &&
+      isHistory &&
+      Boolean(
+        formulaInjectionResult.results?.length ||
+        formulaInjectionResult.cellRef ||
+        formulaInjectionResult.updated ||
+        formulaInjectionResult.failed,
+      );
+
+    const isAdminBackup = request.type === "admin-combined-backup";
+
+    const adminBackupResult =
+      request.result && typeof request.result === "object"
+        ? request.result
+        : {};
+
+    const hasAdminBackupDetails =
+      isAdminBackup &&
+      isHistory &&
+      Boolean(
+        adminBackupResult.status ||
+        adminBackupResult.zip ||
+        adminBackupResult.managerCount != null ||
+        adminBackupResult.collectionErrors?.length,
+      );
 
     const deliveryResult =
       request.result && typeof request.result === "object" ? request.result : {};
@@ -1480,6 +1989,9 @@ const RequestWidget = (() => {
       (hasOperationLogs ||
         hasHourDetails ||
         hasDeliveryDetails ||
+        hasFormulaCloneDetails ||
+        hasFormulaInjectionDetails ||
+        hasAdminBackupDetails ||
         Boolean(errorDetails) ||
         Boolean(genericPayload));
 
@@ -1491,7 +2003,26 @@ const RequestWidget = (() => {
           ${expandedDetails.has(request.id) ? "" : "hidden"}
         >
           ${isHistory ? renderRequestOperationSummary(request, requestLogs) : ""}
+
           ${operationLogsHTML}
+
+          ${
+            hasFormulaCloneDetails
+              ? renderFormulaCloneDetails(formulaCloneResult)
+              : ""
+          }
+
+          ${
+            hasFormulaInjectionDetails
+              ? renderFormulaInjectionDetails(request, formulaInjectionResult)
+              : ""
+          }
+
+          ${
+            hasAdminBackupDetails
+              ? renderAdminBackupDetails(adminBackupResult)
+              : ""
+          }
 
           ${
             hasHourDetails
@@ -1546,7 +2077,11 @@ const RequestWidget = (() => {
                         </span>
                       `;
                       } else {
-                        const prefix = isDeleted ? "−" : isRecordHours ? "+" : "";
+                        const prefix = isDeleted
+                          ? "−"
+                          : isRecordHours
+                            ? "+"
+                            : "";
                         hoursDisplay = `
                         <span class="${hoursClass}">
                           ${prefix}${escapeHTML(currentHours)} h

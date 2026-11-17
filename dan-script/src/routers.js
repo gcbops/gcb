@@ -105,7 +105,7 @@ const RouterModule = (() => {
 
   function getInitialPage() {
     const templatePage = window.GCB_INITIAL_PAGE;
-    const savedPage = localStorage.getItem("gcb_currentPageGC");
+    const savedPage = AppUtils.cacheGet("currentPageGC");
 
     /*
      * ------------------------------------------------
@@ -147,7 +147,7 @@ const RouterModule = (() => {
   function setCurrentPage(pageName) {
     currentPage = pageName;
 
-    localStorage.setItem("gcb_currentPageGC", pageName);
+    AppUtils.cacheSet("currentPageGC", pageName);
   }
 
   function getCurrentPage() {

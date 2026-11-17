@@ -2,6 +2,8 @@ import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
+import { ChartModule } from "../components/charts.js";
 import { HourTargetProgress } from "../hours/hour-target-progress.js";
 import { AppUtils } from "../utils/utils.js";
 import { ValidationModule } from "../utils/validations.js";
@@ -13,6 +15,8 @@ const performanceTargetPage = (() => {
 
   const TARGET_MODAL_ID = "#app-modal";
 
+  let isAdmin = false;
+
   function init() {
     if (initialized) {
       return;
@@ -20,9 +24,30 @@ const performanceTargetPage = (() => {
 
     initialized = true;
 
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
     bindEvents();
+    loadData();
+  }
+
+  function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    ChartModule.loadAdminMonthlyTargetChart();
+  }
+
+  function loadMemberData() {
     loadTargetProgress();
-    loadTargetChart();
+    ChartModule.loadMonthlyTargetChart();
   }
 
   function destroy() {
@@ -74,13 +99,6 @@ const performanceTargetPage = (() => {
 
       AppUtils.showError(error?.message || "Unable to load target data.");
     }
-  }
-
-  function loadTargetChart() {
-    HourTargetProgress.loadTargetChart(
-      "targetChart",
-      "getCurrentYearTargetChartData",
-    );
   }
 
   // --------------------------------------------------

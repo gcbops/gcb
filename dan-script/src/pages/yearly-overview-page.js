@@ -1,9 +1,35 @@
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 import { ChartModule } from "../components/charts.js";
 import { HourSummary } from "../hours/hour-summary.js";
 import { AppUtils } from "../utils/utils.js";
 
 const yearlyOverviewPage = (() => {
+  let isAdmin = false;
+
   function init() {
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
+    loadData();
+  }
+
+  function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    HourSummary.loadAdminYearHoursSummary("#year-hours-summary");
+    
+    initYearlyMonthlyHoursChart();
+  }
+
+  function loadMemberData() {
     HourSummary.loadYearHoursSummary("#year-hours-summary");
 
     initYearlyMonthlyHoursChart();
@@ -12,13 +38,10 @@ const yearlyOverviewPage = (() => {
   function destroy() {
     $(document).off(".yearlyMonthlyHours");
 
-    hideYearlyMonthlyHoursChartLoading();
-
     ChartModule.destroyChart?.("yearly_monthly_hours");
   }
 
   function loadYearlyMonthlyHoursChart(
-    showLoading = true,
     selectedYear = null,
   ) {
     const year = selectedYear ?? Number($("#chartYearFilter").val());
@@ -28,22 +51,11 @@ const yearlyOverviewPage = (() => {
       return;
     }
 
-    if (showLoading) {
-      showYearlyMonthlyHoursChartLoading();
-    }
+    const loader = isAdmin
+      ? ChartModule.loadAdminYearlyMonthlyHoursChart
+      : ChartModule.loadYearlyMonthlyHoursChart;
 
-    // Select2Module.init(".chart-filters");
-
-    ChartModule.loadChart(
-      "yearly_monthly_hours",
-      false,
-      year,
-      false,
-      false,
-      {},
-      undefined,
-      hideYearlyMonthlyHoursChartLoading,
-    );
+    loader(year);
   }
 
   function bindYearlyMonthlyHoursChartFilters() {
@@ -77,23 +89,7 @@ const yearlyOverviewPage = (() => {
 
     bindYearlyMonthlyHoursChartFilters();
 
-    loadYearlyMonthlyHoursChart(false, currentYear);
-  }
-
-  function showYearlyMonthlyHoursChartLoading() {
-    $("#chart-yearly_monthly_hours-loading").removeClass("d-none");
-
-    $("#chartYearFilter, #chartFilterSubmit").prop("disabled", true);
-
-    ChartModule.animateChart("yearly_monthly_hours", true, 1800);
-  }
-
-  function hideYearlyMonthlyHoursChartLoading() {
-    ChartModule.animateChart("yearly_monthly_hours", false);
-
-    $("#chartYearFilter, #chartFilterSubmit").prop("disabled", false);
-
-    $("#chart-yearly_monthly_hours-loading").addClass("d-none");
+    loadYearlyMonthlyHoursChart(currentYear);
   }
 
   return {

@@ -856,6 +856,128 @@ const HourSummary = (() => {
     }
   }
 
+  async function loadAdminTodayChargedHours() {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminTodayChargedHours",
+        "getAdminTodayChargedHours",
+        [sessionId, signature],
+        (data) => {
+          if (!data) {
+            AppUtils.showError("Unable to load today's hours.");
+            return;
+          }
+
+          renderTodayChargedHours(data);
+        },
+        false,
+        true,
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      AppUtils.showError(
+        error?.message || "Failed to load today's hours summary.",
+      );
+    }
+  }
+
+  async function loadAdminDailyOverviewSummary() {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminDailyOverviewSummary",
+        "getAdminDailyOverviewSummary",
+        [sessionId, signature],
+        (data) => {
+          if (!data) {
+            AppUtils.showError("No daily analytics found.");
+            return;
+          }
+
+          renderDailyOverviewSummary(data);
+        },
+        false,
+        true,
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      AppUtils.showError(
+        error?.message || "Failed to load daily hours summary.",
+      );
+    }
+  }
+
+  async function loadAdminMonthlyHoursSummary(containerSelector) {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminMonthlyHoursSummary",
+        "getAdminMonthlyHoursSummary",
+        [sessionId, signature],
+        (data) => {
+          if (!data) {
+            AppUtils.showError("No monthly analytics found.");
+            return;
+          }
+
+          renderMonthlyHoursSummary(containerSelector, data);
+        },
+        false,
+        true,
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      AppUtils.showError(
+        error?.message || "Failed to load monthly hours summary.",
+      );
+    }
+  }
+
+  async function loadAdminYearHoursSummary(containerSelector) {
+    const currentYear = new Date().getFullYear();
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminYearHoursSummary",
+        "getAdminYearHoursSummary",
+        [sessionId, signature, currentYear],
+        (data) => {
+          if (!data) {
+            console.info("No admin yearly analytics found.");
+            return;
+          }
+
+          renderYearHoursSummary(containerSelector, data);
+        },
+        false,
+        true,
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      AppUtils.showError(
+        error?.message || "Failed to load admin yearly hours summary.",
+      );
+    }
+  }
+
   return {
     loadHoursSummary,
     loadYearHoursSummary,
@@ -866,6 +988,10 @@ const HourSummary = (() => {
     // admin
 
     loadAdminHoursSummary,
+    loadAdminTodayChargedHours,
+    loadAdminDailyOverviewSummary,
+    loadAdminMonthlyHoursSummary,
+    loadAdminYearHoursSummary
   };
 })();
 

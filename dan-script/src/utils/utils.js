@@ -10,6 +10,7 @@ const AppUtils = (() => {
   // ---- CACHE ----
 
   const APP_CACHE_PREFIX = "gcb_";
+  const ACCOUNT_SUB_KEY = "gcb_account_sub";
   const CACHE_EXPIRY = {
     MINUTE: 60 * 1000,
     FIVE_MINUTES: 5 * 60 * 1000,
@@ -46,26 +47,20 @@ const AppUtils = (() => {
     return version ? `${cacheKey}_${version}` : cacheKey;
   }
 
-  /**
-   * Get the actual localStorage key used by the app.
-   *
-   * Example:
-   *   getStorageKey("chartData_daily")
-   *   -> "gcb_chartData_daily"
-   */
   function getStorageKey(key) {
-    return `${APP_CACHE_PREFIX}${key}`;
+    const googleSub = localStorage.getItem(ACCOUNT_SUB_KEY);
+
+    if (!googleSub || !key) {
+      return null;
+    }
+
+    return `${APP_CACHE_PREFIX}${encodeURIComponent(googleSub)}_cache_${key}`;
   }
 
-  /**
-   * Get the timestamp key for a cache item.
-   *
-   * Example:
-   *   gcb_chartData_daily
-   *   gcb_chartData_daily_time
-   */
   function getCacheTimeKey(key) {
-    return `${getStorageKey(key)}_time`;
+    const storageKey = getStorageKey(key);
+
+    return storageKey ? `${storageKey}_time` : null;
   }
 
   /**
@@ -78,6 +73,10 @@ const AppUtils = (() => {
 
     const storageKey = getStorageKey(key);
     const timeKey = getCacheTimeKey(key);
+
+    if (!storageKey || !timeKey) {
+      return;
+    }
 
     try {
       localStorage.setItem(storageKey, JSON.stringify(data));
@@ -102,6 +101,10 @@ const AppUtils = (() => {
 
     const storageKey = getStorageKey(key);
     const timeKey = getCacheTimeKey(key);
+
+    if (!storageKey || !timeKey) {
+      return null;
+    }
 
     const cached = localStorage.getItem(storageKey);
     const time = Number(localStorage.getItem(timeKey) || 0);
@@ -131,7 +134,13 @@ const AppUtils = (() => {
       return true;
     }
 
-    const time = Number(localStorage.getItem(getCacheTimeKey(key)) || 0);
+    const timeKey = getCacheTimeKey(key);
+
+    if (!timeKey) {
+      return true;
+    }
+
+    const time = Number(localStorage.getItem(timeKey) || 0);
 
     if (!time) {
       return true;
@@ -148,12 +157,57 @@ const AppUtils = (() => {
       return;
     }
 
+    const storageKey = getStorageKey(key);
+    const timeKey = getCacheTimeKey(key);
+
+    if (!storageKey || !timeKey) {
+      return;
+    }
+
     try {
-      localStorage.removeItem(getStorageKey(key));
-      localStorage.removeItem(getCacheTimeKey(key));
+      localStorage.removeItem(storageKey);
+      localStorage.removeItem(timeKey);
     } catch (e) {
       console.error("Cache clear failed:", key, e);
     }
+  }
+
+  /**
+   * Clear all cache entries matching a cache-key prefix.
+   *
+   * Removes both the data key and its timestamp key.
+   *
+   * Example:
+   *   cacheClearByPrefix("clientDirectoryPage")
+   *
+   * Removes:
+   *   gcb_clientDirectoryPage_...
+   *   gcb_clientDirectoryPage_..._time
+   */
+  function cacheClearByPrefix(prefix) {
+    if (!prefix) {
+      return;
+    }
+
+    const storagePrefix = getStorageKey(prefix);
+
+    if (!storagePrefix) {
+      return;
+    }
+
+    const keysToRemove = [];
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+
+      if (key && key.startsWith(storagePrefix)) {
+        keysToRemove.push(key);
+      }
+    }
+
+    keysToRemove.forEach((key) => {
+      localStorage.removeItem(key);
+    });
   }
 
   /**
@@ -175,6 +229,10 @@ const AppUtils = (() => {
       const storageKey = getStorageKey(key);
       const timeKey = getCacheTimeKey(key);
 
+      if (!storageKey || !timeKey) {
+        return;
+      }
+
       if (localStorage.getItem(storageKey)) {
         localStorage.setItem(timeKey, String(Date.now()));
       }
@@ -187,17 +245,20 @@ const AppUtils = (() => {
    * Only keys beginning with "gcb_" are removed.
    */
   function clearAppCache() {
+    const googleSub = localStorage.getItem(ACCOUNT_SUB_KEY);
+
+    if (!googleSub) {
+      return;
+    }
+
+    const accountCachePrefix = `${APP_CACHE_PREFIX}${encodeURIComponent(googleSub)}_cache_`;
+
     const keysToRemove = [];
 
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
 
-      if (
-        key &&
-        key.startsWith(APP_CACHE_PREFIX) &&
-        key !== "gcb_session_id" &&
-        key !== "gcb_session_signature"
-      ) {
+      if (key && key.startsWith(accountCachePrefix)) {
         keysToRemove.push(key);
       }
     }
@@ -585,11 +646,35 @@ const AppUtils = (() => {
     type = "success",
     duration = 4000,
     position = "bottom-center",
+    debug = false,
   ) {
+    const log = (...args) => debug && console.log("[DashboardToast]", ...args);
+    const warn = (...args) =>
+      debug && console.warn("[DashboardToast]", ...args);
+
     const message = String(msg || "").trim();
 
+    log("showDashboardToast() called", {
+      message,
+      type,
+      duration,
+      position,
+      debug,
+    });
+
+    if (debug) {
+      console.trace("[DashboardToast] Call stack");
+    }
+
     if (!message) {
-      return;
+      warn("Empty or invalid message. Toast was not created.", {
+        originalMessage: msg,
+        type,
+        duration,
+        position,
+      });
+
+      return null;
     }
 
     const toastId = `dashboard-toast-${Date.now()}`;
@@ -623,6 +708,13 @@ const AppUtils = (() => {
 
     const config = typeConfig[type] || typeConfig.info;
 
+    if (!typeConfig[type]) {
+      warn("Unknown toast type. Falling back to info.", {
+        requestedType: type,
+        fallbackType: "info",
+      });
+    }
+
     const positionMap = {
       "top-left": "top-0 start-0",
       "top-center": "top-0 start-50 translate-middle-x",
@@ -633,6 +725,13 @@ const AppUtils = (() => {
     };
 
     const positionClass = positionMap[position] || positionMap["bottom-center"];
+
+    if (!positionMap[position]) {
+      warn("Unknown toast position. Falling back to bottom-center.", {
+        requestedPosition: position,
+        fallbackPosition: "bottom-center",
+      });
+    }
 
     let container = document.getElementById("dashboard-toast-container");
 
@@ -645,16 +744,16 @@ const AppUtils = (() => {
       container.setAttribute("aria-atomic", "true");
 
       document.body.appendChild(container);
+
+      log("Created toast container.");
     }
 
     container.className = `position-fixed ${positionClass} p-3`;
-
     container.style.zIndex = "1090";
 
     const toast = document.createElement("div");
 
     toast.id = toastId;
-
     toast.className = "toast";
 
     toast.setAttribute("role", "alert");
@@ -676,21 +775,42 @@ const AppUtils = (() => {
       ></button>
     </div>
 
-    <div class="toast-body  ${config.backgroundColor}">
+    <div class="toast-body ${config.backgroundColor}">
       ${AppUtils.escapeHtml(message)}
     </div>
   `;
 
     container.appendChild(toast);
 
-    const removeToast = () => {
+    log("Toast created", {
+      toastId,
+      type,
+      position,
+      duration,
+      activeToastCount: container.children.length,
+    });
+
+    const removeToast = (reason = "auto") => {
+      log("Removing toast", {
+        toastId,
+        reason,
+      });
+
       toast.classList.remove("show");
 
       window.setTimeout(() => {
         toast.remove();
 
+        log("Toast removed from DOM", {
+          toastId,
+          reason,
+          remainingToastCount: container.children.length,
+        });
+
         if (!container.children.length) {
           container.remove();
+
+          log("Removed empty toast container.");
         }
       }, 150);
     };
@@ -698,22 +818,28 @@ const AppUtils = (() => {
     const closeButton = toast.querySelector(".btn-close");
 
     if (closeButton) {
-      closeButton.addEventListener("click", removeToast);
+      closeButton.addEventListener("click", () => removeToast("manual"));
     }
 
-    /*
-     * Show the toast directly.
-     */
     toast.classList.add("show");
 
-    /*
-     * duration:
-     *   > 0  = automatically remove
-     *   <= 0 = remain until manually closed
-     */
+    log("Toast shown", {
+      toastId,
+      type,
+      position,
+      duration,
+    });
+
     if (duration > 0) {
-      window.setTimeout(removeToast, duration);
+      window.setTimeout(() => removeToast("auto"), duration);
+    } else {
+      log("Toast will remain open until manually closed.", {
+        toastId,
+        duration,
+      });
     }
+
+    return toastId;
   }
 
   function clearDashboardToasts() {
@@ -972,7 +1098,7 @@ const AppUtils = (() => {
   function setButtonLoading(btn, loadingText = "Loading", isSync = false) {
     const $button = $(btn);
 
-    if(!$button) {
+    if (!$button) {
       return false;
     }
 
@@ -1971,16 +2097,31 @@ const AppUtils = (() => {
 
       /*
        * Proceed.
+       *
+       * Each confirmation can only execute once.
        */
       if (showProceedButton) {
+        let proceeded = false;
+
         $appModal.on(`click${eventNs}`, ".btn-proceed", function (event) {
           event.preventDefault();
 
+          if (proceeded) {
+            return;
+          }
+
+          if (typeof onProceed !== "function") {
+            return;
+          }
+
+          proceeded = true;
+
           const $btn = $(this);
 
-          if (typeof onProceed === "function") {
-            onProceed($appModal, $btn);
-          }
+          // Prevent this confirmation from executing again.
+          $appModal.off(eventNs, ".btn-proceed");
+
+          onProceed($appModal, $btn);
         });
       }
 
@@ -2012,7 +2153,7 @@ const AppUtils = (() => {
           action.onClick($appModal, $btn);
         }
       });
-    };;
+    };
 
     /*
      * If #app-modal is currently open, wait until Bootstrap
@@ -2094,15 +2235,192 @@ const AppUtils = (() => {
   //   },
   // });
 
+  function showDataMobileLoader(
+    message = "Loading data...",
+    el = ".admin-managers-mobile",
+  ) {
+    const $mobile = $(el);
+
+    if (!$mobile.length) {
+      return;
+    }
+
+    $mobile.html(`
+    <div class="mobile-data-loader text-center py-4">
+      <div class="dt-loading-content">
+        <div class="bar-loader">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+
+        <div class="dt-loading-text">
+          ${message}
+        </div>
+
+        <small class="text-muted mt-1">
+          Please wait while we load the data.
+        </small>
+      </div>
+    </div>
+  `);
+  }
+
+  function hideDataMobileLoader(el = ".admin-managers-mobile") {
+    const $mobile = $(el);
+
+    if (!$mobile.length) {
+      return;
+    }
+
+    $mobile.find(".mobile-data-loader").remove();
+  }
+
+  function emptyDataMobileLoader(
+    message = "No data found.",
+    el = ".admin-managers-mobile",
+  ) {
+    const $mobile = $(el);
+
+    if (!$mobile.length) {
+      return;
+    }
+
+    $mobile.html(`
+    <div class="mobile-data-loader text-center py-4">
+      <div class="font-weight-bold text-muted">
+        ${message}
+      </div>
+    </div>
+  `);
+  }
+
+  function errorDataMobileLoader(
+    message = "Unable to load data.",
+    el = ".admin-managers-mobile",
+    description = "Please try again.",
+  ) {
+    const $mobile = $(el);
+
+    if (!$mobile.length) {
+      return;
+    }
+
+    $mobile.html(`
+    <div class="mobile-manager-admin-card text-center py-4">
+      <div class="d-flex flex-column align-items-center justify-content-center">
+        <i class="fa fa-exclamation-circle text-danger mb-3"
+           aria-hidden="true"></i>
+
+        <div class="font-weight-bold text-muted">
+          ${message}
+        </div>
+
+        <small class="text-muted mt-1">
+          ${description}
+        </small>
+      </div>
+    </div>
+  `);
+  }
+
+  function showScreenLoader(options = {}) {
+    const {
+      id = "default",
+      message = "Loading...",
+      vertical = "center",
+      horizontal = "center",
+      overlay = true,
+      blur = 2,
+      backdrop = "rgba(255, 255, 255, 0.45)",
+      breakpoint = "all",
+      zIndex = 9999,
+      offset = 24,
+    } = options;
+
+    const loaderId = String(id);
+
+    const validVertical = ["top", "center", "bottom"];
+    const validHorizontal = ["left", "center", "right"];
+    const validBreakpoints = ["all", "mobile", "tablet", "desktop"];
+
+    const v = validVertical.includes(vertical) ? vertical : "center";
+    const h = validHorizontal.includes(horizontal) ? horizontal : "center";
+    const bp = validBreakpoints.includes(breakpoint) ? breakpoint : "all";
+
+    let $loader = $(".gcb-screen-loader").filter(function () {
+      return $(this).attr("data-loader-id") === loaderId;
+    });
+
+    if (!$loader.length) {
+      $loader = $(`
+        <div
+          class="gcb-screen-loader"
+          role="status"
+          aria-live="polite"
+        >
+          <div class="gcb-screen-loader-content">
+            <div class="dt-loading-content">
+              <div class="bar-loader">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <div class="dt-loading-text"></div>
+            </div>
+          </div>
+        </div>
+      `);
+
+      $("body").append($loader);
+    }
+
+    $loader
+      .attr("data-loader-id", loaderId)
+      .removeClass(
+        "screen-loader-v-top screen-loader-v-center screen-loader-v-bottom " +
+          "screen-loader-h-left screen-loader-h-center screen-loader-h-right " +
+          "screen-loader-mobile screen-loader-tablet screen-loader-desktop",
+      )
+      .addClass(`screen-loader-v-${v} screen-loader-h-${h}`)
+      .addClass(bp !== "all" ? `screen-loader-${bp}` : "");
+
+    $loader.css({
+      position: "fixed",
+      inset: 0,
+      zIndex,
+      display: "flex",
+      padding: `${offset}px`,
+      pointerEvents: overlay ? "auto" : "none",
+      background: overlay ? backdrop : "transparent",
+      backdropFilter: overlay && blur > 0 ? `blur(${blur}px)` : "none",
+      webkitBackdropFilter: overlay && blur > 0 ? `blur(${blur}px)` : "none",
+    });
+
+    $loader.find(".dt-loading-text").text(message);
+  }
+
+  function hideScreenLoader(id = "default") {
+    const loaderId = String(id);
+
+    $(".gcb-screen-loader")
+      .filter(function () {
+        return $(this).attr("data-loader-id") === loaderId;
+      })
+      .remove();
+  }
+
   return {
     CACHE_EXPIRY,
 
     // cache
+    getStorageKey,
     cacheSet,
     cacheGet,
     cacheClear,
     clearAppCache,
     resetCacheKeys,
+    cacheClearByPrefix,
 
     // gscript
     gScriptRun,
@@ -2138,6 +2456,14 @@ const AppUtils = (() => {
     unlockModal,
     openConfirmationModal,
     confirmAction,
+
+    showDataMobileLoader,
+    hideDataMobileLoader,
+    emptyDataMobileLoader,
+    errorDataMobileLoader,
+
+    showScreenLoader,
+    hideScreenLoader,
   };
 }
 )();

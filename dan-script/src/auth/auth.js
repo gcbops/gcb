@@ -15,6 +15,14 @@ const GcbAuthModule = (() => {
   let currentCapabilities = [];
   let currentRole = "";
 
+  const GOOGLE_SUB_KEY = "gcb_account_sub";
+
+  let currentGoogleSub = "";
+
+  function getGoogleSub() {
+    return currentGoogleSub;
+  }
+
   function getSessionId() {
     return localStorage.getItem(SESSION_ID_KEY) || "";
   }
@@ -48,6 +56,7 @@ const GcbAuthModule = (() => {
     localStorage.removeItem(SESSION_ID_KEY);
     localStorage.removeItem(SESSION_SIGNATURE_KEY);
     localStorage.removeItem(SESSION_TIME_KEY);
+    localStorage.removeItem(GOOGLE_SUB_KEY);
 
     // Clean up sessions created before the localStorage migration.
     sessionStorage.removeItem(SESSION_ID_KEY);
@@ -105,7 +114,25 @@ const GcbAuthModule = (() => {
     });
   }
 
+  // function setAuthorizationState(user) {
+  //   currentRole = String(user?.role || "");
+
+  //   currentCapabilities = Array.isArray(user?.capabilities)
+  //     ? [...user.capabilities]
+  //     : [];
+  // }
+
   function setAuthorizationState(user) {
+    const googleSub = String(user?.googleSub || "").trim();
+
+    if (!googleSub) {
+      throw new Error("Authenticated Google identity is missing.");
+    }
+
+    currentGoogleSub = googleSub;
+
+    localStorage.setItem(GOOGLE_SUB_KEY, googleSub);
+
     currentRole = String(user?.role || "");
 
     currentCapabilities = Array.isArray(user?.capabilities)
@@ -113,7 +140,13 @@ const GcbAuthModule = (() => {
       : [];
   }
 
+  // function clearAuthorizationState() {
+  //   currentRole = "";
+  //   currentCapabilities = [];
+  // }
+
   function clearAuthorizationState() {
+    currentGoogleSub = "";
     currentRole = "";
     currentCapabilities = [];
   }
@@ -304,10 +337,9 @@ const GcbAuthModule = (() => {
           .logoutGcbSession(sessionId, signature);
       });
     } finally {
+      AppUtils.clearAppCache();
       clearSession();
       window.GCB_AUTH_TICKET = "";
-
-      AppUtils.clearAppCache();
     }
 
     return true;
@@ -332,6 +364,7 @@ const GcbAuthModule = (() => {
     getAuthArgs,
     logout,
     handleInvalidSession,
+    getGoogleSub,
 
     getRole,
     getCapabilities,

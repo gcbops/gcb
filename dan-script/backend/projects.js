@@ -463,3 +463,156 @@ function getTaskOptions(sessionId, signature, clientName) {
     throw err;
   }
 }
+
+// admin
+
+function getAdminProjectRankings(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const projects = [];
+  const errors = [];
+
+  const currentYear = new Date().getFullYear();
+  const currentMonth = new Date().getMonth() + 1;
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Projects");
+
+      if (!sheet) {
+        errors.push({
+          managerId: manager.managerId,
+          managerName: manager.managerName,
+          error: 'Missing "Projects" sheet',
+        });
+        return;
+      }
+
+      const lastRow = sheet.getLastRow();
+      if (lastRow < 2) return;
+
+      const rows = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+
+      rows.forEach((row) => {
+        const name = String(row[0] || "").trim();
+        if (!name) return;
+
+        const startedDate =
+          row[5] instanceof Date && !isNaN(row[5].getTime()) ? row[5] : null;
+
+        projects.push({
+          name,
+          hours: Number(row[1]) || 0,
+          activeYear:
+            String(row[2] || "")
+              .trim()
+              .toLowerCase() === "yes",
+          activeMonth:
+            String(row[3] || "")
+              .trim()
+              .toLowerCase() === "yes",
+          client: String(row[4] || "").trim(),
+          startedDate,
+          managerId: manager.managerId,
+          managerName: manager.managerName,
+        });
+      });
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  const totalProjects = projects.length;
+  const activeYear = projects.filter((item) => item.activeYear).length;
+  const activeMonth = projects.filter((item) => item.activeMonth).length;
+  const newYear = projects.filter(
+    (item) =>
+      item.startedDate && item.startedDate.getFullYear() === currentYear,
+  ).length;
+
+  const totalHours = projects.reduce((sum, item) => sum + item.hours, 0);
+
+  const topProjects = [...projects]
+    .sort((a, b) => b.hours - a.hours)
+    .slice(0, 10)
+    .map(({ name, client, hours, managerId, managerName }) => ({
+      name,
+      client,
+      hours,
+      managerId,
+      managerName,
+    }));
+
+  const recentProjects = projects
+    .filter((item) => item.startedDate)
+    .sort((a, b) => b.startedDate - a.startedDate)
+    .slice(0, 10)
+    .map((item) => ({
+      name: item.name,
+      client: item.client,
+      started: Utilities.formatDate(
+        item.startedDate,
+        Session.getScriptTimeZone(),
+        "MMM d, yyyy",
+      ),
+      managerId: item.managerId,
+      managerName: item.managerName,
+    }));
+
+  const clientMap = new Map();
+
+  projects.forEach((project) => {
+    const client = project.client.trim();
+    if (!client) return;
+
+    const key = client.toLowerCase();
+
+    if (!clientMap.has(key)) {
+      clientMap.set(key, {
+        client,
+        projects: 0,
+        hours: 0,
+      });
+    }
+
+    const item = clientMap.get(key);
+    item.projects++;
+    item.hours += project.hours;
+  });
+
+  const clientSummary = Array.from(clientMap.values())
+    .sort((a, b) => {
+      return b.projects - a.projects || b.hours - a.hours;
+    })
+    .slice(0, 10);
+
+  return {
+    summary: {
+      total: totalProjects,
+      activeYear,
+      activeMonth,
+      newYear,
+    },
+    topProjects,
+    recentProjects,
+    activity: {
+      activeYear,
+      inactiveYear: totalProjects - activeYear,
+      activeMonth,
+      inactiveMonth: totalProjects - activeMonth,
+      totalHours,
+      averageHours: totalProjects ? totalHours / totalProjects : 0,
+    },
+    clientSummary,
+    managerCount: managers.length,
+    successfulManagerCount: managers.length - errors.length,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}

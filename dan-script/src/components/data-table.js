@@ -6,11 +6,6 @@ import { ActivityToday } from "../tables/activity-today.js";
 const DataTableModule = (() => {
   const instances = {};
 
-  // const NUMERIC_SORT_TABLES = new Set([
-  //   "top paid accounts",
-  //   "outstanding accounts",
-  // ]);
-
   function init(title, tableId, debug = false, options = {}, callback = null) {
     const log = (...args) => debug && console.log(...args);
     const error = (...args) => debug && console.error(...args);
@@ -58,7 +53,10 @@ const DataTableModule = (() => {
       responsive: true,
 
       language: {
-        emptyTable: "No records yet",
+        processing: "",
+        loadingRecords: "",
+        emptyTable: "",
+        zeroRecords: "",
       },
 
       layout: {
@@ -86,11 +84,41 @@ const DataTableModule = (() => {
       },
 
       drawCallback() {
+        const api = this.api();
+        const pageInfo = api.page.info();
+
+        const hasMultiplePages = pageInfo.pages > 1;
+
+        $(api.table().container())
+          .find(".dt-paging")
+          .toggleClass("d-none", !hasMultiplePages);
+
         AuthorizationUIModule.applyActionPermissions();
       },
 
       initComplete() {
         log("DataTable initComplete:", tableId);
+
+        const api = this.api();
+
+        const searchingEnabled = tableOptions.searching !== false;
+
+        const $search = $(api.table().container()).find(".dt-search");
+
+        if (searchingEnabled && $search.length) {
+          $search.addClass("dt-search-ready");
+
+          log("Search enabled: showing .dt-search", {
+            tableId,
+            searchCount: $search.length,
+          });
+        } else {
+          log("Search disabled or .dt-search not found", {
+            tableId,
+            searchingEnabled,
+            searchCount: $search.length,
+          });
+        }
 
         // If the table itself has .table-hovered, also add it to tbody
         if ($table.hasClass("table-hovered")) {
@@ -99,14 +127,13 @@ const DataTableModule = (() => {
 
         // Apply min-height for "client activity"
         if (cleanTitle === "activity today") {
-          // Prefer the DataTables wrapper
           const $wrapper = $table
             .closest(".dataTable-wrapper, .dataTables_wrapper, div")
             .first();
+
           if ($wrapper.length) {
             $wrapper.css("min-height", "200px");
           } else {
-            // Fallback: directly on table/tbody
             $table.css("min-height", "200px");
             $table.find("tbody").css("min-height", "200px");
           }
@@ -115,7 +142,7 @@ const DataTableModule = (() => {
         applyColumnHeaderAlignments($table, options.columnAlignments);
 
         if (typeof callback === "function") {
-          callback(this.api());
+          callback(api);
         }
       },
     };
@@ -123,11 +150,25 @@ const DataTableModule = (() => {
     applyDataTableOptions(tableOptions, options);
 
     /*
+     * Reusable batch caching for server-side tables.
+     */
+    if (
+      options.batchCache?.enabled &&
+      typeof tableOptions.ajax === "function"
+    ) {
+      tableOptions.ajax = createBatchCachedAjax(
+        tableOptions.ajax,
+        options.batchCache,
+        log,
+      );
+    }
+
+    /*
      * Priority columns for responsive behavior.
      */
     const priorityMap = {
       "activity today": [0, -1],
-      clients: [0, 2],
+      clients: [0, 1],
       "reports overview": [2, -1],
       "report history": [2, -1],
       activity: [0, 1, 2],
@@ -159,23 +200,44 @@ const DataTableModule = (() => {
     if (cleanTitle === "activity today") {
       log("Initializing Activity Today");
 
-      // Client column
+      // Client column (index 0)
       tableOptions.columnDefs.push({
         targets: 0,
         orderable: true,
         render: ActivityToday.renderActivityClientCell,
       });
 
-      // Asana column
+      // Status column (index 2)
       tableOptions.columnDefs.push({
         targets: 2,
+        className: "text-center",
+        render: ActivityToday.renderActivityStatusCell,
+      });
+
+      // Asana column (index 3)
+      tableOptions.columnDefs.push({
+        targets: 3,
         className: "text-center",
         orderable: false,
         searchable: false,
         render: ActivityToday.renderAsanaCell,
       });
 
-      // Action column
+      // Charged Hour column (index 6)
+      tableOptions.columnDefs.push({
+        targets: 6,
+        className: "text-center",
+        render: ActivityToday.renderActivityChargedHourCell,
+      });
+
+      // Report Status column (index 7)
+      tableOptions.columnDefs.push({
+        targets: 7,
+        className: "text-center",
+        render: ActivityToday.renderActivityReportStatusCell,
+      });
+
+      // Action column (index 8)
       tableOptions.columnDefs.push({
         targets: -1,
         className: "action-btn-group",
@@ -207,7 +269,7 @@ const DataTableModule = (() => {
       ActivityToday.setupFilters(instance);
       ActivityToday.setupTaskForm();
       ActivityToday.setupSheetViewButton();
-      ActivityToday.startRefresh(instance);
+      ActivityToday.startRefresh(tableId);
     }
 
     log("DataTable initialized:", tableId);
@@ -226,7 +288,7 @@ const DataTableModule = (() => {
 
     const normalizedId = normalizeTableId(tableId);
 
-    hideTableOverlay(normalizedId);
+    hideLoader(normalizedId);
 
     const instance = instances[normalizedId];
     const $table = $(normalizedId);
@@ -434,6 +496,359 @@ const DataTableModule = (() => {
     if (options.order) {
       tableOptions.order = options.order;
     }
+
+    // =====================================================
+    // SERVER-SIDE PROCESSING
+    // =====================================================
+
+    if (options.serverSide !== undefined) {
+      tableOptions.serverSide = options.serverSide;
+    }
+
+    if (options.processing !== undefined) {
+      tableOptions.processing = options.processing;
+    }
+
+    if (options.ajax !== undefined) {
+      tableOptions.ajax = options.ajax;
+    }
+
+    if (options.columns !== undefined) {
+      tableOptions.columns = options.columns;
+    }
+
+    if (options.searching !== undefined) {
+      tableOptions.searching = options.searching;
+    }
+
+    if (options.searchDelay !== undefined) {
+      tableOptions.searchDelay = options.searchDelay;
+    }
+
+    if (options.orderMulti !== undefined) {
+      tableOptions.orderMulti = options.orderMulti;
+    }
+
+    if (options.deferRender !== undefined) {
+      tableOptions.deferRender = options.deferRender;
+    }
+  }
+  
+  function createBatchCachedAjax(ajaxFn, config = {}, log = () => {}) {
+    const {
+      getKey,
+      expiry,
+      backgroundRefresh = true,
+
+      isValidResponse = (response) =>
+        response && typeof response === "object" && Array.isArray(response.data),
+
+      isCurrent = () => true,
+      shouldBypassCache = () => false,
+
+      onCachedData,
+      onFreshData,
+      onError,
+      errorResponse,
+      onCacheMiss,
+
+      onBackgroundRefreshStart,
+      onBackgroundRefreshComplete,
+    } = config;
+
+    const refreshing = new Set();
+
+    function safelyCall(fn, ...args) {
+      if (typeof fn !== "function") {return;}
+
+      try {
+        return fn(...args);
+      } catch (error) {
+        log("[BatchCache] Hook failed:", error);
+      }
+    }
+
+    function createResponse(response, request) {
+      return {
+        ...response,
+        draw: request.draw,
+      };
+    }
+
+    function runFetch({
+      request,
+      settings,
+      context,
+      key,
+      callback,
+      isBackground = false,
+      refreshToken = null,
+    }) {
+      let settled = false;
+
+      const releaseRefresh = () => {
+        if (isBackground && key) {
+          refreshing.delete(key);
+        }
+      };
+
+      const done = (response) => {
+        if (settled) {return;}
+
+        if (!isCurrent(context, request)) {
+          if (isBackground) {
+            console.warn("[BatchCache] Background response ignored (stale):", {
+              key,
+              draw: request.draw,
+            });
+          }
+
+          settled = true;
+          releaseRefresh();
+          return;
+        }
+
+        if (!isValidResponse(response)) {
+          fail(new Error("Invalid server response."));
+          return;
+        }
+
+        settled = true;
+        releaseRefresh();
+
+        if (isBackground) {
+          log("[BatchCache] Background refresh succeeded:", {
+            key,
+            draw: request.draw,
+            records: response.data.length,
+          });
+        }
+
+        // Cache the fresh response.
+        if (key) {
+          try {
+            AppUtils.cacheSet(key, response, expiry);
+          } catch (error) {
+            log("[BatchCache] Cache write failed:", error);
+          }
+        }
+
+        safelyCall(onFreshData, response, context, request, isBackground);
+
+        if (typeof callback === "function") {
+          callback(createResponse(response, request));
+        }
+
+        if (isBackground) {
+          safelyCall(
+            onBackgroundRefreshComplete,
+            refreshToken,
+            response,
+            context,
+            request,
+          );
+        }
+      };
+
+      const fail = (error) => {
+        if (settled) {return;}
+
+        settled = true;
+        releaseRefresh();
+
+        if (isBackground) {
+          console.error("[BatchCache] Background refresh failed:", {
+            key,
+            draw: request.draw,
+            error: error?.message || error,
+          });
+        }
+
+        if (!isCurrent(context, request)) {return;}
+
+        safelyCall(onError, error, context, request, isBackground);
+
+        if (!isBackground && typeof callback === "function") {
+          const fallback =
+            typeof errorResponse === "function"
+              ? errorResponse(request, error, context)
+              : {
+                  draw: request.draw,
+                  recordsTotal: 0,
+                  recordsFiltered: 0,
+                  data: [],
+                };
+
+          callback(fallback);
+        }
+
+        if (isBackground) {
+          safelyCall(
+            onBackgroundRefreshComplete,
+            refreshToken,
+            null,
+            context,
+            request,
+          );
+        }
+      };
+
+      try {
+        ajaxFn(request, done, settings, context, fail);
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    return function (request, callback, settings) {
+      let context = null;
+
+      log("[BatchCache] Request:", {
+        draw: request.draw,
+        start: request.start,
+        length: request.length,
+        search: request.search?.value || "",
+      });
+
+      Promise.resolve()
+        .then(() => getKey(request, settings))
+        .then((result) => {
+          if (!result) {
+            console.warn(
+              "[BatchCache] Request skipped: getKey returned no result.",
+            );
+            return;
+          }
+
+          const cacheInfo =
+            typeof result === "string" ? { key: result, context: null } : result;
+
+          const key = cacheInfo.key;
+          context = cacheInfo.context ?? null;
+
+          log("[BatchCache] Cache key:", key);
+
+          if (!isCurrent(context, request)) {
+            console.warn(
+              "[BatchCache] Request ignored (stale before cache lookup):",
+              {
+                key,
+                draw: request.draw,
+              },
+            );
+            return;
+          }
+
+          if (typeof key !== "string" || !key.trim()) {
+            log("[BatchCache] No valid cache key. Fetching directly.");
+
+            runFetch({
+              request,
+              settings,
+              context,
+              callback,
+            });
+
+            return;
+          }
+
+          let cached = null;
+
+          if (!shouldBypassCache(context, request)) {
+            try {
+              cached = AppUtils.cacheGet(key, expiry);
+            } catch (error) {
+              log("[BatchCache] Cache read failed:", error);
+            }
+          }
+
+          const cacheHit = isValidResponse(cached);
+
+          if (!cacheHit) {
+            log("[BatchCache] Cache miss. Fetching fresh data:", key);
+
+            safelyCall(onCacheMiss, context, request);
+
+            runFetch({
+              request,
+              settings,
+              context,
+              key,
+              callback,
+            });
+
+            return;
+          }
+
+          // 1. Render cached response immediately.
+          log("[BatchCache] Serving cached data:", {
+            key,
+            draw: request.draw,
+            records: cached.data.length,
+          });
+
+          safelyCall(onCachedData, cached, context, request);
+
+          callback(createResponse(cached, request));
+
+          // 2. Refresh in the background.
+          if (!backgroundRefresh) {
+            log("[BatchCache] Background refresh disabled:", key);
+            return;
+          }
+
+          if (refreshing.has(key)) {
+            log("[BatchCache] Background refresh already running:", key);
+            return;
+          }
+
+          refreshing.add(key);
+
+          log("[BatchCache] Background refresh started:", {
+            key,
+            draw: request.draw,
+            start: request.start,
+            search: request.search?.value || "",
+          });
+
+          const refreshToken = safelyCall(
+            onBackgroundRefreshStart,
+            context,
+            request,
+          );
+
+          runFetch({
+            request,
+            settings,
+            context,
+            key,
+            callback,
+            isBackground: true,
+            refreshToken,
+          });
+        })
+        .catch((error) => {
+          console.error("[BatchCache] Request failed:", error);
+
+          if (!isCurrent(context, request)) {return;}
+
+          safelyCall(onError, error, context, request, false);
+
+          if (typeof callback === "function") {
+            const fallback =
+              typeof errorResponse === "function"
+                ? errorResponse(request, error, context)
+                : {
+                    draw: request.draw,
+                    recordsTotal: 0,
+                    recordsFiltered: 0,
+                    data: [],
+                  };
+
+            callback(fallback);
+          }
+        });
+    };
   }
 
   function applyColumnAlignments(tableOptions, alignments = {}) {
@@ -593,151 +1008,87 @@ const DataTableModule = (() => {
     return value.startsWith("#") ? value : `#${value}`;
   }
 
-  function hasTableRows(tableId) {
-    const $table = $(normalizeTableId(tableId));
-
-    if (!$table.length) {
-      return false;
-    }
-
-    return $table.find("tbody tr:not(.dt-loader-row)").length > 0;
-  }
-
-  function showLoader(tableId) {
+  function showLoader(
+    tableId,
+    message = "Loading table...",
+    scrollToTop = false,
+  ) {
     const normalizedId = normalizeTableId(tableId);
-
     const $table = $(normalizedId);
 
-    if (!$table.length) {
+    if (!$table.length) {return;}
+
+    const $wrapper = $(`${normalizedId}_wrapper`);
+
+    // Prefer DataTables scroll body when initialized.
+    const $scrollBody = $wrapper
+      .find(".dt-scroll-body, .dataTables_scrollBody")
+      .first();
+
+    // Initial loading fallback.
+    const $container = $scrollBody.length
+      ? $scrollBody
+      : $table.parent(".table-responsive").length
+        ? $table.parent(".table-responsive")
+        : $table.parent();
+
+    if (!$container.length) {return;}
+
+    if (scrollToTop && $scrollBody.length) {
+      $scrollBody.scrollTop(0);
+    }
+
+    // Prevent duplicate overlays.
+    const $existingOverlay = $container.children(".dt-loading-overlay");
+
+    if ($existingOverlay.length) {
+      $existingOverlay.find(".dt-loading-text").text(message);
       return;
     }
 
-    const $tbody = $table.find("tbody");
-
-    if (!$tbody.length) {
-      return;
+    if ($container.css("position") === "static") {
+      $container.css("position", "relative");
     }
 
-    /*
-     * Table already has records:
-     * show a centered overlay instead of
-     * replacing the existing rows.
-     */
-    if (hasTableRows(normalizedId)) {
-      showTableOverlay(normalizedId);
-      return;
-    }
+    $container.addClass("dt-table-scroll-locked");
 
-    /*
-     * No rows yet:
-     * use the existing bar-loader row.
-     */
-    const colCount = getColumnCount(normalizedId);
-
-    $tbody.html(`
-    <tr class="dt-loader-row">
-      <td
-        colspan="${colCount}"
-        class="text-center"
-        style="position: relative;"
-      >
-        <div class="bar-loader">
-          <span></span>
-          <span></span>
-          <span></span>
-        </div>
-      </td>
-    </tr>
-  `);
-  }
-
-  function showTableOverlay(tableId) {
-    const normalizedId = normalizeTableId(tableId);
-
-    const $table = $(normalizedId);
-
-    if (!$table.length) {
-      return;
-    }
-
-    hideTableOverlay(normalizedId);
-
-    /*
-     * Scroll the DataTable back to the top
-     * before locking its scroll area.
-     */
-    scrollDataTableToTop(normalizedId);
-
-    const $wrapper = $table.closest(
-      ".dataTables_wrapper, .dataTable-wrapper, .dt-scroll-body, div",
-    );
-
-    const $overlay = $(`
-    <div class="dt-table-overlay">
-      <div class="dt-table-overlay-content">
+    $container.append(`
+    <div class="dt-loading-overlay">
+      <div class="dt-loading-content">
         <div class="bar-loader">
           <span></span>
           <span></span>
           <span></span>
         </div>
 
-        <div class="dt-table-overlay-text">
-          Syncing...
+        <div class="dt-loading-text">
+          ${AppUtils.escapeHtml(message)}
         </div>
       </div>
     </div>
   `);
-
-    if ($wrapper.length) {
-      $wrapper.addClass("position-relative");
-      $wrapper.addClass("dt-table-scroll-locked");
-      $wrapper.append($overlay);
-    } else {
-      $table.addClass("position-relative");
-      $table.addClass("dt-table-scroll-locked");
-      $table.after($overlay);
-    }
   }
 
-  function hideTableOverlay(tableId) {
+  function hideLoader(tableId) {
     const normalizedId = normalizeTableId(tableId);
-
     const $table = $(normalizedId);
 
-    if (!$table.length) {
-      return;
-    }
+    if (!$table.length) {return;}
 
-    const $wrapper = $table.closest(
-      ".dataTables_wrapper, .dataTable-wrapper, div",
-    );
+    const $wrapper = $(`${normalizedId}_wrapper`);
 
-    $wrapper
-      .removeClass("dt-table-scroll-locked")
-      .find(".dt-table-overlay")
-      .remove();
+    const $containers = $table
+      .parent()
+      .add($table.closest(".table-responsive"))
+      .add($wrapper)
+      .add($wrapper.find(".dt-scroll-body, .dataTables_scrollBody"));
 
-    $table.removeClass("dt-table-scroll-locked");
-  }
-
-  function scrollDataTableToTop(tableId) {
-    const normalizedId = normalizeTableId(tableId);
-
-    const apiInstance = DataTableModule.instances?.[normalizedId];
-
-    if (apiInstance) {
-      try {
-        apiInstance.row(0).scrollTo(false);
-        return;
-      } catch (error) {
-        console.warn("[DataTable] scrollTo failed:", error);
-      }
-    }
-
-    $(normalizedId)
-      .closest(".dataTables_wrapper, .dataTable-wrapper")
-      .find(".dataTables_scrollBody, .dt-scroll-body")
-      .scrollTop(0);
+    $containers.each(function () {
+      $(this)
+        .removeClass("dt-table-scroll-locked")
+        .children(".dt-loading-overlay")
+        .remove();
+    });
   }
 
   function showError(tableId, options = {}) {
@@ -878,7 +1229,7 @@ const DataTableModule = (() => {
       return;
     }
 
-    hideTableOverlay(tableId);
+    hideLoader(tableId);
 
     if (!Array.isArray(data)) {
       showError(tableId, "Invalid table data.");
@@ -910,18 +1261,56 @@ const DataTableModule = (() => {
     });
   }
 
+  function createCacheIdentity(prefix, identity, query) {
+    const hash = (value) => {
+      const string = typeof value === "string"
+        ? value
+        : JSON.stringify(value ?? "");
+
+      let result = 2166136261;
+
+      for (let i = 0; i < string.length; i++) {
+        result ^= string.charCodeAt(i);
+        result = Math.imul(result, 16777619);
+      }
+
+      return (result >>> 0).toString(36);
+    };
+
+    return [
+      prefix,
+      hash(identity),
+      hash(query),
+    ].join("_");
+  }
+
+  function normalizeRequest(dtRequest = {}) {
+    return {
+      draw: Number(dtRequest.draw) || 0,
+      start: Number(dtRequest.start) || 0,
+      length: Number(dtRequest.length) || 10,
+      search: String(dtRequest.search?.value || "").trim(),
+      orderColumn: Number(dtRequest.order?.[0]?.column ?? 0),
+      orderDirection: dtRequest.order?.[0]?.dir === "desc" ? "desc" : "asc",
+    };
+  }
+
   return {
     init,
     getInstance,
+    normalizeTableId,
     destroy,
     destroyAll,
-    hideTableOverlay,
+    hideLoader,
 
     showLoader,
     getColumnCount,
     showError,
     showEmpty,
     renderRows,
+    
+    createCacheIdentity,
+    normalizeRequest
   };
 })();
 

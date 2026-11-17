@@ -1,276 +1,341 @@
-<div class="row" id="growth-comparison">
 
-  <!-- TOTAL HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+<div id="growth-comparison-overview-page">
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Total Hours
+    <!-- =====================================================
+         1. GROWTH OVERVIEW
+    ====================================================== -->
+
+    <div class="d-flex align-items-center justify-content-between flex-wrap mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">PERFORMANCE</span>
+                <span data-required-role="admin">ADMINISTRATION</span>
             </div>
 
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="hours">0.0</span>
-              <span class="font-size-sm font-weight-normal text-secondary">
-                hrs
-              </span>
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="manager">
+                Growth Overview
+            </h4>
+
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="admin">
+                Growth Executive Overview
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Long-term working hours, billing progress, and organizational growth
+                </span>
+                <span data-required-role="admin">
+                    Organization-wide working hours, collection performance, and annual growth
+                </span>
             </div>
-          </div>
         </div>
-
-        <div
-          data-trend="hours"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
-        </div>
-
-      </div>
     </div>
-  </div>
 
 
-  <!-- PAID HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+    <!-- KPI CARDS -->
+    <div class="row" id="growth-comparison">
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Paid Hours
+        <!-- TOTAL HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Total Hours
+                        </span>
+                        <span class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-clock font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                    </div>
+
+                    <div data-trend="hours"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
             </div>
-
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="paid">0.0</span>
-              <span class="font-size-sm font-weight-normal text-secondary">
-                paid
-              </span>
-            </div>
-          </div>
         </div>
 
-        <div
-          data-trend="paid"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
+
+        <!-- PAID HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Paid Hours
+                        </span>
+                        <span class="rounded-circle bg-success-light text-success p-2 pb-1">
+                            <i class="pe-7s-check font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="paid">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">paid</small>
+                    </div>
+
+                    <div data-trend="paid"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
+            </div>
         </div>
 
-      </div>
+
+        <!-- OWED HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Owed Hours
+                        </span>
+                        <span class="rounded-circle bg-warning-light text-warning p-2 pb-1">
+                            <i class="pe-7s-attention font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="owed">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">owed</small>
+                    </div>
+
+                    <div data-trend="owed"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- NET HOURS -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Net Hours
+                        </span>
+                        <span class="rounded-circle bg-info-light text-info p-2 pb-1">
+                            <i class="pe-7s-graph1 font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1"
+                         data-metric="net-hours">
+                        0.0
+                    </div>
+
+                    <div data-trend="net-hours"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- MONTHLY AVERAGE -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Monthly Average
+                        </span>
+                        <span class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-timer font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="monthly-average">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs/mo</small>
+                    </div>
+
+                    <div data-trend="monthly-average"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- COLLECTION RATE -->
+        <div class="col-6 col-xl-4 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Collection Rate
+                        </span>
+                        <span class="rounded-circle bg-success-light text-success p-2 pb-1">
+                            <i class="pe-7s-check font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1"
+                         data-metric="collection">
+                        0%
+                    </div>
+
+                    <div data-trend="collection"
+                         data-comparison-label="vs last year"
+                         class="pt-3 mt-3 border-top font-size-xs text-secondary">
+                        — vs last year
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
     </div>
-  </div>
 
 
-  <!-- OWED HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+    <!-- =====================================================
+         2. GROWTH ANALYTICS
+    ====================================================== -->
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Owed Hours
+    <div class="d-flex align-items-center justify-content-between flex-wrap mt-4 mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">ANALYTICS</span>
+                <span data-required-role="admin">PERFORMANCE</span>
             </div>
 
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="owed">0.0</span>
-              <span class="font-size-sm font-weight-normal text-secondary">
-                owed
-              </span>
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading">
+                <span data-required-role="manager">Monthly Growth Analytics</span>
+                <span data-required-role="admin">Organization Growth Analytics</span>
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Monthly working-hour trends across selected years
+                </span>
+                <span data-required-role="admin">
+                    Monthly working-hour trends and manager-level comparisons
+                </span>
             </div>
-          </div>
         </div>
-
-        <div
-          data-trend="owed"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
-        </div>
-
-      </div>
     </div>
-  </div>
 
 
-  <!-- NET HOURS -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
+    <!-- CHART CARD -->
+    <div class="card skeleton-target border-0 card-shadow-sm mb-4">
 
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Net Hours
+        <div class="card-body px-3 px-lg-4 pt-4">
+
+            <!-- CHART HEADER -->
+            <div class="d-flex justify-content-between align-items-center flex-wrap pb-3">
+
+                <div>
+                    <h5 class="font-size-lg text-capitalize fw-normal mb-1">
+                        Monthly Hours
+                    </h5>
+                    <div class="text-muted font-size-xs">
+                        Hours logged per month
+                    </div>
+                </div>
+
+                <!-- YEAR FILTER -->
+                <div class="chart-filters d-flex align-items-center gap-2 mt-3 mt-md-0">
+
+                    <select
+                        id="monthlyHoursYearFilter"
+                        class="chart-filter-control js-select2"
+                        multiple
+                    ></select>
+
+                    <button
+                        type="button"
+                        id="monthlyHoursFilterSubmit"
+                        class="btn btn-light chart-filter-control chart-filter-submit"
+                    >
+                        Apply
+                    </button>
+
+                </div>
+
             </div>
 
-            <div
-              data-metric="net-hours"
-              class="h3 mb-0 font-weight-bold"
-            >
-              0.0
+
+            <!-- CHART -->
+            <div class="chart-loading-container position-relative">
+
+                <!-- ADMIN FILTER -->
+                <div class="chart-float-panel">
+                    <div
+                        class="admin-chart-filters d-flex align-items-stretch gap-2 ms-md-auto me-2 mt-2"
+                        data-admin-chart="monthly_hours_by_year"
+                        data-required-role="admin"
+                        data-admin-chart-filters=""
+                    >
+                        <select class="custom-select js-select2 select2-sm select2-muted admin-chart-selection">
+
+                            <optgroup label="Overview">
+                                <option value="overall">Overall</option>
+                                <option value="comparison">Comparison</option>
+                            </optgroup>
+
+                            <optgroup label="Manager" class="admin-manager-options"></optgroup>
+
+                        </select>
+                    </div>
+                </div>
+
+
+                <!-- LOADING -->
+                <div
+                    id="chart-monthly_hours_by_year-loading"
+                    class="chart-loading-overlay"
+                >
+                    <div class="chart-loading-content">
+
+                        <div class="bar-loader">
+                            <span></span>
+                            <span></span>
+                            <span></span>
+                        </div>
+
+                        <div class="chart-loading-text">
+                            Updating chart...
+                        </div>
+
+                    </div>
+                </div>
+
+
+                <!-- CHART CONTAINER -->
+                <div id="chart-monthly_hours_by_year" style="height:400px;"></div>
+
             </div>
-          </div>
-        </div>
 
-        <div
-          data-trend="net-hours"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
         </div>
-
-      </div>
     </div>
-  </div>
 
-
-  <!-- MONTHLY AVERAGE -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
-
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Monthly Average
-            </div>
-
-            <div class="h3 mb-0 font-weight-bold text-dark">
-              <span data-metric="monthly-average">0.0</span>
-              <span class="font-size-sm font-weight-normal text-secondary">
-                hrs/mo
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div
-          data-trend="monthly-average"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  <!-- COLLECTION RATE -->
-  <div class="col-md-6 col-xl-4 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body">
-
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div>
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Collection Rate
-            </div>
-
-            <div
-              data-metric="collection"
-              class="h3 mb-0 font-weight-bold"
-            >
-              0%
-            </div>
-          </div>
-        </div>
-
-        <div
-          data-trend="collection"
-          data-comparison-label="vs last year"
-          class="pt-2 border-top font-size-xs text-secondary"
-        >
-          —
-          vs last year
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-</div>
-
-<div class="row">
-  <div class="col-md-12">
-    <div class="main-card mb-3 card skeleton-target">
-      <div class="card-body">
-
-        <div class="chart-header">
-          <div class="chart-title">
-            <h5 class="card-title mb-1">
-              Monthly Hours
-            </h5>
-
-            <p class="text-secondary m-0 fs-7">
-              Hours logged per month
-            </p>
-          </div>
-
-          <div class="chart-filters d-flex align-items-center gap-2">
-
-            <select
-              id="monthlyHoursYearFilter"
-              class="chart-filter-control js-select2"
-              multiple
-            ></select>
-
-            <button
-              type="button"
-              id="monthlyHoursFilterSubmit"
-              class="btn btn-light chart-filter-control chart-filter-submit"
-            >
-              Apply
-            </button>
-
-          </div>
-        </div>
-
-        <div class="chart-loading-container">
-
-          <div
-            id="chart-monthly_hours_by_year-loading"
-            class="chart-loading-overlay d-none"
-          >
-            <div class="chart-loading-content">
-
-              <div class="chart-loading-spinner"></div>
-
-              <div class="chart-loading-text">
-                Updating chart...
-              </div>
-
-            </div>
-          </div>
-
-          <div
-            id="chart-monthly_hours_by_year"
-            style="height:400px;"
-          >
-            <div class="bar-loader">
-              <span></span>
-              <span></span>
-              <span></span>
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-    </div>
-  </div>
 </div>

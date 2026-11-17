@@ -2,7 +2,9 @@ import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
+import { GcbAuthModule } from "../auth/auth.js";
 import { AppUtils } from "../utils/utils.js";
+import { Select2Module } from "./select2.js";
 
 const ChartModule = (() => {
   Chart.defaults.font.family = "Inter";
@@ -51,6 +53,11 @@ const ChartModule = (() => {
     monthly_hours_by_year: {
       serverFunction: "getMonthlyHoursByYears",
       cacheKey: (years) => `chartData_monthly_hours_by_year_${years.join("_")}`,
+    },
+
+    monthly_target_hours: {
+      cacheKey: "targetChart",
+      serverFunction: "getCurrentYearTargetChartData",
     },
   };
 
@@ -147,8 +154,16 @@ const ChartModule = (() => {
       );
     }
 
-    const cacheKey =
-      typeof config.cacheKey === "function"
+    const isAdminDaily =
+      chartType === "daily" && GcbAuthModule.getRole() === "admin";
+
+    const serverFunction = isAdminDaily
+      ? "getAdminDailyChartData"
+      : config.serverFunction;
+
+    const cacheKey = isAdminDaily
+      ? "adminChartData_daily"
+      : typeof config.cacheKey === "function"
         ? chartType === "current_month_log"
           ? config.cacheKey(month, year)
           : config.cacheKey(year)
@@ -173,14 +188,17 @@ const ChartModule = (() => {
       animated,
     });
 
+    showChartLoading(chartType);
+
     try {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.cachedGScriptCall(
         cacheKey,
-        config.serverFunction,
+        serverFunction,
         [sessionId, signature, ...args],
         (data) => {
+          hideChartLoading(chartType);
           logMessage("Chart data received:", data);
 
           if (!document.body.contains(chartDiv)) {
@@ -191,7 +209,16 @@ const ChartModule = (() => {
           const hasChartData =
             chartType === "monthly_hours_by_year"
               ? data && typeof data === "object" && Object.keys(data).length > 0
-              : Array.isArray(data) && data.length > 0;
+              : chartType === "monthly_target_hours"
+                ? Array.isArray(data)
+                  ? data.length > 0
+                  : !!(
+                      data &&
+                      typeof data === "object" &&
+                      Array.isArray(data.labels) &&
+                      data.labels.length > 0
+                    )
+                : Array.isArray(data) && data.length > 0;
 
           if (!hasChartData) {
             logMessage("No chart data found.");
@@ -223,6 +250,7 @@ const ChartModule = (() => {
         refresh,
       );
     } catch (error) {
+      hideChartLoading(chartType);
       logMessage("Chart loading failed:", error);
 
       if (handleInvalidSessionError(error)) {
@@ -257,6 +285,8 @@ const ChartModule = (() => {
 
     const args = chartType === "yearly" ? ["all"] : [];
 
+    showChartLoading(chartType);
+
     try {
       const [sessionId, signature] = await getAuthArgs();
 
@@ -264,9 +294,13 @@ const ChartModule = (() => {
         cacheKey,
         config.serverFunction,
         [sessionId, signature, ...args],
-        callback,
+        (data) => {
+          hideChartLoading(chartType);
+          callback(data);
+        },
       );
     } catch (error) {
+      hideChartLoading(chartType);
       if (handleInvalidSessionError(error)) {
         return;
       }
@@ -288,6 +322,7 @@ const ChartModule = (() => {
       "monthly_prev",
       (prevData) => {
         if (!Array.isArray(prevData)) {
+          hideChartLoading(chartId);
           AppUtils.showError("Invalid previous year chart data.");
           return;
         }
@@ -295,6 +330,8 @@ const ChartModule = (() => {
         loadChartData(
           "monthly",
           (currentData) => {
+            hideChartLoading(chartId);
+
             if (!Array.isArray(currentData)) {
               AppUtils.showError("Invalid current year chart data.");
               return;
@@ -321,9 +358,76 @@ const ChartModule = (() => {
     );
   }
 
-  // --------------------------------------------------
-  // MAIN DRAW ROUTER
-  // --------------------------------------------------
+  function loadDailyOverviewChart(startDate, endDate) {
+    if (!startDate || !endDate) {
+      return;
+    }
+
+    const cacheKey = `dailyOverviewChart_${startDate}_${endDate}`;
+    const cached = AppUtils.cacheGet(cacheKey);
+
+    if (Array.isArray(cached)) {
+      drawChart("daily_overview", cached, false, false);
+
+      requestDailyOverviewChart(cacheKey, startDate, endDate, true, cached);
+
+      return;
+    }
+
+    showChartLoading("daily_overview");
+
+    requestDailyOverviewChart(cacheKey, startDate, endDate, false, null);
+  }
+
+  function loadCurrentMonthLogChart(month, year, refresh = false, log = false) {
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return AppUtils.showError("Please select a valid month.");
+    }
+
+    if (!Number.isInteger(year) || year < 2024) {
+      return AppUtils.showError("Please select a valid year.");
+    }
+
+    return loadChart("current_month_log", false, year, refresh, log, {}, month);
+  }
+
+  function loadYearlyMonthlyHoursChart(year) {
+    if (!Number.isInteger(year) || year < 2024) {
+      return AppUtils.showError("Please select a valid year.");
+    }
+
+    return loadChart("yearly_monthly_hours", false, year, false, false);
+  }
+
+  function loadMonthlyHoursByYearChart(years) {
+    const selectedYears = [
+      ...new Set((Array.isArray(years) ? years : []).map(Number)),
+    ].sort((a, b) => a - b);
+
+    if (
+      !selectedYears.length ||
+      selectedYears.some(
+        (year) =>
+          !Number.isInteger(year) ||
+          year < 2024 ||
+          year > new Date().getFullYear(),
+      )
+    ) {
+      return AppUtils.showError("Please select valid years.");
+    }
+
+    return loadChart(
+      "monthly_hours_by_year",
+      false,
+      selectedYears,
+      false,
+      false,
+    );
+  }
+
+  function loadMonthlyTargetChart(refresh = false, log = false) {
+    return loadChart("monthly_target_hours", false, "all", refresh, log);
+  }
 
   function drawChart(
     type,
@@ -359,13 +463,41 @@ const ChartModule = (() => {
         return drawYearlyChart(ctx, type, data, true, onComplete);
 
       case "hourly":
+        if (!Array.isArray(data)) {
+          return drawAdminHourlyChart(ctx, type, data, animated, onComplete);
+        }
+
         return drawHourlyChart(ctx, type, data, true, onComplete);
 
       case "monthly-prev-merged":
         return drawMonthlyComparisonChart(ctx, type, data, true, onComplete);
 
       case "current_month_log":
+        if (!Array.isArray(data)) {
+          return drawAdminCurrentMonthLogChart(
+            ctx,
+            type,
+            data,
+            animated,
+            onComplete,
+          );
+        }
+
+        return drawLineChart(ctx, type, data, animated, chartOpts, onComplete);
+
       case "yearly_monthly_hours":
+        if (!Array.isArray(data)) {
+          return drawAdminYearlyMonthlyHoursChart(
+            ctx,
+            type,
+            data,
+            animated,
+            onComplete,
+          );
+        }
+
+        return drawLineChart(ctx, type, data, animated, chartOpts, onComplete);
+
       case "daily":
       case "monthly":
         return drawLineChart(ctx, type, data, animated, chartOpts, onComplete);
@@ -403,81 +535,13 @@ const ChartModule = (() => {
           onComplete,
         );
 
+      case "monthly_target_hours":
+        return drawMonthlyTargetChart(ctx, type, data, animated, onComplete);
+
       default:
         return AppUtils.showError(`Unknown chart type: ${type}`);
     }
   }
-
-  function resizeAllCharts() {
-    Object.values(chartInstances).forEach((chart) => {
-      chart.resize();
-    });
-  }
-
-  function animateChart(type, enabled = true, duration = 1800) {
-    const chart = chartInstances[type];
-
-    if (!chart) {
-      return;
-    }
-
-    // Stop animation
-    if (!enabled) {
-      chart.options.animation = false;
-      chart.options.animations = {};
-
-      if (chart._waveAnimation) {
-        cancelAnimationFrame(chart._waveAnimation);
-        chart._waveAnimation = null;
-      }
-
-      if (chart._waveOriginalData) {
-        chart.data.datasets[0].data = [...chart._waveOriginalData];
-        chart._waveOriginalData = null;
-      }
-
-      chart.update("none");
-      return;
-    }
-
-    // Prevent multiple wave animations
-    if (chart._waveAnimation) {
-      return;
-    }
-
-    const dataset = chart.data.datasets[0];
-
-    // Preserve original values
-    chart._waveOriginalData = [...dataset.data];
-
-    const originalData = chart._waveOriginalData;
-    const startTime = performance.now();
-
-    function wave(time) {
-      if (!chartInstances[type]) {
-        return;
-      }
-
-      const elapsed = time - startTime;
-      const progress = (elapsed % duration) / duration;
-
-      dataset.data = originalData.map((value, index) => {
-        const wave = Math.sin(index * 0.7 + progress * Math.PI * 2) * 0.025;
-
-        return value * (1 + wave);
-      });
-
-      chart.update("none");
-
-      chart._waveAnimation = requestAnimationFrame(wave);
-    }
-
-    chart._waveAnimation = requestAnimationFrame(wave);
-  }
-
-  // --------------------------------------------------
-  // YEARLY
-  // --------------------------------------------------
 
   function drawYearlyChart(ctx, type, data, animated = false, onComplete) {
     const labels = data.map((row) => row?.[0] ?? "");
@@ -688,10 +752,6 @@ const ChartModule = (() => {
     }
   }
 
-  // --------------------------------------------------
-  // HOURLY
-  // --------------------------------------------------
-
   function drawHourlyChart(ctx, type, data, animated = false, onComplete) {
     const labels = data.map((row) => String(row?.[0] || ""));
     const values = data.map((row) => Number(row?.[1]) || 0);
@@ -866,10 +926,6 @@ const ChartModule = (() => {
       onComplete();
     }
   }
-
-  // --------------------------------------------------
-  // MONTHLY COMPARISON
-  // --------------------------------------------------
 
   function drawMonthlyComparisonChart(
     ctx,
@@ -1247,71 +1303,54 @@ const ChartModule = (() => {
     }
   }
 
-  function drawDailyOverviewChart(
-    ctx,
-    type,
-    data,
-    animated = false,
-    onComplete,
-  ) {
-    const labels = data.map(([client]) => client);
+  function drawDailyOverviewChart(ctx, type, data, animated, onComplete) {
+    let chartData;
 
-    const values = data.map(([, hours]) => Number(hours) || 0);
+    // Manager format: [[clientName, hours], ...]
+    if (Array.isArray(data)) {
+      chartData = {
+        labels: data.map(([clientName]) => String(clientName || "")),
+        datasets: [
+          {
+            label: "Hours",
+            data: data.map(([, hours]) => Number(hours) || 0),
+            backgroundColor: "rgba(59, 130, 246, 0.75)",
+            borderColor: "#3b82f6",
+            borderWidth: 1,
+            borderRadius: 5,
+          },
+        ],
+      };
+    } else if (
+      data &&
+      Array.isArray(data.labels) &&
+      Array.isArray(data.datasets)
+    ) {
+      // Admin format: { labels, datasets }
+      chartData = {
+        labels: data.labels,
+        datasets: data.datasets,
+      };
+    } else {
+      console.error("[Daily Overview] Unsupported chart data:", data);
+      return;
+    }
 
-    const peakIndex = getPeakIndex(values);
+    if (!ctx || !chartData.labels.length || !chartData.datasets.length) {
+      return;
+    }
 
     chartInstances[type] = new Chart(ctx, {
       type: "bar",
 
-      data: {
-        labels,
-
-        datasets: [
-          {
-            label: "Hours",
-            data: values,
-
-            backgroundColor: values.map((value, index) =>
-              index === peakIndex
-                ? "rgba(14, 165, 233, 1)"
-                : createGradient(
-                    ctx,
-                    "rgba(14, 165, 233, 0.85)",
-                    "rgba(14, 165, 233, 0.45)",
-                  ),
-            ),
-
-            borderColor: "#0ea5e9",
-            borderWidth: values.map((value, index) =>
-              index === peakIndex ? 2 : 1,
-            ),
-
-            borderRadius: 6,
-            borderSkipped: false,
-
-            barPercentage: 0.8,
-            categoryPercentage: 0.75,
-
-            hoverBackgroundColor: "rgba(14, 165, 233, 1)",
-
-            hoverBorderColor: "#0284c7",
-            hoverBorderWidth: 1,
-          },
-        ],
-      },
+      data: chartData,
 
       options: {
         indexAxis: "y",
-
         responsive: true,
         maintainAspectRatio: false,
 
-        animation: animated
-          ? {
-              duration: 1200,
-              easing: "easeOutQuart",
-            }
-          : false,
+        animation: animated ? { onComplete } : false,
 
         interaction: {
           mode: "index",
@@ -1321,26 +1360,21 @@ const ChartModule = (() => {
 
         plugins: {
           legend: {
-            display: false,
+            display: chartData.datasets.length > 1,
+            position: "top",
           },
 
           tooltip: {
-            backgroundColor: "rgba(255, 255, 255, 0.95)",
-
-            titleColor: "#111827",
-            bodyColor: "#374151",
-
-            borderColor: "#e5e7eb",
-            borderWidth: 1,
-
-            padding: 12,
-            cornerRadius: 8,
+            enabled: true,
+            mode: "index",
+            axis: "y",
+            intersect: false,
 
             callbacks: {
-              label: function (context) {
+              label(context) {
                 const value = Number(context.parsed.x) || 0;
 
-                return `Hours: ${value.toLocaleString()}`;
+                return `${context.dataset.label}: ${value.toLocaleString()} hrs`;
               },
             },
           },
@@ -1355,10 +1389,6 @@ const ChartModule = (() => {
             },
 
             ticks: {
-              font: {
-                size: 10,
-              },
-
               callback: (value) => Number(value).toLocaleString(),
             },
 
@@ -1372,12 +1402,6 @@ const ChartModule = (() => {
               display: false,
             },
 
-            ticks: {
-              font: {
-                size: 10,
-              },
-            },
-
             border: {
               display: false,
             },
@@ -1385,36 +1409,7 @@ const ChartModule = (() => {
         },
       },
     });
-
-    if (typeof onComplete === "function") {
-      onComplete();
-    }
   }
-
-  function fillMonthlyData(data) {
-    const values = Array(12).fill(0);
-
-    data.forEach((row) => {
-      if (!Array.isArray(row) || row.length < 2) {
-        return;
-      }
-
-      const monthName = String(row[0] || "").split(" ")[0];
-      const monthNumber = MONTH_MAP[monthName];
-
-      if (!monthNumber) {
-        return;
-      }
-
-      values[monthNumber - 1] = Number(row[1]) || 0;
-    });
-
-    return values;
-  }
-
-  // --------------------------------------------------
-  // DAILY / MONTHLY LINE
-  // --------------------------------------------------
 
   function drawLineChart(
     ctx,
@@ -1604,6 +1599,8 @@ const ChartModule = (() => {
 
             displayColors: true,
 
+            boxPadding: 6,
+
             callbacks: {
               label: function (context) {
                 if (!showLabel && !showLegend) {
@@ -1764,7 +1761,8 @@ const ChartModule = (() => {
         indexAxis: "y", // <-- makes it horizontal
 
         responsive: true,
-        maintainAspectRatio: true,
+        maintainAspectRatio: false,
+        resizeDelay: 100,
 
         animation: animated ? undefined : false,
 
@@ -1794,7 +1792,6 @@ const ChartModule = (() => {
 
             mode: "index",
             axis: "y",
-
             intersect: false,
 
             backgroundColor: "rgba(255, 255, 255, 0.95)",
@@ -1805,10 +1802,20 @@ const ChartModule = (() => {
             borderColor: "#e5e7eb",
             borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               title: (items) => `Year: ${items[0]?.label || ""}`,
@@ -1873,52 +1880,57 @@ const ChartModule = (() => {
     }
   }
 
-  function drawMonthlyTargetChart(ctx, chartId, data, onComplete) {
-    const existing = Chart.getChart(ctx);
+  function drawMonthlyTargetChart(
+    ctx,
+    type,
+    data,
+    animated = false,
+    onComplete,
+  ) {
+    let chartData;
 
-    if (existing) {
-      existing.destroy();
-    }
-
-    if (typeof onComplete === "function") {
-      onComplete();
-    }
-
-    return new Chart(ctx, {
-      type: "bar",
-
-      data: {
+    if (Array.isArray(data)) {
+      // Manager data
+      chartData = {
         labels: data.map((item) => item.month),
 
         datasets: [
           {
             label: "Actual Hours",
-
             data: data.map((item) => item.actual),
-
+            type: "bar",
             borderWidth: 1,
           },
-
           {
             label: "Monthly Target",
-
             data: data.map((item) => item.target),
-
             type: "line",
-
             borderWidth: 2,
-
             pointRadius: 3,
-
             fill: false,
           },
         ],
-      },
+      };
+    } else {
+      // Admin data (already normalized)
+      chartData = {
+        labels: data.labels || [],
+        datasets: data.datasets || [],
+      };
+    }
+
+    destroyChart(type);
+
+    chartInstances[type] = new Chart(ctx, {
+      type: "bar",
+
+      data: chartData,
 
       options: {
         responsive: true,
-
         maintainAspectRatio: false,
+
+        animation: animated ? undefined : false,
 
         interaction: {
           mode: "index",
@@ -1933,7 +1945,9 @@ const ChartModule = (() => {
           tooltip: {
             callbacks: {
               label(context) {
-                return `${context.dataset.label}: ${context.parsed.y.toFixed(2)} hrs`;
+                const value = Number(context.parsed.y) || 0;
+
+                return `${context.dataset.label}: ${value.toFixed(2)} hrs`;
               },
             },
           },
@@ -1964,6 +1978,10 @@ const ChartModule = (() => {
         },
       },
     });
+
+    if (typeof onComplete === "function") {
+      onComplete();
+    }
   }
 
   function drawClientMonthlyHoursChart(
@@ -2098,6 +2116,176 @@ const ChartModule = (() => {
   // HELPERS
   // --------------------------------------------------
 
+  function hasChartInstance(chartType) {
+    return !!chartInstances[chartType];
+  }
+
+  async function requestDailyOverviewChart(
+    cacheKey,
+    startDate,
+    endDate,
+    backgroundRefresh = false,
+    previousData = null,
+  ) {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        cacheKey,
+        "updateDailyOverviewChartRange",
+        [sessionId, signature, startDate, endDate],
+        (data) => {
+          hideChartLoading("daily_overview");
+
+          if (!Array.isArray(data)) {
+            if (!backgroundRefresh) {
+              animateChart("daily_overview", false);
+            }
+
+            console.error("[Daily Overview] Invalid chart data.", data);
+            return;
+          }
+
+          // Skip unchanged background refreshes.
+          if (
+            backgroundRefresh &&
+            JSON.stringify(previousData) === JSON.stringify(data)
+          ) {
+            return;
+          }
+
+          // No data available.
+          if (!data.length) {
+            showEmptyState("daily_overview");
+
+            if (!backgroundRefresh) {
+              animateChart("daily_overview", false);
+            }
+
+            return;
+          }
+
+          // Clear previous empty state before drawing.
+          clearEmptyState("daily_overview");
+
+          drawChart("daily_overview", data, false, false);
+
+          if (!backgroundRefresh) {
+            animateChart("daily_overview", false);
+          }
+        },
+        false,
+        backgroundRefresh,
+      );
+    } catch (error) {
+      hideChartLoading("daily_overview");
+
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      if (!backgroundRefresh) {
+        animateChart("daily_overview", false);
+      }
+
+      console.error("[Daily Overview] Failed to load chart:", error);
+
+      if (!backgroundRefresh) {
+        AppUtils.showError(
+          error?.message || "Failed to load Daily Overview chart.",
+        );
+      }
+    }
+  }
+
+  function fillMonthlyData(data) {
+    const values = Array(12).fill(0);
+
+    data.forEach((row) => {
+      if (!Array.isArray(row) || row.length < 2) {
+        return;
+      }
+
+      const monthName = String(row[0] || "").split(" ")[0];
+      const monthNumber = MONTH_MAP[monthName];
+
+      if (!monthNumber) {
+        return;
+      }
+
+      values[monthNumber - 1] = Number(row[1]) || 0;
+    });
+
+    return values;
+  }
+
+  function resizeAllCharts() {
+    Object.values(chartInstances).forEach((chart) => {
+      chart.resize();
+    });
+  }
+
+  function animateChart(type, enabled = true, duration = 1800) {
+    const chart = chartInstances[type];
+
+    if (!chart) {
+      return;
+    }
+
+    // Stop animation
+    if (!enabled) {
+      chart.options.animation = false;
+      chart.options.animations = {};
+
+      if (chart._waveAnimation) {
+        cancelAnimationFrame(chart._waveAnimation);
+        chart._waveAnimation = null;
+      }
+
+      if (chart._waveOriginalData) {
+        chart.data.datasets[0].data = [...chart._waveOriginalData];
+        chart._waveOriginalData = null;
+      }
+
+      chart.update("none");
+      return;
+    }
+
+    // Prevent multiple wave animations
+    if (chart._waveAnimation) {
+      return;
+    }
+
+    const dataset = chart.data.datasets[0];
+
+    // Preserve original values
+    chart._waveOriginalData = [...dataset.data];
+
+    const originalData = chart._waveOriginalData;
+    const startTime = performance.now();
+
+    function wave(time) {
+      if (!chartInstances[type]) {
+        return;
+      }
+
+      const elapsed = time - startTime;
+      const progress = (elapsed % duration) / duration;
+
+      dataset.data = originalData.map((value, index) => {
+        const wave = Math.sin(index * 0.7 + progress * Math.PI * 2) * 0.025;
+
+        return value * (1 + wave);
+      });
+
+      chart.update("none");
+
+      chart._waveAnimation = requestAnimationFrame(wave);
+    }
+
+    chart._waveAnimation = requestAnimationFrame(wave);
+  }
+
   function getPeakIndex(values) {
     if (!values?.length) {
       return -1;
@@ -2168,9 +2356,39 @@ const ChartModule = (() => {
     return canvas;
   }
 
-  // --------------------------------------------------
-  // EMPTY STATE
-  // --------------------------------------------------
+  function showChartLoading(chartType) {
+    if (!hasChartInstance(chartType)) {
+      return;
+    }
+
+    animateChart(chartType, true, 1800);
+
+    $(`#chart-${chartType}-loading`).removeClass("d-none");
+
+    const filters = document.querySelector(
+      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
+    );
+
+    if (filters) {
+      $(filters).find("select").prop("disabled", true);
+      $(filters).find("select").trigger("change.select2");
+    }
+  }
+
+  function hideChartLoading(chartType) {
+    animateChart(chartType, false);
+
+    $(`#chart-${chartType}-loading`).addClass("d-none");
+
+    const filters = document.querySelector(
+      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
+    );
+
+    if (filters) {
+      $(filters).find("select").prop("disabled", false);
+      $(filters).find("select").trigger("change.select2");
+    }
+  }
 
   function showEmptyState(
     chartType,
@@ -2282,12 +2500,16 @@ const ChartModule = (() => {
   }
 
   function updateAdminManagers(managers) {
-    if (!Array.isArray(managers)) {return;}
+    if (!Array.isArray(managers)) {
+      return;
+    }
 
     const current = JSON.stringify(adminChartState.managers);
     const incoming = JSON.stringify(managers);
 
-    if (current === incoming) {return;}
+    if (current === incoming) {
+      return;
+    }
 
     adminChartState.managers = managers;
 
@@ -2297,56 +2519,71 @@ const ChartModule = (() => {
     });
   }
 
-  async function loadAdminChartData(chartType, serverFunction, cacheKey) {
+  async function loadAdminChartData(
+    chartType,
+    serverFunction,
+    cacheKey,
+    extraArgs = [],
+  ) {
     const cached = AppUtils.cacheGet(cacheKey);
 
-    // Cache available: render immediately, then refresh in background.
-    if (cached && isValidAdminChartData(chartType, cached)) {
-      updateAdminChartData(chartType, cached);
+    // Render cached data immediately, then refresh in the background.
+    if (cached) {
+      hideChartLoading(chartType);
 
-      refreshAdminChartDataInBackground(
-        chartType,
-        serverFunction,
-        cacheKey,
-        cached,
-      );
+      if (isValidAdminChartData(chartType, cached)) {
+        updateAdminChartData(chartType, cached);
 
-      return;
+        refreshAdminChartDataInBackground(
+          chartType,
+          serverFunction,
+          cacheKey,
+          cached,
+          extraArgs,
+        );
+
+        return;
+      }
     }
 
-    // No cache: show loader and fetch initial data.
-    showAdminChartLoading(chartType);
+    showChartLoading(chartType);
 
-    fetchAdminChartData(chartType, serverFunction, cacheKey);
+    fetchAdminChartData(chartType, serverFunction, cacheKey, extraArgs);
   }
 
-  async function fetchAdminChartData(chartType, serverFunction, cacheKey) {
+  async function fetchAdminChartData(
+    chartType,
+    serverFunction,
+    cacheKey,
+    extraArgs = [],
+  ) {
     try {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.cachedGScriptCall(
         cacheKey,
         serverFunction,
-        [sessionId, signature],
+        [sessionId, signature, ...extraArgs],
         (data) => {
+          hideChartLoading(chartType);
+
           if (!isValidAdminChartData(chartType, data)) {
             console.error(
               `[Admin Chart] Invalid ${chartType} chart data.`,
               data,
             );
-
-            hideAdminChartLoading(chartType);
             return;
           }
 
           updateAdminChartData(chartType, data);
-          hideAdminChartLoading(chartType);
         },
       );
     } catch (error) {
-      hideAdminChartLoading(chartType);
+      hideChartLoading(chartType);
 
-      if (handleInvalidSessionError(error)) {return;}
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
 
       console.error(`[Admin Chart] Failed to load ${chartType}:`, error);
 
@@ -2361,6 +2598,7 @@ const ChartModule = (() => {
     serverFunction,
     cacheKey,
     cached,
+    extraArgs = [],
   ) {
     try {
       const [sessionId, signature] = await getAuthArgs();
@@ -2368,27 +2606,17 @@ const ChartModule = (() => {
       AppUtils.cachedGScriptCall(
         cacheKey,
         serverFunction,
-        [sessionId, signature],
+        [sessionId, signature, ...extraArgs],
         (data) => {
           if (!isValidAdminChartData(chartType, data)) {
             return;
           }
 
-          const previousChartData = {
-            labels: cached.labels,
-            managers: cached.managers,
-            overall: cached.overall,
-          };
+          // Ignore volatile metadata such as generatedAt when comparing.
+          const previous = getComparableAdminChartData(chartType, cached);
+          const fresh = getComparableAdminChartData(chartType, data);
 
-          const freshChartData = {
-            labels: data.labels,
-            managers: data.managers,
-            overall: data.overall,
-          };
-
-          if (
-            JSON.stringify(previousChartData) === JSON.stringify(freshChartData)
-          ) {
+          if (JSON.stringify(previous) === JSON.stringify(fresh)) {
             return;
           }
 
@@ -2398,12 +2626,184 @@ const ChartModule = (() => {
         true,
       );
     } catch (error) {
-      if (handleInvalidSessionError(error)) {return;}
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
 
       console.error(
         `[Admin Chart] Background refresh failed for ${chartType}:`,
         error,
       );
+    }
+  }
+
+  function getComparableAdminChartData(chartType, data) {
+    switch (chartType) {
+      case "monthly":
+      case "daily_overview":
+        return {
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "monthly-prev-merged":
+        return {
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "current_month_log":
+        return {
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "yearly_monthly_hours":
+        return {
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "monthly_hours_by_year":
+        return {
+          years: data.years,
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "hourly":
+        return {
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      case "monthly_target_hours":
+        return {
+          labels: data.labels,
+          managers: data.managers,
+          overall: data.overall,
+        };
+
+      default:
+        return data;
+    }
+  }
+
+  function populateAdminChartFilters(chartType) {
+    const container = document.querySelector(
+      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
+    );
+
+    if (!container) {
+      return;
+    }
+
+    const state = getAdminChartState(chartType);
+    const selection = container.querySelector(".admin-chart-selection");
+    const managerGroup = selection?.querySelector(".admin-manager-options");
+
+    if (!selection || !managerGroup) {
+      return;
+    }
+
+    const managers = adminChartState.managers || [];
+    const previousMode = state.mode;
+    const previousManagerId = state.managerId;
+
+    // Rebuild manager options.
+    managerGroup.replaceChildren();
+
+    managers.forEach((manager) => {
+      managerGroup.append(
+        new Option(manager.managerName, `manager:${manager.managerId}`),
+      );
+    });
+
+    // Preserve the previous manager selection if it still exists.
+    const managerExists = managers.some(
+      (manager) => manager.managerId === previousManagerId,
+    );
+
+    state.managerId = managerExists ? previousManagerId : "";
+
+    if (previousMode === "manager" && !state.managerId) {
+      state.mode = "overall";
+    }
+
+    // Restore the selected value before initializing Select2.
+    selection.value =
+      state.mode === "manager" && state.managerId
+        ? `manager:${state.managerId}`
+        : state.mode;
+
+    // Reinitialize using the existing module.
+    Select2Module.init(selection);
+  }
+
+  function bindAdminChartEvents() {
+    document.querySelectorAll(".admin-chart-filters").forEach((container) => {
+      if (container.dataset.eventsBound === "true") {
+        return;
+      }
+
+      const chartType = container.dataset.adminChart;
+      const selection = container.querySelector(".admin-chart-selection");
+
+      if (!chartType || !selection) {
+        return;
+      }
+
+      $(selection)
+        .off("change.adminChart")
+        .on("change.adminChart", function () {
+          const state = getAdminChartState(chartType);
+          const value = this.value;
+
+          if (value.startsWith("manager:")) {
+            state.mode = "manager";
+            state.managerId = value.substring("manager:".length);
+          } else {
+            state.mode = value;
+            state.managerId = "";
+          }
+
+          renderAdminChart(chartType);
+        });
+
+      container.dataset.eventsBound = "true";
+    });
+  }
+
+  function renderAdminChart(chartType) {
+    switch (chartType) {
+      case "monthly":
+        return renderAdminMonthlyChart();
+
+      case "monthly-prev-merged":
+        return renderAdminMonthlyComparisonChart();
+
+      case "daily_overview":
+        return renderAdminDailyOverviewChart();
+
+      case "current_month_log":
+        return renderAdminCurrentMonthLogChart();
+
+      case "yearly_monthly_hours":
+        return renderAdminYearlyMonthlyHoursChart();
+
+      case "monthly_hours_by_year":
+        return renderAdminMonthlyHoursByYearChart();
+
+      case "hourly":
+        return renderAdminHourlyChart();
+
+      case "monthly_target_hours":
+        return renderAdminMonthlyTargetChart();
     }
   }
 
@@ -2420,6 +2820,138 @@ const ChartModule = (() => {
     renderAdminChart(chartType);
   }
 
+  function isValidAdminChartData(chartType, data) {
+    if (!data || typeof data !== "object") {
+      return false;
+    }
+
+    switch (chartType) {
+      case "monthly":
+        return Array.isArray(data.labels);
+
+      case "monthly-prev-merged":
+        return (
+          data.overall &&
+          Array.isArray(data.overall.prevYear) &&
+          Array.isArray(data.overall.currentYear) &&
+          Array.isArray(data.managers)
+        );
+
+      case "daily_overview":
+        return (
+          Array.isArray(data.labels) &&
+          Array.isArray(data.managers) &&
+          Array.isArray(data.overall) &&
+          data.labels.length === data.overall.length &&
+          data.managers.every(
+            (manager) =>
+              manager &&
+              typeof manager.managerId === "string" &&
+              Array.isArray(manager.data) &&
+              manager.data.length === data.labels.length,
+          )
+        );
+
+      case "current_month_log":
+        return (
+          Array.isArray(data.labels) &&
+          Array.isArray(data.managers) &&
+          Array.isArray(data.overall) &&
+          data.managers.every(
+            (manager) =>
+              Array.isArray(manager.data) &&
+              manager.data.length === data.labels.length,
+          ) &&
+          data.overall.length === data.labels.length
+        );
+
+      case "yearly_monthly_hours":
+        return (
+          Array.isArray(data.labels) &&
+          Array.isArray(data.managers) &&
+          Array.isArray(data.overall) &&
+          data.managers.every(
+            (manager) =>
+              Array.isArray(manager.data) &&
+              manager.data.length === data.labels.length,
+          ) &&
+          data.overall.length === data.labels.length
+        );
+
+      case "monthly_hours_by_year":
+        return (
+          Array.isArray(data.years) &&
+          Array.isArray(data.labels) &&
+          data.labels.length === 12 &&
+          Array.isArray(data.managers) &&
+          data.overall &&
+          typeof data.overall === "object" &&
+          data.years.every(
+            (year) =>
+              Array.isArray(data.overall[year]) &&
+              data.overall[year].length === 12,
+          ) &&
+          data.managers.every(
+            (manager) =>
+              manager.data &&
+              data.years.every(
+                (year) =>
+                  Array.isArray(manager.data[year]) &&
+                  manager.data[year].length === 12,
+              ),
+          )
+        );
+
+      case "hourly":
+        return (
+          Array.isArray(data.labels) &&
+          Array.isArray(data.managers) &&
+          data.overall &&
+          data.managers.every(
+            (manager) =>
+              manager.managerId &&
+              manager.data &&
+              data.labels.every((label) =>
+                Number.isFinite(Number(manager.data[label] ?? 0)),
+              ),
+          ) &&
+          data.labels.every((label) =>
+            Number.isFinite(Number(data.overall[label] ?? 0)),
+          )
+        );
+
+      case "monthly_target_hours":
+        return (
+          Array.isArray(data.labels) &&
+          Array.isArray(data.managers) &&
+          Array.isArray(data.overall) &&
+          data.overall.every(
+            (item) =>
+              item &&
+              typeof item.month === "string" &&
+              Number.isFinite(Number(item.actual)) &&
+              Number.isFinite(Number(item.target)),
+          ) &&
+          data.managers.every(
+            (manager) =>
+              manager.managerId &&
+              Array.isArray(manager.data) &&
+              manager.data.every(
+                (item) =>
+                  item &&
+                  typeof item.month === "string" &&
+                  Number.isFinite(Number(item.actual)) &&
+                  Number.isFinite(Number(item.target)),
+              ),
+          )
+        );
+    }
+
+    return false;
+  }
+
+  //homepage admin charts
+
   function loadAdminMonthlyChart() {
     loadAdminChartData(
       "monthly",
@@ -2434,104 +2966,6 @@ const ChartModule = (() => {
       "getAdminMonthlyComparisonChartData",
       "adminChartData_monthly_prev_merged",
     );
-  }
-
-  function populateAdminChartFilters(chartType) {
-    const container = document.querySelector(
-      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
-    );
-
-    if (!container) {return;}
-
-    const state = getAdminChartState(chartType);
-
-    const modeSelect = container.querySelector(".admin-chart-mode");
-    const managerSelect = container.querySelector(".admin-chart-manager");
-
-    if (!modeSelect || !managerSelect) {return;}
-
-    const managers = adminChartState.managers;
-
-    const previousManagerId = state.managerId;
-
-    managerSelect.replaceChildren(new Option("Select Manager", ""));
-
-    managers.forEach((manager) => {
-      managerSelect.add(new Option(manager.managerName, manager.managerId));
-    });
-
-    state.managerId = managers.some(
-      (manager) => manager.managerId === previousManagerId,
-    )
-      ? previousManagerId
-      : "";
-
-    modeSelect.value = state.mode;
-    managerSelect.value = state.managerId;
-
-    // Refresh existing Select2 displays.
-    $(modeSelect).trigger("change.select2");
-    $(managerSelect).trigger("change.select2");
-
-    updateAdminChartFilterVisibility(container, state);
-  }
-
-  function bindAdminChartEvents() {
-    document.querySelectorAll(".admin-chart-filters").forEach((container) => {
-      if (container.dataset.eventsBound === "true") {return;}
-
-      const chartType = container.dataset.adminChart;
-
-      if (!chartType) {return;}
-
-      const modeSelect = container.querySelector(".admin-chart-mode");
-      const managerSelect = container.querySelector(".admin-chart-manager");
-
-      if (!modeSelect || !managerSelect) {return;}
-
-      // Select2-compatible change handler.
-      $(modeSelect)
-        .off("change.adminChart")
-        .on("change.adminChart", function () {
-          const state = getAdminChartState(chartType);
-
-          state.mode = this.value;
-
-          updateAdminChartFilterVisibility(container, state);
-          renderAdminChart(chartType);
-        });
-
-      // Manager selection handler.
-      $(managerSelect)
-        .off("change.adminChart")
-        .on("change.adminChart", function () {
-          const state = getAdminChartState(chartType);
-
-          state.managerId = this.value;
-
-          renderAdminChart(chartType);
-        });
-
-      container.dataset.eventsBound = "true";
-    });
-  }
-
-  function updateAdminChartFilterVisibility(container, state) {
-    const managerSelect = container.querySelector(".admin-chart-manager");
-
-    if (!managerSelect) {
-      return;
-    }
-
-    const isVisible = state.mode === "manager";
-
-    // Original select
-    managerSelect.classList.toggle("d-none", !isVisible);
-
-    // Select2 generated element
-    const select2Container = $(managerSelect).next(".select2-container");
-
-    select2Container.toggleClass("d-none", !isVisible);
   }
 
   function renderAdminMonthlyChart() {
@@ -2713,16 +3147,22 @@ const ChartModule = (() => {
     const state = getAdminChartState("monthly-prev-merged");
     const data = state.data;
 
-    if (!data) {return;}
+    if (!data) {
+      return;
+    }
 
     const chartDiv = document.getElementById("chart-monthly-prev-merged");
 
-    if (!chartDiv) {return;}
+    if (!chartDiv) {
+      return;
+    }
 
     const { managers, overall } = data;
 
     if (state.mode === "overall") {
-      if (!overall) {return;}
+      if (!overall) {
+        return;
+      }
 
       destroyChart("monthly-prev-merged");
 
@@ -2953,71 +3393,746 @@ const ChartModule = (() => {
     ];
   }
 
-  function renderAdminChart(chartType) {
-    switch (chartType) {
-      case "monthly":
-        renderAdminMonthlyChart();
-        break;
-
-      case "monthly-prev-merged":
-        renderAdminMonthlyComparisonChart();
-        break;
-
-      case "daily":
-        // renderAdminDailyChart();
-        break;
+  //daily-overview page admin chart
+  function loadAdminDailyOverviewChart(startDate, endDate) {
+    if (!startDate || !endDate) {
+      return;
     }
-  }
 
-  function showAdminChartLoading(chartType) {
-    animateChart(chartType, true, 1800);
+    const cacheKey = `adminDailyOverview_${startDate}_${endDate}`;
 
-    $(`#chart-${chartType}-loading`).removeClass("d-none");
-
-    const filters = document.querySelector(
-      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
+    loadAdminChartData(
+      "daily_overview",
+      "getAdminDailyOverviewChartRange",
+      cacheKey,
+      [startDate, endDate],
     );
-
-    if (filters) {
-      $(filters).find("select").prop("disabled", true);
-      $(filters).find("select").trigger("change.select2");
-    }
   }
 
-  function hideAdminChartLoading(chartType) {
-    animateChart(chartType, false);
+  function renderAdminDailyOverviewChart() {
+    const state = getAdminChartState("daily_overview");
+    const data = state.data;
 
-    $(`#chart-${chartType}-loading`).addClass("d-none");
-
-    const filters = document.querySelector(
-      `.admin-chart-filters[data-admin-chart="${chartType}"]`,
-    );
-
-    if (filters) {
-      $(filters).find("select").prop("disabled", false);
-      $(filters).find("select").trigger("change.select2");
-    }
-  }
-
-  function isValidAdminChartData(chartType, data) {
-    if (!data || typeof data !== "object") {
-      return false;
+    if (!data) {
+      return;
     }
 
-    if (chartType === "monthly") {
-      return Array.isArray(data.labels);
+    const chartDiv = document.getElementById("chart-daily_overview");
+
+    if (!chartDiv) {
+      return;
     }
 
-    if (chartType === "monthly-prev-merged") {
-      return (
-        data.overall &&
-        Array.isArray(data.overall.prevYear) &&
-        Array.isArray(data.overall.currentYear) &&
-        Array.isArray(data.managers)
+    const { labels = [], managers = [], overall = [] } = data;
+
+    destroyChart("daily_overview");
+
+    if (!labels.length) {
+      showEmptyState(chartDiv, {
+        title: "No activity data available",
+        message:
+          "Recorded client hours will appear here when managers have activity within the selected date range.",
+      });
+
+      return;
+    }
+
+    let datasets = [];
+
+    if (state.mode === "overall") {
+      datasets = [
+        {
+          label: "Combined Hours",
+          data: overall,
+          backgroundColor: "rgba(59, 130, 246, 0.75)",
+          borderColor: "#3b82f6",
+          borderWidth: 1,
+          borderRadius: 5,
+        },
+      ];
+    } else if (state.mode === "manager") {
+      const manager = managers.find(
+        (item) => item.managerId === state.managerId,
       );
+
+      if (!manager) {
+        showEmptyState(chartDiv, {
+          title: "Select a manager",
+          message: "Choose a manager to view their client hours.",
+        });
+
+        return;
+      }
+
+      datasets = [
+        {
+          label: manager.managerName,
+          data: manager.data || [],
+          backgroundColor: "rgba(59, 130, 246, 0.75)",
+          borderColor: "#3b82f6",
+          borderWidth: 1,
+          borderRadius: 5,
+        },
+      ];
+    } else if (state.mode === "comparison") {
+      const colors = [
+        "#0ea5e9",
+        "#8b5cf6",
+        "#10b981",
+        "#f59e0b",
+        "#ec4899",
+        "#ef4444",
+        "#64748b",
+        "#14b8a6",
+      ];
+
+      datasets = managers.map((manager, index) => {
+        const color = colors[index % colors.length];
+
+        return {
+          label: manager.managerName,
+          data: manager.data || [],
+          backgroundColor: color,
+          borderColor: color,
+          borderWidth: 1,
+          borderRadius: 4,
+        };
+      });
     }
 
-    return false;
+    if (!datasets.length) {
+      showEmptyState(chartDiv, {
+        title: "No manager data available",
+        message: "There are no manager datasets to display.",
+      });
+
+      return;
+    }
+
+    // Don't render a chart made entirely of zero values.
+    const hasHours = datasets.some((dataset) =>
+      dataset.data.some((value) => Number(value) > 0),
+    );
+
+    if (!hasHours) {
+      showEmptyState(chartDiv, {
+        title: "No hours recorded",
+        message: "No client hours were recorded in the selected date range.",
+      });
+
+      return;
+    }
+
+    clearEmptyState(chartDiv);
+
+    drawChart(
+      "daily_overview",
+      {
+        labels,
+        datasets,
+      },
+      false,
+      false,
+    );
+  }
+
+  //monthly-overview page admin chart
+
+  function loadAdminCurrentMonthLogChart(month, year) {
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return AppUtils.showError("Please select a valid month.");
+    }
+
+    if (!Number.isInteger(year) || year < 2024) {
+      return AppUtils.showError("Please select a valid year.");
+    }
+
+    const cacheKey = `adminCurrentMonthLog_${year}_${month}`;
+
+    loadAdminChartData(
+      "current_month_log",
+      "getAdminCurrentMonthLogChartData",
+      cacheKey,
+      [month, year],
+    );
+  }
+
+  function renderAdminCurrentMonthLogChart() {
+    const state = getAdminChartState("current_month_log");
+    const data = state.data;
+
+    if (!data || !Array.isArray(data.labels)) {
+      return;
+    }
+
+    let datasets = [];
+
+    if (state.mode === "overall") {
+      datasets = [
+        {
+          label: "Overall Hours",
+          data: data.overall,
+        },
+      ];
+    } else if (state.mode === "manager") {
+      const manager = data.managers.find(
+        (item) => item.managerId === state.managerId,
+      );
+
+      if (!manager) {
+        return;
+      }
+
+      datasets = [
+        {
+          label: manager.managerName,
+          data: manager.data,
+        },
+      ];
+    } else if (state.mode === "comparison") {
+      datasets = data.managers.map((manager) => ({
+        label: manager.managerName,
+        data: manager.data,
+      }));
+    }
+
+    drawChart(
+      "current_month_log",
+      {
+        labels: data.labels,
+        datasets,
+      },
+      false,
+      false,
+    );
+  }
+
+  function drawAdminCurrentMonthLogChart(
+    ctx,
+    type,
+    data,
+    animated = false,
+    onComplete,
+  ) {
+    if (
+      !data ||
+      !Array.isArray(data.labels) ||
+      !Array.isArray(data.datasets) ||
+      !data.labels.length ||
+      !data.datasets.length
+    ) {
+      return;
+    }
+
+    const colors = [
+      "#8b5cf6",
+      "#3b82f6",
+      "#22c55e",
+      "#f59e0b",
+      "#ec4899",
+      "#06b6d4",
+      "#ef4444",
+      "#a855f7",
+    ];
+
+    const datasets = data.datasets.map((dataset, index) => {
+      const color = colors[index % colors.length];
+
+      return {
+        label: dataset.label,
+        data: dataset.data,
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2,
+        tension: 0.4,
+        fill: false,
+        pointRadius: 2,
+        pointHoverRadius: 5,
+        pointBackgroundColor: "#ffffff",
+        pointBorderColor: color,
+        pointBorderWidth: 2,
+      };
+    });
+
+    chartInstances[type] = new Chart(ctx, {
+      type: "line",
+
+      data: {
+        labels: data.labels,
+        datasets,
+      },
+
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+
+        animation: animated ? undefined : false,
+
+        scales: {
+          x: {
+            ticks: {
+              font: { size: 10 },
+            },
+            border: {
+              display: false,
+            },
+            grid: {
+              color: gridColor,
+            },
+          },
+
+          y: {
+            beginAtZero: true,
+            ticks: {
+              font: { size: 10 },
+            },
+            border: {
+              display: false,
+            },
+            grid: {
+              color: gridColor,
+            },
+          },
+        },
+
+        plugins: {
+          legend: {
+            display: datasets.length > 1,
+            position: "top",
+          },
+
+          tooltip: {
+            enabled: true,
+            mode: "index",
+            axis: "x",
+            intersect: false,
+
+            callbacks: {
+              label(context) {
+                const value = Number(context.parsed.y) || 0;
+
+                return `${context.dataset.label}: ${value.toLocaleString()} hrs`;
+              },
+            },
+          },
+        },
+
+        interaction: {
+          mode: "index",
+          axis: "x",
+          intersect: false,
+        },
+      },
+    });
+
+    if (typeof onComplete === "function") {
+      onComplete();
+    }
+  }
+
+  //yearly-overview page admin chart
+
+  function loadAdminYearlyMonthlyHoursChart(year) {
+    if (!Number.isInteger(year) || year < 2024) {
+      return AppUtils.showError("Please select a valid year.");
+    }
+
+    const cacheKey = `adminYearlyMonthlyHours_${year}`;
+
+    loadAdminChartData(
+      "yearly_monthly_hours",
+      "getAdminYearlyMonthlyHoursChartData",
+      cacheKey,
+      [year],
+    );
+  }
+
+  function renderAdminYearlyMonthlyHoursChart() {
+    const state = getAdminChartState("yearly_monthly_hours");
+    const data = state.data;
+
+    if (!data || !Array.isArray(data.labels)) {
+      return;
+    }
+
+    if (!data.labels.length) {
+      const chartDiv = document.getElementById("chart-yearly_monthly_hours");
+
+      if (chartDiv) {
+        showEmptyState(chartDiv);
+      }
+      return;
+    }
+
+    let datasets = [];
+
+    if (state.mode === "overall") {
+      datasets = [
+        {
+          label: "Overall Hours",
+          data: data.overall,
+        },
+      ];
+    } else if (state.mode === "manager") {
+      const manager = data.managers.find(
+        (item) => item.managerId === state.managerId,
+      );
+
+      if (!manager) {
+        return;
+      }
+
+      datasets = [
+        {
+          label: manager.managerName,
+          data: manager.data,
+        },
+      ];
+    } else if (state.mode === "comparison") {
+      datasets = data.managers.map((manager) => ({
+        label: manager.managerName,
+        data: manager.data,
+      }));
+    }
+
+    drawChart(
+      "yearly_monthly_hours",
+      {
+        labels: data.labels,
+        datasets,
+      },
+      false,
+      false,
+    );
+  }
+
+  function drawAdminYearlyMonthlyHoursChart(
+    ctx,
+    type,
+    data,
+    animated = false,
+    onComplete,
+  ) {
+    drawAdminCurrentMonthLogChart(ctx, type, data, animated, onComplete);
+  }
+
+  //growth-overview page admin chart
+
+  function loadAdminMonthlyHoursByYearChart(years) {
+    const selectedYears = [
+      ...new Set((Array.isArray(years) ? years : []).map(Number)),
+    ].sort((a, b) => a - b);
+
+    if (
+      !selectedYears.length ||
+      selectedYears.some(
+        (year) =>
+          !Number.isInteger(year) ||
+          year < 2024 ||
+          year > new Date().getFullYear(),
+      )
+    ) {
+      return AppUtils.showError("Please select valid years.");
+    }
+
+    const cacheKey = `adminMonthlyHoursByYear_${selectedYears.join("_")}`;
+
+    loadAdminChartData(
+      "monthly_hours_by_year",
+      "getAdminMonthlyHoursByYears",
+      cacheKey,
+      [selectedYears],
+    );
+  }
+
+  function renderAdminMonthlyHoursByYearChart() {
+    const state = getAdminChartState("monthly_hours_by_year");
+    const data = state.data;
+
+    if (!data || !Array.isArray(data.years)) {
+      return;
+    }
+
+    const chartData = {};
+
+    if (state.mode === "overall") {
+      data.years.forEach((year) => {
+        chartData[year] = data.overall[year].map((hours, index) => [
+          index,
+          hours,
+        ]);
+      });
+    } else if (state.mode === "manager") {
+      const manager = data.managers.find(
+        (item) => item.managerId === state.managerId,
+      );
+
+      if (!manager) {
+        return;
+      }
+
+      data.years.forEach((year) => {
+        chartData[year] = manager.data[year].map((hours, index) => [
+          index,
+          hours,
+        ]);
+      });
+    } else if (state.mode === "comparison") {
+      data.managers.forEach((manager) => {
+        data.years.forEach((year) => {
+          const key = `${manager.managerName} (${year})`;
+
+          chartData[key] = manager.data[year].map((hours, index) => [
+            index,
+            hours,
+          ]);
+        });
+      });
+    }
+
+    drawChart("monthly_hours_by_year", chartData, false, false);
+  }
+
+  //client-opportunities page admin chart
+  function loadAdminHourlyChart() {
+    loadAdminChartData("hourly", "getAdminHourlyChartData", "adminHourlyChart");
+  }
+
+  function renderAdminHourlyChart() {
+    const state = getAdminChartState("hourly");
+    const data = state.data;
+
+    if (!data || !Array.isArray(data.labels)) {
+      return;
+    }
+
+    const datasets = [];
+
+    if (state.mode === "overall") {
+      datasets.push({
+        label: "Overall",
+        data: data.labels.map((label) => Number(data.overall[label]) || 0),
+      });
+    } else if (state.mode === "manager") {
+      const manager = data.managers.find(
+        (item) => item.managerId === state.managerId,
+      );
+
+      if (!manager) {
+        return;
+      }
+
+      datasets.push({
+        label: manager.managerName,
+        data: data.labels.map((label) => Number(manager.data[label]) || 0),
+      });
+    } else if (state.mode === "comparison") {
+      data.managers.forEach((manager) => {
+        datasets.push({
+          label: manager.managerName,
+          data: data.labels.map((label) => Number(manager.data[label]) || 0),
+        });
+      });
+    }
+
+    drawChart(
+      "hourly",
+      {
+        labels: data.labels,
+        datasets,
+      },
+      false,
+      true,
+    );
+  }
+
+  function drawAdminHourlyChart(ctx, type, data, animated = false, onComplete) {
+    const datasets = (data.datasets || []).map((dataset, index) => ({
+      label: dataset.label,
+      data: dataset.data,
+
+      backgroundColor: [
+        "rgba(14, 165, 233, 0.8)",
+        "rgba(16, 185, 129, 0.8)",
+        "rgba(139, 92, 246, 0.8)",
+        "rgba(245, 158, 11, 0.8)",
+        "rgba(236, 72, 153, 0.8)",
+      ][index % 5],
+
+      borderColor: ["#0ea5e9", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899"][
+        index % 5
+      ],
+
+      borderWidth: 1,
+      borderRadius: 6,
+      borderSkipped: false,
+    }));
+
+    chartInstances[type] = new Chart(ctx, {
+      type: "bar",
+
+      data: {
+        labels: data.labels || [],
+        datasets,
+      },
+
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: animated ? undefined : false,
+
+        interaction: {
+          mode: "index",
+          axis: "x",
+          intersect: false,
+        },
+
+        plugins: {
+          legend: {
+            display: datasets.length > 1,
+            position: "top",
+          },
+
+          title: {
+            display: true,
+            text: "Hourly History by Year",
+            color: "#334155",
+            font: {
+              size: 18,
+              weight: "600",
+            },
+            padding: {
+              bottom: 16,
+            },
+          },
+
+          tooltip: {
+            enabled: true,
+            mode: "index",
+            axis: "x",
+            intersect: false,
+            callbacks: {
+              label: (context) => {
+                const value = Number(context.parsed.y) || 0;
+                return `${context.dataset.label}: ${value.toLocaleString()} hrs`;
+              },
+            },
+          },
+        },
+
+        scales: {
+          x: {
+            grid: {
+              color: gridColor,
+            },
+            ticks: {
+              font: {
+                size: 10,
+              },
+              autoSkip: true,
+              maxRotation: 0,
+            },
+            border: {
+              display: false,
+            },
+          },
+
+          y: {
+            beginAtZero: true,
+            title: {
+              display: true,
+              text: "Hours",
+            },
+            grid: {
+              color: gridColor,
+            },
+            ticks: {
+              font: {
+                size: 10,
+              },
+              callback: (value) => `${value} hrs`,
+            },
+            border: {
+              display: false,
+            },
+          },
+        },
+      },
+    });
+
+    if (typeof onComplete === "function") {
+      onComplete();
+    }
+  }
+
+  //target-efficiency page admin chart
+  function loadAdminMonthlyTargetChart() {
+    return loadAdminChartData(
+      "monthly_target_hours",
+      "getAdminCurrentYearTargetChartData",
+      "adminMonthlyTargetChart",
+    );
+  }
+
+  function renderAdminMonthlyTargetChart() {
+    const state = getAdminChartState("monthly_target_hours");
+    const data = state.data;
+
+    if (!data || !Array.isArray(data.labels)) {
+      return;
+    }
+
+    let chartData = [];
+
+    if (state.mode === "overall") {
+      chartData = data.overall || [];
+    } else if (state.mode === "manager") {
+      const manager = data.managers.find(
+        (item) => item.managerId === state.managerId,
+      );
+
+      if (!manager) {
+        return;
+      }
+
+      chartData = manager.data || [];
+    } else if (state.mode === "comparison") {
+      const datasets = [];
+
+      (data.managers || []).forEach((manager) => {
+        datasets.push({
+          label: `${manager.managerName} — Actual`,
+          type: "bar",
+          data: data.labels.map((month) => {
+            const item = manager.data.find((row) => row.month === month);
+            return Number(item?.actual) || 0;
+          }),
+        });
+
+        datasets.push({
+          label: `${manager.managerName} — Target`,
+          type: "line",
+          data: data.labels.map((month) => {
+            const item = manager.data.find((row) => row.month === month);
+            return Number(item?.target) || 0;
+          }),
+        });
+      });
+
+      drawChart(
+        "monthly_target_hours",
+        {
+          labels: data.labels,
+          datasets,
+        },
+        false,
+        false,
+      );
+
+      return;
+    }
+
+    drawChart("monthly_target_hours", chartData, false, false);
   }
 
   return {
@@ -3033,10 +4148,22 @@ const ChartModule = (() => {
 
     destroyAllCharts,
 
+    loadMonthlyHoursByYearChart,
+    loadDailyOverviewChart,
+    loadCurrentMonthLogChart,
+    loadYearlyMonthlyHoursChart,
+    loadMonthlyTargetChart,
+
     // admin
 
     loadAdminMonthlyChart,
     loadAdminMonthlyComparisonChart,
+    loadAdminDailyOverviewChart,
+    loadAdminCurrentMonthLogChart,
+    loadAdminYearlyMonthlyHoursChart,
+    loadAdminMonthlyHoursByYearChart,
+    loadAdminHourlyChart,
+    loadAdminMonthlyTargetChart,
   };
 })();
 

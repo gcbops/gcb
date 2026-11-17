@@ -1,11 +1,11 @@
 import { handleInvalidSessionError } from "../auth/auth-error-handler.js";
-import { TableModule } from "./tables.js";
 import { AppUtils } from "../utils/utils.js";
 import { GcbAuthModule } from "../auth/auth.js";
+import { ActivityToday } from "./activity-today.js";
 
 const TableClientSelector = (() => {
   const CLIENTS_CACHE_KEY = "clientDirectoryData";
-  const CLIENTS_SERVER_FUNCTION = "getClientDirectoryData";
+  const CLIENTS_SERVER_FUNCTION = "getClientSelectorData";
 
   let initialized = false;
   let currentSelectId = "#client";
@@ -227,7 +227,7 @@ const TableClientSelector = (() => {
 
         resetTaskSelectForLoading();
 
-        TableModule.addClientHours(selectedName, true, isForProject);
+        ActivityToday.addClientHours(selectedName, true, isForProject);
       });
   }
 

@@ -1,528 +1,9 @@
 import { DataTableModule } from "../components/data-table.js";
-import { TableRenderer } from "./table-renderer.js";
 import { AppUtils } from "../utils/utils.js";
-import { TodayHoursEditor } from "./today-hours-editor.js";
-import {
-  getAuthArgs,
-  handleInvalidSessionError,
-} from "../auth/auth-error-handler.js";
-import { RouterModule } from "../routers.js";
-import { ProfilePopoverModule } from "../clients/profile-popover.js";
 
 const TableModule = (() => {
-  /* ============================================================
-   * TABLE ACTIONS
-   * ========================================================== */
 
-  function bindTableActions($tbody, tableId = "#table") {
-    if (!$tbody?.length) {
-      return;
-    }
-
-    $tbody
-      .off("click.tableActions")
-      .on(
-        "click.tableActions",
-        ".action-btn-group .dropdown-menu .dropdown-item",
-        function (e) {
-          e.stopPropagation();
-
-          const $btn = $(this);
-          const $tr = $btn.closest("tr");
-
-          const dataTable = DataTableModule.getInstance(tableId);
-
-          if (!dataTable) {
-            AppUtils.showError("DataTable instance not found.");
-            return;
-          }
-
-          const row = dataTable.row($tr).data();
-
-          if (!row) {
-            AppUtils.showError("No row data found.");
-            return;
-          }
-
-          const clientName = String(row[0] || "").trim();
-
-          if (!clientName) {
-            AppUtils.showError("No client name found.");
-            return;
-          }
-
-          if ($btn.hasClass("add-hours")) {
-            addClientHours(clientName);
-            return;
-          }
-
-          if ($btn.hasClass("edit-today-hours")) {
-            TodayHoursEditor.open(clientName);
-            return;
-          }
-
-          if ($btn.hasClass("view-hour-history")) {
-            viewClientHoursHistory(clientName);
-            return;
-          }
-
-          if ($btn.hasClass("view-client-details")) {
-            viewClientDetails(clientName);
-          }
-        },
-      );
-
-    $tbody
-      .off("click.activityProfile")
-      .on(
-        "click.activityProfile",
-        "[data-profile-click-popover]",
-        function (e) {
-          e.preventDefault();
-
-          const $td = $(this);
-
-          const clientName = String($td.attr("data-client-name") || "").trim();
-
-          const asanaUrl = String($td.attr("data-asana-url") || "").trim();
-
-          if (!clientName) {
-            return;
-          }
-
-          ProfilePopoverModule.toggle(this, {
-            name: clientName,
-            asanaUrl: asanaUrl,
-          });
-        },
-      );
-
-    /*
-     * Asana link modal
-     */
-    $tbody
-      .off("click.activityAsana")
-      .on("click.activityAsana", ".asana-link-trigger", function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-
-        const url = String($(this).attr("data-asana-url") || "").trim();
-
-        ProfilePopoverModule.openAsanaModal(url);
-      });
-  }
-
-  /* ============================================================
-   * CLIENT ACTIONS
-   * ========================================================== */
-
-  async function addClientHours(
-    clientName,
-    manual = false,
-    isForProject = false,
-  ) {
-
-    if (!clientName) {
-      return;
-    }
-
-    const $clientSelect = $("#client");
-    if ($clientSelect.length && !manual) {
-      $clientSelect.val(clientName).trigger("change");
-    }
-
-    const $submitBtn = $("#submit-new-hours");
-    if($submitBtn.length) {
-      $submitBtn.prop("disabled", true);
-    }
-
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        `sheetExists_${clientName}`,
-        "sheetExists",
-        [sessionId, signature, clientName],
-        (exists) => {
-          if (!exists) {
-            AppUtils.showDashboardToast(
-              `Sheet ${clientName} not found!`,
-              "error",
-            );
-            return;
-          }
-
-          if (!$("#drawerManualAdd").hasClass("drawer-open")) {
-            AppUtils.openDrawer("#drawerManualAdd");
-          }
-
-          if (!isForProject) {
-            loadClientTasks(clientName, $submitBtn);
-          }
-        },
-      );
-    } catch (error) {
-      $submitBtn.prop("disabled", false);
-
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      console.error("[TableModule] Failed to check client sheet:", error);
-
-      AppUtils.showError(error?.message || "Unable to check client sheet.");
-    }
-  }
-
-  async function viewClientHoursHistory(clientName) {
-    if (!clientName) {
-      return;
-    }
-
-    $("#client-view-hours").val(clientName);
-
-    AppUtils.showDashboardToast("Loading records ...", "info");
-
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        `sheetExists_${clientName}`,
-        "sheetExists",
-        [sessionId, signature, clientName],
-        (exists) => {
-          if (!exists) {
-            AppUtils.showDashboardToast(
-              `Sheet ${clientName} not found!`,
-              "error",
-            );
-            return;
-          }
-
-          loadClientHours(clientName);
-          loadClientHoursOverview(clientName);
-        },
-      );
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      console.error("[TableModule] Failed to check client sheet:", error);
-
-      AppUtils.showError(error?.message || "Unable to check client sheet.");
-    }
-  }
-
-  async function viewClientDetails(clientName) {
-    if (!clientName) {
-      AppUtils.showError("The client name is missing.");
-      return;
-    }
-
-    RouterModule.go("clientDetails", true, {
-      client: clientName,
-    });
-  }
-
-  /* ============================================================
-   * CLIENT TASKS
-   * ========================================================== */
-
-  async function loadClientTasks(
-    clientName,
-    $submitBtn = $("#submit-new-hours"),
-  ) {
-    if (!clientName && !$submitBtn) {
-      return;
-    }
-
-    const $taskSelect = $("#task");
-
-    if (!$taskSelect.length) {
-      return;
-    }
-
-    $submitBtn.prop("disabled", true);
-
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        `getTaskOptions_${clientName}`,
-        "getTaskOptions",
-        [sessionId, signature, clientName],
-        (returned) => {
-          const tasks = parseTaskOptions(returned);
-
-          $taskSelect.empty();
-
-          if (!tasks.length) {
-            $taskSelect.append(new Option("", ""));
-
-            setTaskSelectReady("No tasks found");
-
-            $taskSelect.val(null).trigger("change");
-
-            $submitBtn.prop("disabled", false);
-
-            return;
-          }
-
-          tasks.forEach((task) => {
-            const value =
-              typeof task === "object" ? task.value || task.id || "" : task;
-
-            const text =
-              typeof task === "object"
-                ? task.label || task.name || value
-                : task;
-
-            if (!value && !text) {
-              return;
-            }
-
-            $taskSelect.append(new Option(text, value));
-          });
-
-          /*
-           * Restore the normal Select2 placeholder
-           * after the real task options are loaded.
-           */
-          setTaskSelectReady("Select a task");
-
-          const firstValue = $taskSelect.find("option:first").val();
-
-          $taskSelect.val(firstValue || "").trigger("change");
-
-          $submitBtn.prop("disabled", false);
-        },
-      );
-    } catch (error) {
-      $taskSelect.empty().append(new Option("", ""));
-
-      setTaskSelectReady("Unable to load tasks");
-
-      $taskSelect.val(null).trigger("change");
-
-      $submitBtn.prop("disabled", true);
-
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      console.error("[TableModule] Failed to load client tasks:", error);
-
-      AppUtils.showError(error?.message || "Unable to load client tasks.");
-    }
-  }
-
-  function setTaskSelectReady(placeholder = "Select a task") {
-    const $taskSelect = $("#task");
-
-    if (!$taskSelect.length || !$.fn.select2) {
-      return;
-    }
-
-    $taskSelect.select2("destroy");
-
-    $taskSelect.select2({
-      width: "100%",
-      placeholder,
-      allowClear: false,
-      closeOnSelect: true,
-      dropdownParent: $taskSelect.closest(".drawer"),
-    });
-  }
-
-  function parseTaskOptions(returned) {
-    if (Array.isArray(returned)) {
-      return returned;
-    }
-
-    if (typeof returned !== "string") {
-      return [];
-    }
-
-    try {
-      const parsed = JSON.parse(returned);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-
-  /* ============================================================
-   * CLIENT HOURS
-   * ========================================================== */
-
-  async function loadClientHours(clientName) {
-    const $table = $("#client-hours-table");
-    const $tbody = $table.find("tbody");
-
-    if (!$table.length || !$tbody.length) {
-      return;
-    }
-
-    /*
-     * Use the table header to determine colspan.
-     */
-    const colspan = getTableColumnCount($table);
-
-    $tbody.html(`
-      <tr>
-        <td colspan="${colspan}" class="text-center">
-          Loading new records ...
-        </td>
-      </tr>
-    `);
-
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        `getClientHourLogData_${clientName}`,
-        "getClientHourLogData",
-        [sessionId, signature, clientName],
-        (data) => {
-          if (!Array.isArray(data) || !data.length) {
-            $tbody.html(`
-            <tr>
-              <td colspan="${colspan}" class="text-center">
-                No records found
-              </td>
-            </tr>
-          `);
-
-            return;
-          }
-
-          $tbody.empty();
-
-          data
-            .sort((a, b) => new Date(b[3]) - new Date(a[3]))
-            .slice(0, 5)
-            .forEach((row) => {
-              $tbody.append(`
-              <tr>
-                <td>${AppUtils.escapeHtml(row[0] ?? "")}</td>
-                <td>${AppUtils.escapeHtml(row[1] ?? "")}</td>
-                <td>${AppUtils.escapeHtml(row[2] ?? "")}</td>
-                <td>${AppUtils.escapeHtml(row[3] ?? "")}</td>
-              </tr>
-            `);
-            });
-        },
-      );
-    } catch (error) {
-      $tbody.html(`
-      <tr>
-        <td colspan="${colspan}" class="text-center">
-          Unable to load records
-        </td>
-      </tr>
-    `);
-
-    if (handleInvalidSessionError(error)) {
-      return;
-    }
-
-      console.error("[TableModule] Failed to load client hour history:", error);
-    }
-  }
-
-  async function loadClientHoursOverview(clientName) {
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        `getClientHours_${clientName}`,
-        "getClientHoursForOverview",
-        [sessionId, signature, clientName],
-        (data) => {
-          if (!data || data.error === "NOT_FOUND") {
-            AppUtils.showError("Sheet not found!");
-            return;
-          }
-
-          AppUtils.toggleDrawer("#drawerManualInfo");
-
-          $("#total-hours").text(data.totalHrs || 0);
-          $("#weekly-hours").text(data.weekHrs || 0);
-          $("#monthly-hours").text(data.monthHrs || 0);
-          $("#yearly-hours").text(data.yearHrs || 0);
-        },
-      );
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      console.error(
-        "[TableModule] Failed to load client hours overview:",
-        error,
-      );
-
-      AppUtils.showError(
-        error?.message || "Unable to load client hours overview.",
-      );
-    }
-  }
-
-  /* ============================================================
-   * GENERIC CLIENT DATA TABLE
-   * ========================================================== */
-
-  function renderClientData(data, title) {
-    const $tbody = $("#data-table-body");
-
-    if (!$tbody.length) {
-      return;
-    }
-
-    const $table = $tbody.closest("table");
-
-    if (!$table.length) {
-      return;
-    }
-
-    if (!Array.isArray(data)) {
-      AppUtils.showError(title);
-
-      renderEmptyState($table, "No data found for this report.");
-
-      return;
-    }
-
-    if (!data.length) {
-      renderEmptyState($table, "No data found for this report.");
-
-      return;
-    }
-
-    TableRenderer.renderTableBody($tbody, data, title);
-
-    const tableId = $table.attr("id");
-
-    if (!tableId) {
-      return;
-    }
-
-    const selector = `#${tableId}`;
-
-    bindTableActions($tbody, selector);
-
-    DataTableModule.init(title, selector, false, {
-      paging: false,
-      scrollY: "295px",
-      layout: {
-        topStart: null,
-        topEnd: null,
-        bottomStart: ["info"],
-        bottomEnd: ["search"],
-      },
-    });
-  }
+  const mobileStackControllers = new Map();
 
   /* ============================================================
    * TABLE HELPERS
@@ -532,38 +13,6 @@ const TableModule = (() => {
     const count = $table.find("thead tr:first th").length;
 
     return count || 1;
-  }
-
-  function renderEmptyState($table, message) {
-    const $tbody = $table.find("tbody");
-
-    if (!$tbody.length) {
-      return;
-    }
-
-    const colspan = getTableColumnCount($table);
-
-    /*
-     * If DataTables is already active, destroy it first.
-     * This prevents DataTables from fighting with manually
-     * inserted empty-state rows.
-     */
-    const tableId = $table.attr("id");
-
-    if (tableId) {
-      DataTableModule.destroy(`#${tableId}`);
-    }
-
-    $tbody.html(`
-      <tr>
-        <td
-          colspan="${colspan}"
-          class="text-center text-muted py-4"
-        >
-          ${AppUtils.escapeHtml(message)}
-        </td>
-      </tr>
-    `);
   }
 
   /* ============================================================
@@ -602,13 +51,659 @@ const TableModule = (() => {
     }, 20000);
   }
 
+  // =====================================================
+  // NORMAL HTML TABLE HELPERS
+  // =====================================================
+
+  function getRegularTableColumnCount(tableId) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return 1;}
+
+    // Prefer the final header row to account for grouped headers.
+    const $headerRow = $table.find("thead tr").last();
+
+    if ($headerRow.length) {
+      return $headerRow
+        .children("th, td")
+        .toArray()
+        .reduce((total, cell) => {
+          return total + (parseInt($(cell).attr("colspan"), 10) || 1);
+        }, 0);
+    }
+
+    const $firstRow = $table.find("tbody tr").first();
+
+    if ($firstRow.length) {
+      return $firstRow.children("th, td").length || 1;
+    }
+
+    return 1;
+  }
+
+  function initMobileStackControls(options = {}) {
+    const {
+      tableId,
+      containerId,
+      searchable = true,
+      sortable = true,
+      pagination = true,
+      pageSizes = [10, 20, 50],
+      sortColumns = [],
+      defaultSortColumn = null,
+      defaultSortDirection = "asc",
+      onRender,
+    } = options;
+
+    if (!tableId || !containerId || typeof onRender !== "function") {
+      console.warn("[MobileStack] Missing required configuration.");
+      return null;
+    }
+
+    const normalizedTableId = DataTableModule.normalizeTableId(tableId);
+    const controllerKey = normalizedTableId;
+    let isProcessing = false;
+
+    // Clean up an existing controller before creating another.
+    destroyMobileStackControls(normalizedTableId);
+
+    const api = DataTableModule.getInstance(normalizedTableId);
+    const $table = $(normalizedTableId);
+    const $container = $(containerId);
+
+    if (!api || !$table.length || !$container.length) {
+      console.warn("[MobileStack] Table or mobile container not found:", {
+        tableId: normalizedTableId,
+        containerId,
+      });
+
+      return null;
+    }
+
+    const escapeHtml = (value) =>
+      $("<div>")
+        .text(String(value ?? ""))
+        .html();
+
+    const safeSizes = [
+      ...new Set(
+        pageSizes.map(Number).filter((size) => Number.isFinite(size) && size > 0),
+      ),
+    ];
+
+    const controlsId = `${normalizedTableId.replace(/^#/, "")}-mobile-controls`;
+
+    const sortOptions = sortColumns
+      .map((item) => {
+        if (!Number.isInteger(Number(item.column))) {
+          return "";
+        }
+
+        return `
+          <option value="${Number(item.column)}">
+            ${escapeHtml(item.label || `Column ${Number(item.column) + 1}`)}
+          </option>
+        `;
+      })
+      .join("");
+
+    const controlsHtml = `
+      <div id="${controlsId}" class="mobile-stack-controls d-lg-none">
+        ${
+          searchable
+            ? `
+              <div class="mobile-stack-search">
+                <i class="pe-7s-search"></i>
+                <input
+                  type="search"
+                  class="form-control mobile-stack-search-input"
+                  placeholder="Search clients..."
+                  aria-label="Search clients"
+                >
+              </div>
+            `
+            : ""
+        }
+
+        ${
+          sortable && sortColumns.length
+            ? `
+              <div class="mobile-stack-sort">
+                <select
+                  class="custom-select js-select2 select2-sm mobile-stack-sort-column"
+                  aria-label="Sort by"
+                >
+                  ${sortOptions}
+                </select>
+
+                <button
+                  type="button"
+                  class="btn btn-light mobile-stack-sort-direction"
+                  aria-label="Toggle sort direction"
+                  title="Toggle sort direction"
+                >
+                  <i class="pe-7s-angle-down"></i>
+                </button>
+              </div>
+            `
+            : ""
+        }
+
+        ${
+          pagination
+            ? `
+              <div class="mobile-stack-pagination">
+                <select
+                  class="custom-select js-select2 select2-sm mobile-stack-page-size"
+                  aria-label="Records per page"
+                >
+                  ${safeSizes
+                    .map(
+                      (size) =>
+                        `<option value="${size}">${size} per page</option>`,
+                    )
+                    .join("")}
+                </select>
+
+                <div class="mobile-stack-page-navigation">
+                  <span class="mobile-stack-page-info"></span>
+
+                  <button
+                    type="button"
+                    class="btn btn-light mobile-stack-prev"
+                    aria-label="Previous page"
+                  >
+                    <i class="pe-7s-angle-left"></i>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-light mobile-stack-next"
+                    aria-label="Next page"
+                  >
+                    <i class="pe-7s-angle-right"></i>
+                  </button>
+                </div>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
+
+    $container.before(controlsHtml);
+
+    const $controls = $(`#${controlsId}`);
+
+    let searchTimer = null;
+    let sortDirection = defaultSortDirection === "desc" ? "desc" : "asc";
+
+    const currentOrder = api.order()?.[0];
+
+    const initialSortColumn =
+      defaultSortColumn ?? currentOrder?.[0] ?? sortColumns[0]?.column ?? 0;
+
+    if (searchable) {
+      $controls.find(".mobile-stack-search-input").val(api.search());
+    }
+
+    if (sortable && sortColumns.length) {
+      $controls.find(".mobile-stack-sort-column").val(String(initialSortColumn));
+
+      if (currentOrder) {
+        sortDirection = currentOrder[1] === "desc" ? "desc" : "asc";
+      }
+    }
+
+    if (pagination) {
+      const currentLength = api.page.len();
+
+      if (safeSizes.includes(currentLength)) {
+        $controls.find(".mobile-stack-page-size").val(String(currentLength));
+      } else if (safeSizes.length) {
+        $controls.find(".mobile-stack-page-size").val(String(safeSizes[0]));
+        api.page.len(safeSizes[0]);
+      }
+    }
+
+    function updateSortDirectionButton() {
+      const $button = $controls.find(".mobile-stack-sort-direction");
+
+      $button.html(
+        sortDirection === "asc"
+          ? '<i class="pe-7s-angle-up"></i>'
+          : '<i class="pe-7s-angle-down"></i>',
+      );
+
+      $button.attr(
+        "aria-label",
+        sortDirection === "asc" ? "Sort ascending" : "Sort descending",
+      );
+    }
+
+    function updatePagination() {
+      if (!pagination) {
+        return;
+      }
+
+      const info = api.page.info();
+
+      const start = info.recordsDisplay ? info.start + 1 : 0;
+      const end = Math.min(info.start + info.length, info.recordsDisplay);
+
+      $controls
+        .find(".mobile-stack-page-info")
+        .text(`${start}–${end} of ${info.recordsDisplay}`);
+
+      $controls.find(".mobile-stack-prev").prop("disabled", info.page <= 0);
+
+      $controls
+        .find(".mobile-stack-next")
+        .prop("disabled", info.page >= info.pages - 1 || info.pages === 0);
+    }
+
+    function renderCurrentPage() {
+      const rows = api.rows({ page: "current" }).data().toArray();
+
+      onRender(rows);
+
+      if (searchable) {
+        const currentSearch = api.search();
+        const $search = $controls.find(".mobile-stack-search-input");
+
+        if ($search.val() !== currentSearch) {
+          $search.val(currentSearch);
+        }
+      }
+
+      if (sortable && sortColumns.length) {
+        const order = api.order()?.[0];
+
+        if (order) {
+          sortDirection = order[1] === "desc" ? "desc" : "asc";
+
+          $controls.find(".mobile-stack-sort-column").val(String(order[0]));
+
+          updateSortDirectionButton();
+        }
+      }
+
+      updatePagination();
+    }
+
+    // Search uses the existing DataTables server-side request pipeline.
+    $controls.on("input.mobileStack", ".mobile-stack-search-input", function () {
+      const value = this.value;
+
+      clearTimeout(searchTimer);
+
+      searchTimer = setTimeout(() => {
+        if (!mobileStackControllers.has(controllerKey)) {
+          return;
+        }
+
+        if (api.search() !== value) {
+          api.search(value).draw();
+        }
+      }, 350);
+    });
+
+    // Sort using the selected DataTables column.
+    $controls.on("change.mobileStack", ".mobile-stack-sort-column", function () {
+      const column = Number(this.value);
+
+      if (!Number.isInteger(column)) {
+        return;
+      }
+
+      api.order([[column, sortDirection]]).draw();
+    });
+
+    // Toggle ascending / descending.
+    $controls.on(
+      "click.mobileStack",
+      ".mobile-stack-sort-direction",
+      function () {
+        sortDirection = sortDirection === "asc" ? "desc" : "asc";
+
+        updateSortDirectionButton();
+
+        const column = Number($controls.find(".mobile-stack-sort-column").val());
+
+        if (Number.isInteger(column)) {
+          api.order([[column, sortDirection]]).draw();
+        }
+      },
+    );
+
+    // Change page size.
+    $controls.on("change.mobileStack", ".mobile-stack-page-size", function () {
+      const size = Number(this.value);
+
+      if (Number.isFinite(size) && size > 0) {
+        api.page.len(size).draw();
+      }
+    });
+
+    // Previous / next page.
+    $controls.on("click.mobileStack", ".mobile-stack-prev", function () {
+      if (!$(this).prop("disabled")) {
+        api.page("previous").draw("page");
+      }
+    });
+
+    $controls.on("click.mobileStack", ".mobile-stack-next", function () {
+      if (!$(this).prop("disabled")) {
+        api.page("next").draw("page");
+      }
+    });
+
+    // Synchronize mobile cards after every DataTables draw.
+    const drawHandler = () => {
+      renderCurrentPage();
+
+      // The new cards are ready; remove the loading overlay.
+      hideMobileStackLoader(containerId);
+    };
+
+    const processingHandler = (_event, _settings, processing) => {
+      isProcessing = Boolean(processing);
+
+      if (isProcessing) {
+        showMobileStackLoader(containerId, "Updating results...");
+      } else {
+        hideMobileStackLoader(containerId);
+      }
+    };
+
+    api.on("draw.dt.mobileStack", drawHandler);
+    api.on("processing.dt.mobileStack", processingHandler);
+
+    const controller = {
+      api,
+      $controls,
+      drawHandler,
+      destroy() {
+        clearTimeout(searchTimer);
+
+        api.off("draw.dt.mobileStack", drawHandler);
+        api.off("processing.dt.mobileStack", processingHandler);
+
+        hideMobileStackLoader(containerId);
+        
+        $controls.off(".mobileStack");
+        $controls.remove();
+
+        mobileStackControllers.delete(controllerKey);
+      },
+    };
+
+    mobileStackControllers.set(controllerKey, controller);
+
+    updateSortDirectionButton();
+
+    // Render immediately if the table already has data.
+    if (api.rows({ page: "current" }).count() > 0) {
+      renderCurrentPage();
+    }
+
+    return controller;
+  }
+
+  function destroyMobileStackControls(tableId) {
+    if (!tableId) {
+      return;
+    }
+
+    const normalizedId = DataTableModule.normalizeTableId(tableId);
+    const controller = mobileStackControllers.get(normalizedId);
+
+    if (controller) {
+      controller.destroy();
+    }
+  }
+
+  function showMobileStackLoader(containerId, message = "Updating results...") {
+    const $container = $(containerId);
+
+    // Blur only the stacked content.
+    $container.addClass("mobile-stack-content-loading");
+
+    AppUtils.showScreenLoader({
+      id: "mobile-stack",
+      message,
+      vertical: "bottom",
+      horizontal: "center",
+      overlay: false,
+      breakpoint: "mobile",
+      offset: 20,
+    });
+  }
+
+  function hideMobileStackLoader(containerId) {
+    $(containerId).removeClass("mobile-stack-content-loading");
+
+    AppUtils.hideScreenLoader("mobile-stack");
+  }
+
+  function showRegularTableLoader(
+    tableId,
+    message = "Loading table...",
+    scrollToTop = false,
+  ) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    // Use the responsive wrapper when available.
+    const $container = $table.closest(".table-responsive").length
+      ? $table.closest(".table-responsive")
+      : $table.parent();
+
+    if (!$container.length) {return;}
+
+    if (scrollToTop) {
+      $container.scrollTop(0);
+    }
+
+    // Prevent duplicate overlays.
+    const $existingOverlay = $container.children(".dt-loading-overlay");
+
+    if ($existingOverlay.length) {
+      $existingOverlay.find(".dt-loading-text").text(message);
+      return;
+    }
+
+    if ($container.css("position") === "static") {
+      $container.data("regular-table-original-position", "static");
+      $container.css("position", "relative");
+    }
+
+    $container.addClass("dt-table-scroll-locked");
+
+    $container.append(`
+    <div class="dt-loading-overlay">
+      <div class="dt-loading-content">
+        <div class="bar-loader">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+
+        <div class="dt-loading-text">
+          ${AppUtils.escapeHtml(message)}
+        </div>
+      </div>
+    </div>
+  `);
+  }
+
+  function hideRegularTableLoader(tableId) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    const $container = $table.closest(".table-responsive").length
+      ? $table.closest(".table-responsive")
+      : $table.parent();
+
+    $container
+      .removeClass("dt-table-scroll-locked")
+      .children(".dt-loading-overlay")
+      .remove();
+
+    // Restore the original positioning if this helper changed it.
+    if ($container.data("regular-table-original-position") === "static") {
+      $container.css("position", "");
+      $container.removeData("regular-table-original-position");
+    }
+  }
+
+  function showRegularTableError(tableId, options = {}) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    const settings =
+      typeof options === "string" ? { message: options } : options || {};
+
+    const {
+      icon = "pe-7s-attention",
+      title = "Unable to load data",
+      message = "Something went wrong while retrieving the records. Please try again.",
+      footer = "If the problem persists, please contact support.",
+    } = settings;
+
+    const colCount = getRegularTableColumnCount(tableId);
+
+    $table.find("tbody").html(`
+    <tr class="dt-message-row dt-error-state-row">
+      <td colspan="${colCount}">
+        <div class="dt-empty-state dt-error-state">
+          ${
+            icon
+              ? `<div class="dt-empty-icon">
+                  <i class="${AppUtils.escapeHtml(icon)}"></i>
+                </div>`
+              : ""
+          }
+
+          ${
+            title
+              ? `<div class="dt-empty-title">
+                  ${AppUtils.escapeHtml(title)}
+                </div>`
+              : ""
+          }
+
+          ${
+            message
+              ? `<div class="dt-empty-message">
+                  ${AppUtils.escapeHtml(message)}
+                </div>`
+              : ""
+          }
+
+          ${
+            footer
+              ? `<div class="dt-empty-footer">
+                  <i class="pe-7s-info"></i>
+                  <span>${AppUtils.escapeHtml(footer)}</span>
+                </div>`
+              : ""
+          }
+        </div>
+      </td>
+    </tr>
+  `);
+
+    $table.removeClass("dt-empty-state-table").addClass("dt-error-state-table");
+  }
+
+  function showRegularTableEmpty(tableId, options = {}) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    const settings =
+      typeof options === "string" ? { title: options } : options || {};
+
+    const {
+      icon = "pe-7s-server",
+      title = "No records found",
+      message = "There are currently no records available to display. Records will appear here once data becomes available.",
+      footer = "Your table is ready for new records.",
+    } = settings;
+
+    const colCount = getRegularTableColumnCount(tableId);
+
+    $table.find("tbody").html(`
+    <tr class="dt-message-row">
+      <td colspan="${colCount}">
+        <div class="dt-empty-state">
+          ${
+            icon
+              ? `<div class="dt-empty-icon">
+                  <i class="${AppUtils.escapeHtml(icon)}"></i>
+                </div>`
+              : ""
+          }
+
+          ${
+            title
+              ? `<div class="dt-empty-title">
+                  ${AppUtils.escapeHtml(title)}
+                </div>`
+              : ""
+          }
+
+          ${
+            message
+              ? `<div class="dt-empty-message">
+                  ${AppUtils.escapeHtml(message)}
+                </div>`
+              : ""
+          }
+
+          ${
+            footer
+              ? `<div class="dt-empty-footer">
+                  <i class="pe-7s-info"></i>
+                  <span>${AppUtils.escapeHtml(footer)}</span>
+                </div>`
+              : ""
+          }
+        </div>
+      </td>
+    </tr>
+  `);
+
+    $table.removeClass("dt-error-state-table").addClass("dt-empty-state-table");
+  }
+
+  function clearRegularTableState(tableId) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    $table.removeClass("dt-empty-state-table dt-error-state-table");
+  }
+
   return {
-    renderClientData,
+    getTableColumnCount,
     highlightLatestRow,
-    bindTableActions,
-    addClientHours,
-    viewClientHoursHistory,
-    viewClientDetails,
+
+    initMobileStackControls,
+    destroyMobileStackControls,
+
+    showMobileStackLoader,
+    hideMobileStackLoader,
+
+    showRegularTableLoader,
+    hideRegularTableLoader,
+    showRegularTableError,
+    showRegularTableEmpty,
+    clearRegularTableState,
   };
 })();
 

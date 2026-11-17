@@ -192,8 +192,71 @@ const PerformanceMetrics = (() => {
     growthEl.innerHTML = `${growthIcon} ${displayValue}%`;
   }
 
+  // admin
+
+  async function loadAdminPerformanceSummary(
+    containerId,
+    growthId,
+    yearType,
+    reset = false,
+  ) {
+    const container = document.getElementById(containerId);
+    const growthEl = document.getElementById(growthId);
+
+    if (!container) {
+      console.warn("[PerformanceMetrics] Container not found:", containerId);
+      return;
+    }
+
+    const suffix = WIDGET_SUFFIX[yearType];
+
+    if (!suffix) {
+      console.error("[PerformanceMetrics] Unknown year type:", yearType);
+      return;
+    }
+
+    const cacheKey = `adminPerformanceSummary_${yearType}`;
+
+    resetPerformanceSummary(container, growthEl);
+
+    try {
+      const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        cacheKey,
+        "getAdminPerformanceSummary",
+        [sessionId, signature, yearType],
+        (data) => {
+          if (!data || !Array.isArray(data.percentages)) {
+            console.warn("[PerformanceMetrics] Invalid admin data:", data);
+            setPerformanceError(container, growthEl);
+            return;
+          }
+
+          renderPerformanceSummary(
+            container,
+            growthEl,
+            suffix,
+            data,
+            COLORS[yearType],
+          );
+        },
+        false,
+        reset,
+      );
+    } catch (error) {
+      console.error(
+        "[PerformanceMetrics] Failed to load admin performance summary:",
+        error,
+      );
+
+      setPerformanceError(container, growthEl);
+    }
+  }
+
   return {
     loadPerformanceSummary,
+    loadAdminPerformanceSummary,
   };
 })();
 

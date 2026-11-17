@@ -2,7 +2,7 @@ const BACKUP_CONFIG = {
   registryProperty: "MANAGER_REGISTRY_SPREADSHEET_ID",
   adminBackupFolderProperty: "ADMIN_COMBINED_BACKUP_FOLDER_ID",
   backupFolderPrefix: "GAS Backup - ",
-  retentionYears: 3,
+  retentionYears: 1,
 };
 
 function getAdminCombinedBackupFolder_() {
@@ -82,119 +82,179 @@ function getManagerBackupSourceFiles_(manager) {
 function getBackupHistory(sessionId, signature) {
   requireRole(sessionId, signature, "admin");
 
-  const backupFolder = getAdminCombinedBackupFolder_();
-  const folders = backupFolder.getFolders();
   const backups = [];
+  const collectionErrors = [];
 
-  while (folders.hasNext()) {
-    const folder = folders.next();
-    const folderName = folder.getName();
+  /**
+   * Collect backup folders from a destination.
+   */
+  function collectBackupFolders_(backupFolder, managerId = "ADMIN") {
+    const folders = backupFolder.getFolders();
 
-    if (!folderName.startsWith(BACKUP_CONFIG.backupFolderPrefix)) {
-      continue;
-    }
+    while (folders.hasNext()) {
+      const folder = folders.next();
+      const folderName = folder.getName();
 
-    const zipFiles = folder.getFiles();
-    const backupFiles = [];
-    const legacyFiles = [];
+      if (!folderName.startsWith(BACKUP_CONFIG.backupFolderPrefix)) {
+        continue;
+      }
 
-    while (zipFiles.hasNext()) {
-      const file = zipFiles.next();
-      const fileName = file.getName();
+      try {
+        const folderFiles = folder.getFiles();
+        const zipFiles = [];
+        const nativeFiles = [];
 
-      if (fileName.toLowerCase().endsWith(".zip")) {
-        // The overall ZIP is displayed separately from individual ZIPs.
-        if (!fileName.endsWith(" - ALL.zip")) {
-          backupFiles.push({
+        while (folderFiles.hasNext()) {
+          const file = folderFiles.next();
+          const fileName = file.getName();
+
+          if (fileName.toLowerCase().endsWith(".zip")) {
+            // The overall ZIP is displayed separately.
+            if (!fileName.endsWith(" - ALL.zip")) {
+              zipFiles.push({
+                id: file.getId(),
+                name: fileName,
+                mimeType: file.getMimeType(),
+                url: file.getUrl(),
+                downloadUrl:
+                  "https://drive.google.com/uc?export=download&id=" +
+                  encodeURIComponent(file.getId()),
+                size: file.getSize(),
+                type: "ZIP",
+              });
+            }
+
+            continue;
+          }
+
+          // Include every non-ZIP file.
+          nativeFiles.push({
             id: file.getId(),
-            name: fileName,
+            name: file.getName(),
+            mimeType: file.getMimeType(),
             url: file.getUrl(),
             downloadUrl:
-              "https://drive.google.com/uc?export=download&id=" +
-              encodeURIComponent(file.getId()),
+              file.getMimeType() === MimeType.GOOGLE_SHEETS
+                ? "https://docs.google.com/spreadsheets/d/" +
+                  encodeURIComponent(file.getId()) +
+                  "/export?format=xlsx"
+                : "https://drive.google.com/uc?export=download&id=" +
+                  encodeURIComponent(file.getId()),
             size: file.getSize(),
+            type: "NATIVE",
           });
         }
-      } else if (file.getMimeType() === MimeType.GOOGLE_SHEETS) {
-        // Keep older backups visible in the history.
-        legacyFiles.push({
-          id: file.getId(),
-          name: file.getName(),
-          url: file.getUrl(),
-          downloadUrl:
-            "https://docs.google.com/spreadsheets/d/" +
-            encodeURIComponent(file.getId()) +
-            "/export?format=xlsx",
+
+        const zipFile = findBackupZipFile_(folder);
+        const createdAt = folder.getDateCreated();
+
+        const displayedFiles = [...zipFiles, ...nativeFiles];
+
+        let metadata = null;
+
+        try {
+          const description = folder.getDescription() || "";
+          const prefix = "GCB_BACKUP_METADATA=";
+
+          if (description.startsWith(prefix)) {
+            metadata = JSON.parse(description.slice(prefix.length));
+          }
+        } catch (error) {
+          console.warn(
+            `[BackupHistory] Could not parse metadata for ${folderName}:`,
+            error,
+          );
+        }
+
+        const fileCount = Number.isFinite(Number(metadata?.fileCount))
+          ? Number(metadata.fileCount)
+          : displayedFiles.length;
+
+        backups.push({
+          id: folder.getId(),
+          name: folderName,
+          managerId,
+          createdAt: createdAt.getTime(),
+          createdAtLabel: Utilities.formatDate(
+            createdAt,
+            Session.getScriptTimeZone(),
+            "yyyy-MM-dd HH:mm:ss",
+          ),
+          folderUrl: folder.getUrl(),
+          backupType:
+            metadata?.backupType || (zipFile ? "ZIP" : "NATIVE_DRIVE_FILES"),
+          fileCount,
+          files: displayedFiles,
+          zipFileId: zipFile?.getId() || null,
+          zipFileName: zipFile?.getName() || null,
+          zipUrl: zipFile
+            ? `https://drive.google.com/file/d/${zipFile.getId()}/view`
+            : null,
+          zipDownloadUrl: zipFile
+            ? "https://drive.google.com/uc?export=download&id=" +
+              encodeURIComponent(zipFile.getId())
+            : null,
+          zipSize: zipFile?.getSize() || 0,
         });
+      } catch (error) {
+        collectionErrors.push({
+          managerId,
+          folderName,
+          error: String(error?.message || error),
+        });
+
+        console.error(`[BackupHistory] Failed reading ${folderName}:`, error);
       }
     }
+  }
 
-    const zipFile = findBackupZipFile_(folder);
-    const createdAt = folder.getDateCreated();
+  // 1. Collect existing admin combined backups.
+  const adminBackupFolder = getAdminCombinedBackupFolder_();
 
-    // Older backup folders contain individual Google Sheets rather than ZIPs.
-    const displayedFiles = backupFiles.length ? backupFiles : legacyFiles;
+  collectBackupFolders_(adminBackupFolder, "ADMIN");
 
-    let metadata = null;
+  // 2. Collect backups from every enabled manager.
+  const managers = getManagers_();
 
+  managers.forEach((manager) => {
     try {
-      const description = folder.getDescription() || "";
-      const prefix = "GCB_BACKUP_METADATA=";
-
-      if (description.startsWith(prefix)) {
-        metadata = JSON.parse(description.slice(prefix.length));
+      if (!manager.backupFolderId) {
+        return;
       }
+
+      const managerBackupFolder = getManagerBackupFolder_(manager);
+
+      collectBackupFolders_(managerBackupFolder, manager.managerId);
     } catch (error) {
-      console.warn(
-        `[BackupHistory] Could not parse metadata for ${folderName}:`,
+      collectionErrors.push({
+        managerId: manager.managerId,
+        error: String(error?.message || error),
+      });
+
+      console.error(
+        `[BackupHistory] Failed collecting backups for ${manager.managerId}:`,
         error,
       );
     }
+  });
 
-    const fileCount = Number.isFinite(Number(metadata?.fileCount))
-      ? Number(metadata.fileCount)
-      : legacyFiles.length || backupFiles.length || 0;
-
-    backups.push({
-      id: folder.getId(),
-      name: folderName,
-      createdAt: createdAt.getTime(),
-      createdAtLabel: Utilities.formatDate(
-        createdAt,
-        Session.getScriptTimeZone(),
-        "yyyy-MM-dd HH:mm:ss",
-      ),
-      folderUrl: folder.getUrl(),
-      fileCount,
-      files: displayedFiles,
-      zipFileId: zipFile?.getId() || null,
-      zipFileName: zipFile?.getName() || null,
-      zipUrl: zipFile
-        ? `https://drive.google.com/file/d/${zipFile.getId()}/view`
-        : null,
-      zipDownloadUrl: zipFile
-        ? "https://drive.google.com/uc?export=download&id=" +
-          encodeURIComponent(zipFile.getId())
-        : null,
-      zipSize: zipFile?.getSize() || 0,
-    });
-  }
-
+  // 3. Sort all destinations together.
   backups.sort((a, b) => b.createdAt - a.createdAt);
 
   return {
     success: true,
-    destinationUrl: backupFolder.getUrl(),
+    destinationUrl: adminBackupFolder.getUrl(),
     total: backups.length,
     latestBackup: backups.length ? backups[0].createdAtLabel : null,
     backups,
+    collectionErrors,
   };
 }
 
-function backupAllSheets(sessionId, signature) {
+function backupAllSheets(sessionId, signature, requestId = "") {
   requireRole(sessionId, signature, "admin");
 
-  return backupAllManagersCombinedInternal_();
+  return backupAllManagersCombinedInternal_(requestId);
 }
 
 function backupAllSheetsInternal_(
@@ -467,6 +527,156 @@ function backupAllManagersCombinedInternal_(requestId = "") {
   }
 }
 
+function backupManagerFilesOriginalInternal_(
+  manager,
+  triggerType = "SCHEDULED",
+  requestId = "",
+) {
+  const startedAt = Date.now();
+
+  let backupName = "";
+  let destinationFolderId = "";
+  let processed = 0;
+  let copied = 0;
+  let operationLogged = false;
+
+  const failedFiles = [];
+
+  const logBackupOperation = (status, details = {}) => {
+    const completedAt = Date.now();
+
+    recordGcbOperationLog_({
+      timestamp: new Date(completedAt),
+      startedAt,
+      completedAt,
+      requestId,
+      managerId: manager.managerId,
+      category: "BACKUP",
+      operation: "CREATE_MANAGER_NATIVE_BACKUP",
+      status,
+      trigger: triggerType,
+      durationMs: Math.max(0, completedAt - startedAt),
+      processed,
+      succeeded: details.succeeded ?? 0,
+      failed: details.failed ?? 0,
+      target: `${manager.managerId}: ${backupName || destinationFolderId}`,
+      message: details.message || "",
+      error: details.error || "",
+    });
+
+    operationLogged = true;
+  };
+
+  try {
+    const sourceFiles = getManagerBackupSourceFiles_(manager);
+    const backupFolder = getManagerBackupFolder_(manager);
+
+    const formattedTimestamp = Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone(),
+      "yyyy-MM-dd HH-mm-ss",
+    );
+
+    backupName = `${BACKUP_CONFIG.backupFolderPrefix}${manager.managerId} - ${formattedTimestamp}`;
+
+    const destinationFolder = backupFolder.createFolder(backupName);
+    destinationFolderId = destinationFolder.getId();
+
+    processed = sourceFiles.length;
+
+    // Copy each source file without exporting or converting it.
+    sourceFiles.forEach((file) => {
+      try {
+        if (file.isTrashed()) {
+          throw new Error("Source file is in the trash.");
+        }
+
+        file.makeCopy(file.getName(), destinationFolder);
+
+        copied++;
+      } catch (error) {
+        const detail = {
+          id: file.getId(),
+          name: file.getName(),
+          error: String(error?.message || error),
+        };
+
+        failedFiles.push(detail);
+
+        console.error(
+          `[NativeBackup] Failed to copy "${detail.name}" (${detail.id}): ${detail.error}`,
+        );
+      }
+    });
+
+    const status =
+      copied === 0 ? "FAILED" : failedFiles.length > 0 ? "PARTIAL" : "SUCCESS";
+
+    // Store metadata using the existing backup history format.
+    const metadata = {
+      version: 1,
+      backupType: "NATIVE_DRIVE_FILES",
+      created: copied > 0,
+      zipFileId: null,
+      fileCount: copied,
+      processedFiles: processed,
+      failedFiles: failedFiles.length,
+    };
+
+    destinationFolder.setDescription(
+      `GCB_BACKUP_METADATA=${JSON.stringify(metadata)}`,
+    );
+
+    const result = {
+      success: status !== "FAILED",
+      status,
+      backupType: "NATIVE_DRIVE_FILES",
+      managerId: manager.managerId,
+      backupFolderId: destinationFolderId,
+      backupFolderName: backupName,
+      processed,
+      backedUp: copied,
+      copiedFiles: copied,
+      skipped: failedFiles.length,
+      failedFiles,
+    };
+
+    logBackupOperation(status, {
+      succeeded: copied,
+      failed: failedFiles.length,
+      message:
+        `Native backup for manager ${manager.managerId}; ` +
+        `processed ${processed}; copied ${copied}; ` +
+        `failed ${failedFiles.length}.`,
+      error: failedFiles
+        .map((item) => `${item.name}: ${item.error}`)
+        .join("\n"),
+    });
+
+    Logger.log(result);
+
+    if (status === "FAILED") {
+      throw new Error(
+        `Native backup failed for manager ${manager.managerId}: ` +
+          "No files were successfully copied.",
+      );
+    }
+
+    return result;
+  } catch (error) {
+    if (!operationLogged) {
+      logBackupOperation("FAILED", {
+        succeeded: copied,
+        failed: failedFiles.length,
+        message: "Native backup execution stopped unexpectedly.",
+        error: String(error?.message || error),
+      });
+    }
+
+    throw error;
+  }
+}
+
 function setBackupFolderMetadata_(folder, zipResult, extra = {}) {
   const metadata = {
     version: 1,
@@ -661,39 +871,86 @@ function cleanupOldBackups_(backupFolder) {
   const cutoff = new Date();
   cutoff.setFullYear(cutoff.getFullYear() - BACKUP_CONFIG.retentionYears);
 
-  const folders = backupFolder.getFolders();
+  const properties = PropertiesService.getScriptProperties();
 
-  let processed = 0;
-  let deleted = 0;
-  let kept = 0;
+  const formulaCloneFolderId = String(
+    properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
+  ).trim();
 
-  while (folders.hasNext()) {
-    const folder = folders.next();
+  const results = [];
 
-    if (!folder.getName().startsWith(BACKUP_CONFIG.backupFolderPrefix)) {
-      continue;
+  /**
+   * Cleans old backup folders from a destination.
+   */
+  function cleanupFolder_(folder, mode) {
+    const folders = folder.getFolders();
+
+    let processed = 0;
+    let deleted = 0;
+    let kept = 0;
+
+    while (folders.hasNext()) {
+      const subfolder = folders.next();
+      const folderName = subfolder.getName();
+
+      if (mode === "main") {
+        if (!folderName.startsWith(BACKUP_CONFIG.backupFolderPrefix)) {
+          continue;
+        }
+      } else if (mode === "formula-clone") {
+        // Only process YYYY-MM-DD backup folders.
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(folderName)) {
+          continue;
+        }
+      }
+
+      processed++;
+
+      if (subfolder.getDateCreated() < cutoff) {
+        subfolder.setTrashed(true);
+        deleted++;
+      } else {
+        kept++;
+      }
     }
 
-    processed++;
-
-    if (folder.getDateCreated() < cutoff) {
-      folder.setTrashed(true);
-      deleted++;
-    } else {
-      kept++;
-    }
+    return {
+      folderName: folder.getName(),
+      folderId: folder.getId(),
+      processed,
+      deleted,
+      kept,
+    };
   }
+
+  // 1. Clean the existing main backup folder.
+  results.push(cleanupFolder_(backupFolder, "main"));
+
+  // 2. Clean the Formula Clone backup folder.
+  if (formulaCloneFolderId && formulaCloneFolderId !== backupFolder.getId()) {
+    const formulaCloneFolder = DriveApp.getFolderById(formulaCloneFolderId);
+
+    results.push(cleanupFolder_(formulaCloneFolder, "formula-clone"));
+  }
+
+  const totals = results.reduce(
+    (acc, item) => {
+      acc.processed += item.processed;
+      acc.deleted += item.deleted;
+      acc.kept += item.kept;
+      return acc;
+    },
+    { processed: 0, deleted: 0, kept: 0 },
+  );
 
   const result = {
     success: true,
-    processed,
-    deleted,
-    kept,
+    ...totals,
     cutoff,
-    destinationFolderId: backupFolder.getId(),
+    destinations: results,
   };
 
-  Logger.log(result);
+  Logger.log(JSON.stringify(result));
 
   return result;
 }
@@ -719,7 +976,7 @@ function scheduledBackup() {
 
   managers.forEach((manager) => {
     try {
-      results.push(backupAllSheetsInternal_(manager, "SCHEDULED"));
+      results.push(backupManagerFilesOriginalInternal_(manager, "SCHEDULED"));
     } catch (error) {
       errors.push({
         managerId: manager.managerId,

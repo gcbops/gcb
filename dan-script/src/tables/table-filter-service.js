@@ -65,32 +65,33 @@ const TableFilterService = (() => {
     };
 
     const handler = (e) => {
-      const item = e.target.closest(`.dropdown-item[data-${dataAttribute}]`);
+      const target = e.target;
+      const item = target.closest?.(`.dropdown-item[data-${dataAttribute}]`);
 
-      if (!item) {
+      if (!item || item.classList.contains("disabled")) {
         return;
       }
 
-      if (item.classList.contains("disabled")) {
+      const dropdownMenu = item.closest(".dropdown-menu");
+      const dropdown = dropdownMenu?.closest(".dropdown");
+
+      if (!dropdownMenu || !dropdown) {
         return;
       }
 
-      item.blur();
+      const button = dropdown.querySelector('[data-bs-toggle="dropdown"]');
 
+      // Read the selected value before closing the dropdown.
       const rawValue = item.dataset[toDatasetKey(dataAttribute)] || "";
+
+      // Move focus away from the dropdown item before Bootstrap hides it.
+      item.blur();
 
       setSelected(rawValue || "all");
 
-      const dropdownMenu = item.closest(".dropdown-menu");
-
-      if (dropdownMenu) {
-        const dropdown = dropdownMenu.closest(".dropdown");
-
-        const button = dropdown?.querySelector('[data-bs-toggle="dropdown"]');
-
-        if (button) {
-          bootstrap.Dropdown.getInstance(button)?.hide();
-        }
+      // Only toggle if the dropdown is currently open.
+      if (button && dropdownMenu.classList.contains("show")) {
+        button.click();
       }
     };
 

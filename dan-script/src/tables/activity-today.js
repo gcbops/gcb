@@ -7,6 +7,11 @@ import { RequestManager } from "../requests/request-manager.js";
 import { AppUtils } from "../utils/utils.js";
 import { ValidationModule } from "../utils/validations.js";
 import { DataTableModule } from "../components/data-table.js";
+import { TableModule } from "./tables.js";
+import { TableRenderer } from "./table-renderer.js";
+import { TodayHoursEditor } from "./today-hours-editor.js";
+import { ProfilePopoverModule } from "../clients/profile-popover.js";
+import { RouterModule } from "../routers.js";
 
 const ActivityToday = (() => {
   const ACTIVITY_TABLE_ID = "#table";
@@ -70,7 +75,7 @@ const ActivityToday = (() => {
       ".not-done-text",
       "#dashFilter",
       '[data-activity-action="pending"]',
-      (row) => row[5] === "PENDING",
+      (row) => row[7] === "PENDING",
       dataTable,
     );
 
@@ -80,7 +85,7 @@ const ActivityToday = (() => {
       ".special-count",
       "#waitingFilter",
       '[data-activity-action="waiting"]',
-      (row) => SPECIAL_STATUSES.includes(row[1]) && row[5] === "PENDING",
+      (row) => SPECIAL_STATUSES.includes(row[2]) && row[7] === "PENDING",
       dataTable,
     );
   }
@@ -115,8 +120,11 @@ const ActivityToday = (() => {
      * Mobile button.
      */
     $(document)
-      .off(`click.activityToday`, mobileSelector)
-      .on(`click.activityToday`, mobileSelector, function () {
+      .off("click.activityToday", mobileSelector)
+      .on("click.activityToday", mobileSelector, function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+
         toggleActivityFilter(dataTable, filter);
 
         /*
@@ -125,18 +133,15 @@ const ActivityToday = (() => {
         this.blur();
 
         const dropdown = this.closest(".dropdown");
+        const dropdownMenu = this.closest(".dropdown-menu");
 
-        if (dropdown) {
+        if (dropdown && dropdownMenu?.classList.contains("show")) {
           const dropdownButton = dropdown.querySelector(
             '[data-bs-toggle="dropdown"]',
           );
 
           if (dropdownButton) {
-            const instance = bootstrap.Dropdown.getInstance(dropdownButton);
-
-            if (instance) {
-              instance.hide();
-            }
+            dropdownButton.click();
           }
         }
       });
@@ -199,11 +204,11 @@ const ActivityToday = (() => {
           return;
         }
 
-        if (row[5] === "PENDING") {
+        if (row[7] === "PENDING") {
           notDone++;
         }
 
-        if (SPECIAL_STATUSES.includes(row[1]) && row[5] === "PENDING") {
+        if (SPECIAL_STATUSES.includes(row[2]) && row[7] === "PENDING") {
           special++;
         }
       });
@@ -215,6 +220,36 @@ const ActivityToday = (() => {
       notDone,
       special,
     };
+  }
+
+  function getActivityTaskForClient(clientName) {
+    const dataTable = DataTableModule.getInstance(ACTIVITY_TABLE_ID);
+
+    if (!dataTable || !clientName) {
+      return "";
+    }
+
+    const normalizedClient = String(clientName).trim().toLowerCase();
+
+    let taskName = "";
+
+    dataTable.rows({ order: "applied" }).every(function () {
+      if (taskName) {return;}
+
+      const row = this.data();
+
+      const rowClient = String(row?.[0] ?? "")
+        .trim()
+        .toLowerCase();
+
+      const rowTask = String(row?.[1] ?? "").trim();
+
+      if (rowClient === normalizedClient && rowTask) {
+        taskName = rowTask;
+      }
+    });
+
+    return taskName;
   }
 
   function countRows(dataTable, filter) {
@@ -235,6 +270,134 @@ const ActivityToday = (() => {
     }
 
     return count;
+  }
+
+  function normalizeTaskWord(word) {
+    const value = String(word || "")
+      .toLowerCase()
+      .trim();
+
+    // Handle common plural variations.
+    if (value.length > 4 && value.endsWith("ies")) {
+      return value.slice(0, -3) + "y";
+    }
+
+    if (value.length > 5 && /(?:ches|shes|xes|zes|sses)$/.test(value)) {
+      return value.slice(0, -2);
+    }
+
+    if (
+      value.length > 3 &&
+      value.endsWith("s") &&
+      !/(?:ss|us|is)$/.test(value)
+    ) {
+      return value.slice(0, -1);
+    }
+
+    return value;
+  }
+
+  function normalizeTaskText(value) {
+    return splitTaskWords(value)
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(normalizeTaskWord)
+      .join(" ");
+  }
+
+  function splitTaskWords(value) {
+    return (
+      String(value || "")
+        // Split acronym-to-word boundaries: XMLParser → XML Parser
+        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+        // Split lowercase/digit-to-uppercase boundaries: EquipmentMedical
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/&/g, " and ")
+        .replace(/[^a-zA-Z0-9\s]/g, " ")
+        .trim()
+    );
+  }
+
+  function getTaskAcronym(value) {
+    return splitTaskWords(value)
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) => word[0])
+      .join("");
+  }
+
+  function getTaskMatchScore(preferredTask, candidateTask) {
+    const preferred = normalizeTaskText(preferredTask);
+    const candidate = normalizeTaskText(candidateTask);
+
+    if (!preferred || !candidate) {return 0;}
+
+    // Exact normalized match, including singular/plural variations.
+    if (preferred === candidate) {return 100;}
+
+    // Acronym match: Syracuse Medical = SM, Clash of Clans = COC.
+    const preferredAcronym = getTaskAcronym(preferredTask);
+    const candidateAcronym = getTaskAcronym(candidateTask);
+
+    const rawPreferred = splitTaskWords(preferredTask)
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const rawCandidate = splitTaskWords(candidateTask)
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    if (
+      (rawPreferred.length <= 5 && rawPreferred === candidateAcronym) ||
+      (rawCandidate.length <= 5 && rawCandidate === preferredAcronym)
+    ) {
+      return 95;
+    }
+
+    // Same words, even if the order differs.
+    const preferredWords = preferred.split(/\s+/).sort();
+    const candidateWords = candidate.split(/\s+/).sort();
+
+    if (
+      preferredWords.length === candidateWords.length &&
+      preferredWords.every((word, index) => word === candidateWords[index])
+    ) {
+      return 90;
+    }
+
+    return 0;
+  }
+
+  function findBestTaskOption($taskSelect, preferredTask) {
+    if (!preferredTask || !$taskSelect?.length) {return null;}
+
+    let bestOption = null;
+    let bestScore = 0;
+    let tied = false;
+
+    $taskSelect.find("option").each(function () {
+      const $option = $(this);
+
+      if (this.disabled || !$option.val()) {return;}
+
+      const score = Math.max(
+        getTaskMatchScore(preferredTask, $option.text()),
+        getTaskMatchScore(preferredTask, $option.val()),
+      );
+
+      if (score > bestScore) {
+        bestOption = this;
+        bestScore = score;
+        tied = false;
+      } else if (score > 0 && score === bestScore) {
+        tied = true;
+      }
+    });
+
+    // Don't guess when two options have equally strong matches.
+    return bestScore >= 90 && !tied ? bestOption : null;
   }
 
   /* ---------------------------------------------------------
@@ -261,24 +424,25 @@ const ActivityToday = (() => {
         '[data-activity-action="add"]',
         function (event) {
           event.preventDefault();
-
-          openClientSelector($taskForm);
+          event.stopPropagation();
 
           const dropdown = this.closest(".dropdown");
+          const dropdownMenu = this.closest(".dropdown-menu");
 
-          if (dropdown) {
+          // Remove focus before Bootstrap hides the dropdown.
+          this.blur();
+
+          if (dropdown && dropdownMenu?.classList.contains("show")) {
             const dropdownButton = dropdown.querySelector(
               '[data-bs-toggle="dropdown"]',
             );
 
             if (dropdownButton) {
-              const instance = bootstrap.Dropdown.getInstance(dropdownButton);
-
-              if (instance) {
-                instance.hide();
-              }
+              dropdownButton.click();
             }
           }
+
+          openClientSelector();
         },
       );
 
@@ -286,7 +450,13 @@ const ActivityToday = (() => {
       .off("click.activityToday")
       .on("click.activityToday", handleTaskSubmit);
 
-    // Select2Module.init("#drawerManualAdd .drawer-content");
+    $(document)
+      .off("activityTodayAddHours.activityToday")
+      .on("activityTodayAddHours.activityToday", (event, clientName) => {
+        if (clientName) {
+          addClientHours(clientName);
+        }
+      });
   }
 
   function setupClientSelector($selectClient, $taskForm) {
@@ -299,22 +469,16 @@ const ActivityToday = (() => {
       .on("click.activityToday", function (event) {
         event.preventDefault();
 
-        openClientSelector($taskForm);
+        openClientSelector();
       });
   }
 
-  function openClientSelector($taskForm) {
-    const $drawer = $taskForm.parents(".drawer-content");
-    const $firstGroup = $taskForm.find(".form-group").first();
-    // const $icon = $selectClient.find("i");
+  function openClientSelector() {
+    const drawerId = "#drawerManualAdd";
 
-    $drawer
-      .toggleClass("drawer-grid-4", $drawer.hasClass("drawer-grid-5"))
-      .toggleClass("drawer-grid-5", !$drawer.hasClass("drawer-grid-5"));
-
-    $firstGroup.toggleClass("element-hidden");
-
-    AppUtils.openDrawer("#drawerManualAdd");
+    if (!$("#drawerManualAdd").hasClass("drawer-open")) {
+      AppUtils.openDrawer(drawerId);
+    }
   }
 
   function handleTaskSubmit(event) {
@@ -584,7 +748,7 @@ const ActivityToday = (() => {
       return clientName;
     }
 
-    const asanaUrl = String(row?.[2] ?? "").trim();
+    const asanaUrl = String(row?.[3] ?? "").trim();
 
     return `
     <span
@@ -594,6 +758,82 @@ const ActivityToday = (() => {
       data-asana-url="${AppUtils.escapeHtml(asanaUrl)}"
     >${AppUtils.escapeHtml(clientName)}</span>
   `;
+  }
+
+  function renderActivityStatusCell(data, type) {
+    const value = String(data ?? "").trim();
+
+    if (type !== "display") {
+      return value;
+    }
+
+    if (!value) {
+      return '<span class="text-muted">—</span>';
+    }
+
+    const statusClasses = {
+      "in progress": "bg-primary",
+      "on hold": "bg-warning text-dark",
+      "not yet started": "bg-secondary",
+      complete: "bg-success",
+      incomplete: "bg-danger",
+      continue: "bg-info text-dark",
+      "qa checking": "bg-info text-dark",
+      "for qa": "bg-info text-dark",
+      "moved to pm": "bg-primary",
+      "for revision": "bg-warning text-dark",
+      "need help,pm!!": "bg-danger",
+      "moved to qa dept": "bg-info text-dark",
+      "qa done": "bg-success",
+      "qa not done": "bg-danger",
+      "for tomorrow": "bg-secondary",
+    };
+
+    const badgeClass = statusClasses[value.toLowerCase()] || "bg-secondary";
+
+    return `
+    <span class="badge ${badgeClass}">
+      ${AppUtils.escapeHtml(value)}
+    </span>
+  `;
+  }
+
+  function renderActivityReportStatusCell(data, type) {
+    const value = String(data ?? "").trim();
+
+    if (type !== "display") {
+      return value;
+    }
+
+    if (!value) {
+      return '<span class="text-muted">—</span>';
+    }
+
+    const reportClasses = {
+      done: "bg-success",
+      waiting: "bg-warning text-dark",
+      pending: "bg-secondary",
+    };
+
+    const badgeClass = reportClasses[value.toLowerCase()] || "bg-secondary";
+
+    return `
+    <span class="badge ${badgeClass}">
+      ${AppUtils.escapeHtml(value)}
+    </span>
+  `;
+  }
+
+  function renderActivityChargedHourCell(data, type) {
+    if (type !== "display") {
+      return data;
+    }
+
+    if (data === "" || data === null || data === undefined) {
+      return '<span class="text-muted">—</span>';
+    }
+
+    return AppUtils.escapeHtml(String(data));
   }
 
   /* ---------------------------------------------------------
@@ -656,83 +896,639 @@ const ActivityToday = (() => {
    * --------------------------------------------------------- */
 
   function buildActionButtons(row = []) {
-    const hours = parseHoursValue(row[4]);
+    const hours = parseHoursValue(row[5]);
     const canEdit = hours > 0;
 
     return $(`
-      <div class="dropleft btn-group">
+    <div class="btn-group dropstart action-btn-group">
+      <button
+        type="button"
+        class="p-0 btn border-0"
+        data-bs-toggle="dropdown"
+        aria-haspopup="true"
+        aria-expanded="false"
+        title="Activity actions"
+      >
+        <i class="pe-7s-more"></i>
+      </button>
+
+      <div class="dropdown-menu">
         <button
           type="button"
-          class="p-0 btn border-0"
-          data-bs-toggle="dropdown"
-          aria-haspopup="true"
-          aria-expanded="false"
-          title="Activity actions"
+          data-required-role="manager"
+          class="dropdown-item add-hours"
         >
-          <i class="pe-7s-more"></i>
+          <i class="pe-7s-plus me-2 text-primary"></i>
+          Add Hours
         </button>
 
-        <div
-          tabindex="-1"
-          role="menu"
-          aria-hidden="true"
-          class="dropdown-menu"
-        >
-          <button
-            type="button"
-            id="add-hours"
-            data-required-role="manager"
-            class="dropdown-item add-hours"
-          >
-            <i class="pe-7s-plus me-2 text-primary"></i>
-            Add Hours
-          </button>
+        ${
+          canEdit
+            ? `
+              <button
+                type="button"
+                data-required-role="manager"
+                class="dropdown-item edit-today-hours"
+              >
+                <i class="pe-7s-note me-2 text-primary"></i>
+                Edit Today's Hours
+              </button>
+            `
+            : ""
+        }
 
-          ${
-            canEdit
-              ? `
-                <button
-                  type="button"
-                  data-required-role="manager"
-                  id="edit-today-hours"
-                  class="dropdown-item edit-today-hours"
-                >
-                  <i class="pe-7s-note me-2 text-primary"></i>
-                  Edit Today's Hours
-                </button>
-              `
-              : ""
+        <button
+          type="button"
+          class="dropdown-item view-hour-history"
+        >
+          <i class="pe-7s-look me-2 text-success"></i>
+          View Recent
+        </button>
+
+        <button
+          type="button"
+          data-required-capability="clients.edit"
+          class="dropdown-item view-client-details"
+        >
+          <i class="pe-7s-note2 me-2 text-info"></i>
+          View Details
+        </button>
+      </div>
+    </div>
+  `);
+  }
+
+  function bindTableActions($tbody, tableId = "#table") {
+    if (!$tbody?.length) {
+      return;
+    }
+
+    /*
+     * Dropdown actions
+     */
+    $tbody
+      .off(
+        "click.activityToday",
+        ".action-btn-group .dropdown-menu .dropdown-item",
+      )
+      .on(
+        "click.activityToday",
+        ".action-btn-group .dropdown-menu .dropdown-item",
+        function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+
+          const $btn = $(this);
+          const $tr = $btn.closest("tr");
+
+          const dataTable = DataTableModule.getInstance(tableId);
+
+          if (!dataTable) {
+            console.error("[ActivityToday] DataTable instance not found.");
+            AppUtils.showError("DataTable instance not found.");
+            return;
           }
 
-          <button
-            type="button"
-            id="view-hour-history"
-            class="dropdown-item view-hour-history"
-          >
-            <i class="pe-7s-look me-2 text-success"></i>
-            View Recent
-          </button>
+          const row = dataTable.row($tr).data();
 
-          <button
-            type="button"
-            id="view-client-details"
-            data-required-capability="clients.edit" 
-            class="dropdown-item view-client-details"
-          >
-            <i class="pe-7s-note2 me-2 text-info"></i>
-            View Details
-          </button>
-        </div>
-      </div>
+          if (!row) {
+            console.error("[ActivityToday] No row data found.");
+            AppUtils.showError("No row data found.");
+            return;
+          }
+
+          const clientName = String(row[0] || "").trim();
+
+          if (!clientName) {
+            console.error("[ActivityToday] No client name found:", row);
+            AppUtils.showError("No client name found.");
+            return;
+          }
+
+          closeActivityDropdown($btn, () => {
+            if ($btn.hasClass("add-hours")) {
+              addClientHours(clientName);
+              return;
+            }
+
+            if ($btn.hasClass("edit-today-hours")) {
+              TodayHoursEditor.open(clientName);
+              return;
+            }
+
+            if ($btn.hasClass("view-hour-history")) {
+              viewClientHoursHistory(clientName);
+              return;
+            }
+
+            if ($btn.hasClass("view-client-details")) {
+              viewClientDetails(clientName);
+            }
+          });
+        },
+      );
+
+    /*
+     * Client profile popover
+     */
+    $tbody
+      .off("click.activityProfile", "[data-profile-click-popover]")
+      .on(
+        "click.activityProfile",
+        "[data-profile-click-popover]",
+        function (e) {
+          e.preventDefault();
+
+          const $td = $(this);
+
+          const clientName = String($td.attr("data-client-name") || "").trim();
+
+          const asanaUrl = String($td.attr("data-asana-url") || "").trim();
+
+          if (!clientName) {
+            return;
+          }
+
+          ProfilePopoverModule.toggle(this, {
+            name: clientName,
+            asanaUrl: asanaUrl,
+          });
+        },
+      );
+
+    /*
+     * Asana link modal
+     */
+    $tbody
+      .off("click.activityAsana", ".asana-link-trigger")
+      .on("click.activityAsana", ".asana-link-trigger", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const url = String($(this).attr("data-asana-url") || "").trim();
+
+        const dataTable = DataTableModule.getInstance(tableId);
+        const row = dataTable?.row($(this).closest("tr")).data();
+
+        const clientName = String(row?.[0] || "").trim();
+
+        ProfilePopoverModule.openAsanaModal(url, clientName);
+      });
+  }
+
+  function closeActivityDropdown($btn, callback) {
+    const dropdownMenu = $btn.closest(".dropdown-menu")[0];
+    const dropdown = $btn.closest(".action-btn-group")[0];
+
+    const toggle = dropdown?.querySelector('[data-bs-toggle="dropdown"]');
+
+    // Remove focus before Bootstrap hides the menu.
+    $btn.trigger("blur");
+
+    if (dropdownMenu?.classList.contains("show") && toggle) {
+      toggle.addEventListener(
+        "hidden.bs.dropdown",
+        () => {
+          callback?.();
+        },
+        { once: true },
+      );
+
+      // Use Bootstrap's native data API.
+      toggle.click();
+      return;
+    }
+
+    // The dropdown is already closed.
+    callback?.();
+  }
+
+  /* ============================================================
+   * CLIENT ACTIONS
+   * ========================================================== */
+
+  async function addClientHours(
+    clientName,
+    manual = false,
+    isForProject = false,
+  ) {
+
+    if (!clientName || typeof clientName !== "string") {
+      console.warn(
+        "[ActivityToday] Invalid clientName passed to addClientHours:",
+        clientName,
+      );
+      return;
+    }
+
+    const $clientSelect = $("#client");
+    if ($clientSelect.length && !manual) {
+      $clientSelect.val(clientName).trigger("change");
+    }
+
+    openClientSelector();
+
+    const $submitBtn = $("#submit-new-hours");
+    if ($submitBtn.length) {
+      $submitBtn.prop("disabled", true);
+    }
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        `sheetExists_${clientName}`,
+        "sheetExists",
+        [sessionId, signature, clientName],
+        (exists) => {
+          if (!exists) {
+            AppUtils.showDashboardToast(
+              `Sheet ${clientName} not found!`,
+              "error",
+            );
+            return;
+          }
+
+          if (!isForProject) {
+            loadClientTasks(clientName, $submitBtn);
+          }
+        },
+      );
+    } catch (error) {
+      $submitBtn.prop("disabled", false);
+
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      console.error("[TableModule] Failed to check client sheet:", error);
+
+      AppUtils.showError(error?.message || "Unable to check client sheet.");
+    }
+  }
+
+  async function viewClientHoursHistory(clientName) {
+    if (!clientName) {
+      return;
+    }
+
+    $("#client-view-hours").val(clientName);
+
+    AppUtils.showDashboardToast("Loading records ...", "info");
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        `sheetExists_${clientName}`,
+        "sheetExists",
+        [sessionId, signature, clientName],
+        (exists) => {
+          if (!exists) {
+            AppUtils.showDashboardToast(
+              `Sheet ${clientName} not found!`,
+              "error",
+            );
+            return;
+          }
+
+          loadClientHours(clientName);
+          loadClientHoursOverview(clientName);
+        },
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      console.error("[TableModule] Failed to check client sheet:", error);
+
+      AppUtils.showError(error?.message || "Unable to check client sheet.");
+    }
+  }
+
+  async function viewClientDetails(clientName) {
+    if (!clientName) {
+      AppUtils.showError("The client name is missing.");
+      return;
+    }
+
+    RouterModule.go("clientDetails", true, {
+      client: clientName,
+    });
+  }
+
+  /* ============================================================
+   * CLIENT TASKS
+   * ========================================================== */
+
+  async function loadClientTasks(
+    clientName,
+    $submitBtn = $("#submit-new-hours"),
+    preferredTask = getActivityTaskForClient(clientName),
+  ) {
+    if (!clientName && !$submitBtn) {
+      return;
+    }
+
+    const $taskSelect = $("#task");
+
+    if (!$taskSelect.length) {
+      return;
+    }
+
+    $submitBtn.prop("disabled", true);
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        `getTaskOptions_${clientName}`,
+        "getTaskOptions",
+        [sessionId, signature, clientName],
+        (returned) => {
+          const tasks = parseTaskOptions(returned);
+
+          $taskSelect.empty();
+
+          if (!tasks.length) {
+            $taskSelect.append(new Option("", ""));
+
+            setTaskSelectReady("No tasks found");
+
+            $taskSelect.val(null).trigger("change");
+
+            $submitBtn.prop("disabled", false);
+
+            return;
+          }
+
+          tasks.forEach((task) => {
+            const value =
+              typeof task === "object" ? task.value || task.id || "" : task;
+
+            const text =
+              typeof task === "object"
+                ? task.label || task.name || value
+                : task;
+
+            if (!value && !text) {
+              return;
+            }
+
+            $taskSelect.append(new Option(text, value));
+          });
+
+          /*
+           * Restore the normal Select2 placeholder
+           * after the real task options are loaded.
+           */
+          setTaskSelectReady("Select a task");
+
+          // Try to find the best matching Activity Today task.
+          const matchedOption = findBestTaskOption($taskSelect, preferredTask);
+
+          // If no reliable match exists, retain the first-option fallback.
+          const selectedValue = matchedOption
+            ? $(matchedOption).val()
+            : $taskSelect.find("option:first").val();
+
+          $taskSelect.val(selectedValue || "").trigger("change");
+
+          $submitBtn.prop("disabled", false);
+        },
+      );
+    } catch (error) {
+      $taskSelect.empty().append(new Option("", ""));
+
+      setTaskSelectReady("Unable to load tasks");
+
+      $taskSelect.val(null).trigger("change");
+
+      $submitBtn.prop("disabled", true);
+
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      console.error("[TableModule] Failed to load client tasks:", error);
+
+      AppUtils.showError(error?.message || "Unable to load client tasks.");
+    }
+  }
+
+  function setTaskSelectReady(placeholder = "Select a task") {
+    const $taskSelect = $("#task");
+
+    if (!$taskSelect.length || !$.fn.select2) {
+      return;
+    }
+
+    $taskSelect.select2("destroy");
+
+    $taskSelect.select2({
+      width: "100%",
+      placeholder,
+      allowClear: false,
+      closeOnSelect: true,
+      dropdownParent: $taskSelect.closest(".drawer"),
+    });
+  }
+
+  function parseTaskOptions(returned) {
+    if (Array.isArray(returned)) {
+      return returned;
+    }
+
+    if (typeof returned !== "string") {
+      return [];
+    }
+
+    try {
+      const parsed = JSON.parse(returned);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /* ============================================================
+   * CLIENT HOURS
+   * ========================================================== */
+
+  async function loadClientHours(clientName) {
+    const $table = $("#client-hours-table");
+    const $tbody = $table.find("tbody");
+
+    if (!$table.length || !$tbody.length) {
+      return;
+    }
+
+    /*
+     * Use the table header to determine colspan.
+     */
+    const colspan = TableModule.getTableColumnCount($table);
+
+    $tbody.html(`
+      <tr>
+        <td colspan="${colspan}" class="text-center">
+          Loading new records ...
+        </td>
+      </tr>
     `);
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        `getClientHourLogData_${clientName}`,
+        "getClientHourLogData",
+        [sessionId, signature, clientName],
+        (data) => {
+          if (!Array.isArray(data) || !data.length) {
+            $tbody.html(`
+            <tr>
+              <td colspan="${colspan}" class="text-center">
+                No records found
+              </td>
+            </tr>
+          `);
+
+            return;
+          }
+
+          $tbody.empty();
+
+          data
+            .sort((a, b) => new Date(b[3]) - new Date(a[3]))
+            .slice(0, 5)
+            .forEach((row) => {
+              $tbody.append(`
+              <tr>
+                <td>${AppUtils.escapeHtml(row[0] ?? "")}</td>
+                <td>${AppUtils.escapeHtml(row[1] ?? "")}</td>
+                <td>${AppUtils.escapeHtml(row[2] ?? "")}</td>
+                <td>${AppUtils.escapeHtml(row[3] ?? "")}</td>
+              </tr>
+            `);
+            });
+        },
+      );
+    } catch (error) {
+      $tbody.html(`
+      <tr>
+        <td colspan="${colspan}" class="text-center">
+          Unable to load records
+        </td>
+      </tr>
+    `);
+
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      console.error("[TableModule] Failed to load client hour history:", error);
+    }
+  }
+
+  async function loadClientHoursOverview(clientName) {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        `getClientHours_${clientName}`,
+        "getClientHoursForOverview",
+        [sessionId, signature, clientName],
+        (data) => {
+          if (!data || data.error === "NOT_FOUND") {
+            AppUtils.showError("Sheet not found!");
+            return;
+          }
+
+          AppUtils.toggleDrawer("#drawerManualInfo");
+
+          $("#total-hours").text(data.totalHrs || 0);
+          $("#weekly-hours").text(data.weekHrs || 0);
+          $("#monthly-hours").text(data.monthHrs || 0);
+          $("#yearly-hours").text(data.yearHrs || 0);
+        },
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
+
+      console.error(
+        "[TableModule] Failed to load client hours overview:",
+        error,
+      );
+
+      AppUtils.showError(
+        error?.message || "Unable to load client hours overview.",
+      );
+    }
+  }
+
+  /* ============================================================
+   * GENERIC CLIENT DATA TABLE
+   * ========================================================== */
+
+  function renderClientData(data, title) {
+    const $tbody = $("#data-table-body");
+
+    if (!$tbody.length) {
+      return;
+    }
+
+    const $table = $tbody.closest("table");
+    const tableId = $table.attr("id");
+
+    if (!$table.length) {
+      return;
+    }
+
+    if (!Array.isArray(data) && title !== "Activity Today") {
+      AppUtils.showError(title);
+
+      TableModule.showRegularTableEmpty(tableId);
+      return;
+    }
+
+    if (!data.length && title !== "Activity Today") {
+      TableModule.showRegularTableEmpty(tableId);
+      return;
+    }
+
+    TableRenderer.renderTableBody($tbody, data, title);
+
+    if (!tableId) {
+      return;
+    }
+
+    const selector = `#${tableId}`;
+
+    bindTableActions($tbody, selector);
+
+    DataTableModule.init(title, selector, false, {
+      paging: false,
+      scrollY: "322px",
+      layout: {
+        topStart: null,
+        topEnd: null,
+        bottomStart: ["info"],
+        bottomEnd: ["search"],
+      },
+    });
   }
 
   /* ---------------------------------------------------------
    * AUTO REFRESH — LOCKED & SELF-RECOVERING
    * --------------------------------------------------------- */
 
-  function startRefresh(dataTable) {
+  function startRefresh(tableId) {
     stopRefresh();
+
+    const dataTable = DataTableModule.getInstance(tableId);
 
     if (!dataTable) {
       return;
@@ -1028,6 +1824,25 @@ const ActivityToday = (() => {
     return Number(text) || 0;
   }
 
+  function destroy() {
+    // Remove Activity Today document events.
+    $(document).off(".activityToday");
+    $(document).off(".activityProfile");
+
+    // Remove Activity Today table events.
+    $(ACTIVITY_TABLE_ID).off(".activityToday");
+    $(`${ACTIVITY_TABLE_ID} tbody`).off(".activityToday");
+
+    // Remove any specifically named legacy handlers.
+    $(`${ACTIVITY_TABLE_ID} tbody`).off(".activityAsana");
+
+    // Destroy the DataTable instance owned by this page.
+    DataTableModule.destroy(ACTIVITY_TABLE_ID);
+
+    // Reset page-specific state here if the module has any
+    // timers, pending flags, or cached references.
+  }
+
   return {
     resetableCacheKeyForUpdatingHours,
 
@@ -1045,6 +1860,17 @@ const ActivityToday = (() => {
     refreshAfterSave,
     renderAsanaCell,
     renderActivityClientCell,
+    renderActivityStatusCell,
+    renderActivityReportStatusCell,
+    renderActivityChargedHourCell,
+
+    renderClientData,
+    bindTableActions,
+    addClientHours,
+    viewClientHoursHistory,
+    viewClientDetails,
+
+    destroy,
   };
 })();
 

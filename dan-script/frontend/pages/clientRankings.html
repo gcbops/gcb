@@ -1,32 +1,67 @@
-<div class="row" id="client-rankings-page">
-  <div class="col-md-12">
 
-    <!-- OVERVIEW -->
+<div class="row" id="client-rankings-page">
+  <div class="col-12">
+
+    <!-- =====================================================
+         1. PAGE HEADER
+    ====================================================== -->
+
+    <div class="mb-4">
+      <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+        <span data-required-role="manager">PERFORMANCE</span>
+        <span data-required-role="admin">ADMINISTRATION</span>
+      </div>
+
+      <h4 class="gc-main-heading font-weight-bold mb-1">
+        <span data-required-role="manager">Client Rankings</span>
+        <span data-required-role="admin">Organization Client Rankings</span>
+      </h4>
+
+      <p class="text-muted mb-0">
+        <span data-required-role="manager">
+          Client performance, working hours, and collection comparisons
+        </span>
+        <span data-required-role="admin">
+          Organization-wide client performance and collection comparisons
+        </span>
+      </p>
+    </div>
+
+
+    <!-- =====================================================
+         2. CLIENT RANKING SUMMARY
+    ====================================================== -->
+
     <div id="client-ranking-overview" class="row">
 
-      <div class="col-md-4">
-        <div class="main-card mb-3 card skeleton-target">
-          <div class="card-body">
+      <!-- TOTAL CLIENTS -->
+      <div class="col-6 col-xl-4">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center">
 
-              <div class="client-summary-icon client-icon-primary">
-                <i class="fa fa-users"></i>
+              <div class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                <i class="fa fa-users font-size-lg"></i>
               </div>
 
               <div class="ms-3">
-                <div class="text-muted text-uppercase small">
+                <div class="text-muted text-uppercase font-size-xs font-weight-bold">
                   Total Clients
                 </div>
 
-                <div
-                  class="fs-4 fw-bold"
+                <h2
+                  class="font-weight-bold text-dark mb-0 mt-1"
                   data-metric="total-clients"
                 >
                   —
-                </div>
+                </h2>
               </div>
 
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Registered clients
             </div>
 
           </div>
@@ -34,29 +69,34 @@
       </div>
 
 
-      <div class="col-md-4">
-        <div class="main-card mb-3 card skeleton-target">
-          <div class="card-body">
+      <!-- TOTAL HOURS -->
+      <div class="col-6 col-xl-4">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center">
 
-              <div class="client-summary-icon client-icon-info">
-                <i class="fa fa-clock"></i>
+              <div class="rounded-circle bg-info-light text-info p-2 pb-1">
+                <i class="fa fa-clock font-size-lg"></i>
               </div>
 
               <div class="ms-3">
-                <div class="text-muted text-uppercase small">
+                <div class="text-muted text-uppercase font-size-xs font-weight-bold">
                   Total Hours
                 </div>
 
-                <div
-                  class="fs-4 fw-bold"
+                <h2
+                  class="font-weight-bold text-dark mb-0 mt-1"
                   data-metric="total-hours"
                 >
                   —
-                </div>
+                </h2>
               </div>
 
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Total tracked working hours
             </div>
 
           </div>
@@ -64,29 +104,34 @@
       </div>
 
 
-      <div class="col-md-4">
-        <div class="main-card mb-3 card skeleton-target">
-          <div class="card-body">
+      <!-- COLLECTION RATE -->
+      <div class="col-6 col-xl-4">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center">
 
-              <div class="client-summary-icon client-icon-success">
-                <i class="fa fa-chart-line"></i>
+              <div class="rounded-circle bg-success-light text-success p-2 pb-1">
+                <i class="fa fa-chart-line font-size-lg"></i>
               </div>
 
               <div class="ms-3">
-                <div class="text-muted text-uppercase small">
+                <div class="text-muted text-uppercase font-size-xs font-weight-bold">
                   Collection Rate
                 </div>
 
-                <div
-                  class="fs-4 fw-bold"
+                <h2
+                  class="font-weight-bold text-dark mb-0 mt-1"
                   data-metric="collection-rate"
                 >
                   —
-                </div>
+                </h2>
               </div>
 
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Paid hours relative to total hours
             </div>
 
           </div>
@@ -95,24 +140,28 @@
 
     </div>
 
-    <!-- TOP CLIENTS -->
-    <div class="main-card mb-3 card skeleton-target client-featured">
 
-      <div class="card-body">
+    <!-- =====================================================
+         3. TOP CLIENTS
+    ====================================================== -->
+
+    <div class="card skeleton-target card-shadow-sm border-0 mb-4 bg-white client-featured">
+
+      <div class="card-body p-3 p-lg-4">
 
         <div class="d-flex align-items-center mb-3">
 
-          <div class="client-icon client-icon-primary me-3">
-            <i class="fa fa-trophy"></i>
+          <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+            <i class="fa fa-trophy font-size-lg"></i>
           </div>
 
           <div>
-            <h5 class="card-title mb-0">
+            <h5 class="font-weight-bold text-dark mb-0">
               Top Clients
             </h5>
 
-            <div class="text-muted small">
-              Highest net paid
+            <div class="text-muted font-size-sm">
+              Highest net paid hours
             </div>
           </div>
 
@@ -131,29 +180,46 @@
 
     </div>
 
-    <!-- SECONDARY RANKINGS -->
+
+    <!-- =====================================================
+         4. CLIENT PERFORMANCE RANKINGS
+    ====================================================== -->
+
+    <div class="mb-3">
+      <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+        ANALYTICS
+      </div>
+
+      <h5 class="gc-main-heading font-weight-bold mb-1">
+        Client Performance Rankings
+      </h5>
+
+      <p class="text-muted font-size-sm mb-0">
+        Compare clients across paid hours, working hours, and collection performance
+      </p>
+    </div>
+
+
     <div class="row">
 
-
       <!-- TOP PAID -->
-      <div class="col-md-6">
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-        <div class="main-card mb-3 card skeleton-target">
-
-          <div class="card-body">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center mb-3">
 
-              <div class="client-icon client-icon-success me-3">
-                <i class="fa fa-money-bill-wave"></i>
+              <div class="rounded-circle bg-success-light text-success p-2 pb-1 me-3">
+                <i class="fa fa-money-bill-wave font-size-lg"></i>
               </div>
 
               <div>
-                <h5 class="card-title mb-0">
+                <h5 class="font-weight-bold text-dark mb-0">
                   Top Paid
                 </h5>
 
-                <div class="text-muted small">
+                <div class="text-muted font-size-sm">
                   Highest paid hours
                 </div>
               </div>
@@ -172,30 +238,28 @@
           </div>
 
         </div>
-
       </div>
 
 
       <!-- HIGHEST HOURS -->
-      <div class="col-md-6">
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-        <div class="main-card mb-3 card skeleton-target">
-
-          <div class="card-body">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center mb-3">
 
-              <div class="client-icon client-icon-info me-3">
-                <i class="fa fa-clock"></i>
+              <div class="rounded-circle bg-info-light text-info p-2 pb-1 me-3">
+                <i class="fa fa-clock font-size-lg"></i>
               </div>
 
               <div>
-                <h5 class="card-title mb-0">
+                <h5 class="font-weight-bold text-dark mb-0">
                   Highest Hours
                 </h5>
 
-                <div class="text-muted small">
-                  Most project hours
+                <div class="text-muted font-size-sm">
+                  Most recorded project hours
                 </div>
               </div>
 
@@ -213,30 +277,28 @@
           </div>
 
         </div>
-
       </div>
 
 
       <!-- HIGHEST OWED -->
-      <div class="col-md-6">
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-        <div class="main-card mb-3 card skeleton-target">
-
-          <div class="card-body">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center mb-3">
 
-              <div class="client-icon client-icon-warning me-3">
-                <i class="fa fa-credit-card"></i>
+              <div class="rounded-circle bg-warning-light text-warning p-2 pb-1 me-3">
+                <i class="fa fa-credit-card font-size-lg"></i>
               </div>
 
               <div>
-                <h5 class="card-title mb-0">
+                <h5 class="font-weight-bold text-dark mb-0">
                   Highest Owed
                 </h5>
 
-                <div class="text-muted small">
-                  Largest outstanding balance
+                <div class="text-muted font-size-sm">
+                  Largest outstanding hour total
                 </div>
               </div>
 
@@ -254,29 +316,27 @@
           </div>
 
         </div>
-
       </div>
 
 
       <!-- BEST COLLECTION -->
-      <div class="col-md-6">
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-        <div class="main-card mb-3 card skeleton-target">
-
-          <div class="card-body">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center mb-3">
 
-              <div class="client-icon client-icon-success me-3">
-                <i class="fa fa-chart-line"></i>
+              <div class="rounded-circle bg-success-light text-success p-2 pb-1 me-3">
+                <i class="fa fa-chart-line font-size-lg"></i>
               </div>
 
               <div>
-                <h5 class="card-title mb-0">
+                <h5 class="font-weight-bold text-dark mb-0">
                   Best Collection
                 </h5>
 
-                <div class="text-muted small">
+                <div class="text-muted font-size-sm">
                   Highest collection rate
                 </div>
               </div>
@@ -295,30 +355,28 @@
           </div>
 
         </div>
-
       </div>
 
 
       <!-- HIGHEST DEBT EXPOSURE -->
-      <div class="col-md-6">
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-        <div class="main-card mb-3 card skeleton-target">
-
-          <div class="card-body">
+          <div class="card-body p-3 p-lg-4">
 
             <div class="d-flex align-items-center mb-3">
 
-              <div class="client-icon client-icon-danger me-3">
-                <i class="fa fa-triangle-exclamation"></i>
+              <div class="rounded-circle bg-danger-light text-danger p-2 pb-1 me-3">
+                <i class="fa fa-triangle-exclamation font-size-lg"></i>
               </div>
 
               <div>
-                <h5 class="card-title mb-0">
+                <h5 class="font-weight-bold text-dark mb-0">
                   Highest Debt Exposure
                 </h5>
 
-                <div class="text-muted small">
-                  Highest owed-to-total ratio
+                <div class="text-muted font-size-sm">
+                  Highest owed-to-total hour ratio
                 </div>
               </div>
 
@@ -336,7 +394,6 @@
           </div>
 
         </div>
-
       </div>
 
     </div>

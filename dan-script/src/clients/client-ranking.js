@@ -337,6 +337,73 @@ const clientRankings = (() => {
     AppUtils.showError("⚠️ Unable to load client rankings.");
   }
 
+  // admin
+
+  async function renderAdminRankings(forceRefresh = false) {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminClientRankings",
+        "getAdminClientRankings",
+        [sessionId, signature],
+        (data) => {
+
+          if (!data) {
+            console.warn("No data returned from getAdminClientRankings.");
+            return;
+          }
+
+          renderOverview(data.overview);
+          renderRankings(data.rankings);
+          renderLegacyTopPaidRanking(data.rankings.topPaid);
+        },
+        false,
+        forceRefresh,
+      );
+    } catch (error) {
+      console.error("renderAdminRankings failed:", error);
+
+      if (handleInvalidSessionError(error)) {
+        console.warn("Invalid session handled.");
+        console.groupEnd();
+        return;
+      }
+    }
+  }
+
+  function renderLegacyTopPaidRanking(clients) {
+    const container = document.querySelector("#top-paid-clients");
+
+    if (!container) {
+      console.warn("[ClientRankings] #top-paid-clients not found.");
+      return;
+    }
+
+    container.innerHTML = "";
+
+    if (!Array.isArray(clients) || !clients.length) {
+      container.innerHTML = `
+      <div class="client-loading text-muted">
+        No ranking data available.
+      </div>
+    `;
+      return;
+    }
+
+    const config = {
+      valueKey: "paid",
+      valueLabel: "Paid",
+      valueType: "amount",
+      iconClass: "client-icon-success",
+      icon: "fa-money-bill-wave",
+    };
+
+    clients.forEach((client, index) => {
+      container.appendChild(createLegacyRankingItem(client, index, config));
+    });
+  }
+
   return {
     init,
     destroy,
@@ -344,6 +411,7 @@ const clientRankings = (() => {
 
     // Legacy widgets still used by existing pages
     renderTopPaidClients,
+    renderAdminRankings,
   };
 })();
 

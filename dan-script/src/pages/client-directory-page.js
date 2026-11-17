@@ -55,6 +55,10 @@ const clientDirectoryPage = (() => {
        */
       .off("click.clientDirectory", '[data-client-action="sync"]')
       .on("click.clientDirectory", '[data-client-action="sync"]', function () {
+        if (!ClientDirectory.canManageClients?.()) {
+          return;
+        }
+        
         AppUtils.confirmAction(
           "syncClientsList",
           "Synchronize Client Directory?",

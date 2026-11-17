@@ -290,12 +290,41 @@ const ProjectRankings = (() => {
     AppUtils.showError("Unable to load project rankings.");
   }
 
+  // admin
+
+  async function renderAdminTopProjects(forceRefresh = false) {
+    try {
+      const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+
+      AppUtils.cachedGScriptCall(
+        "adminProjectRankings",
+        "getAdminProjectRankings",
+        [sessionId, signature],
+        (data) => {
+          if (!data) {return;}
+
+          renderTopProjects(data.topProjects || []);
+        },
+        false,
+        forceRefresh,
+      );
+    } catch (error) {
+      if (GcbAuthModule.handleInvalidSessionError(error)) {
+        return;
+      }
+
+      AppUtils.showError(error?.message || "Failed to load client ranking.");
+    }
+  }
+
   return {
     init,
     destroy,
     loadProjectRankings,
-    renderTopProjects,
     renderSummary,
+    
+    renderTopProjects,
+    renderAdminTopProjects,
   };
 })();
 

@@ -6,6 +6,7 @@ import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 
 const clientOpportunitiesPage = (() => {
   let bound = false;
@@ -27,12 +28,18 @@ const clientOpportunitiesPage = (() => {
   const LEGACY_CLIENTS_CACHE_KEY = "legacyClients";
   const LEGACY_TABLE_ID = "#opportunitiesLegacyTable";
 
+  let isAdmin = false;
+
   function init() {
     if (bound) {
       return;
     }
 
     bound = true;
+
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
 
     bindActions();
     loadData();
@@ -166,11 +173,23 @@ const clientOpportunitiesPage = (() => {
   }
 
   function loadData() {
+    if (isAdmin) {
+      loadAdminData();
+      return;
+    }
+
+    loadMemberData();
+  }
+
+  function loadAdminData() {
+    loadHourlyChart();
+  }
+
+  function loadMemberData() {
     loadUpsellSummary();
     loadUpsellRecords();
     loadLegacyClients();
     loadTotalHourlyHours();
-    loadHourlyChart();
   }
 
   // ----------------------------------------------------------
@@ -267,7 +286,7 @@ const clientOpportunitiesPage = (() => {
       return;
     }
 
-    DataTableModule.hideTableOverlay(UPSELL_TABLE_ID);
+    DataTableModule.hideLoader(UPSELL_TABLE_ID);
 
     if (!Array.isArray(tableData) || tableData.length === 0) {
       DataTableModule.destroy(UPSELL_TABLE_ID);
@@ -692,7 +711,7 @@ const clientOpportunitiesPage = (() => {
       return;
     }
 
-    DataTableModule.hideTableOverlay(LEGACY_TABLE_ID);
+    DataTableModule.hideLoader(LEGACY_TABLE_ID);
 
     if (!Array.isArray(clients) || clients.length === 0) {
       DataTableModule.showEmpty(
@@ -739,7 +758,12 @@ const clientOpportunitiesPage = (() => {
   // ----------------------------------------------------------
 
   function loadHourlyChart(forceRefresh = false) {
-    ChartModule.loadChart("hourly", false, false, forceRefresh);
+    if (isAdmin) {
+      ChartModule.loadAdminHourlyChart();
+      return;
+    }
+
+    ChartModule.loadChart("hourly", false, false, forceRefresh, true);
   }
 
   async function loadTotalHourlyHours() {

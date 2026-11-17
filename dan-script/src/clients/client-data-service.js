@@ -2,16 +2,38 @@ import { AppUtils } from "../utils/utils.js";
 import { TableModule } from "../tables/tables";
 import { DataTableModule } from "../components/data-table.js";
 import { ChartModule } from "../components/charts.js";
-import { TableFilterService } from "../tables/table-filter-service";
 import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
+import { ActivityToday } from "../tables/activity-today.js";
 
 const ClientDataService = (() => {
   const ACTIVE_CLIENTS_TABLE_ID = "#active-clients";
-  const ACTIVE_CLIENTS_TITLE = "Active Clients";
   const CLIENT_DATA_TABLE_ID = "#table";
+
+  let paidOwedChartData = [];
+  let paidOwedChartResizeBound = false;
+
+  let paidOwedFilterHandler = null;
+
+  const PAID_OWED_CACHE_PREFIX = "paidOwedClientsTable";
+  const PAID_OWED_CACHE_EXPIRY = 5 * 60 * 1000;
+
+  const paidOwedRequestVersion = 0;
+  let forcePaidOwedRefresh = false;
+  let paidOwedLatestCacheIdentity = null;
+  let paidOwedTableInitialLoad = true;
+
+  const ADMIN_PAID_OWED_CACHE_PREFIX = "adminPaidOwedClientsTable";
+  const ADMIN_PAID_OWED_CACHE_EXPIRY = 5 * 60 * 1000;
+
+  const adminPaidOwedRequestVersion = 0;
+  let adminPaidOwedLatestCacheIdentity = null;
+  let forceAdminPaidOwedRefresh = false;
+  let adminPaidOwedTableInitialLoad = true;
+  let adminPaidOwedChartData = [];
+  let paidOwedTableInitializing = false;
 
   async function renderClientDataByStatus(
     sourceSheet,
@@ -59,130 +81,413 @@ const ClientDataService = (() => {
     if (!Array.isArray(data)) {
       log("[renderClientDataByStatus] invalid data", data);
 
-      AppUtils.showError("⚠️ Invalid client data.");
+      DataTableModule.hideLoader(CLIENT_DATA_TABLE_ID);
+      DataTableModule.showError(CLIENT_DATA_TABLE_ID);
 
+      AppUtils.showError("⚠️ Invalid client data.");
       return;
     }
 
-    TableModule.renderClientData(data, title);
+    if (!data.length) {
+      DataTableModule.hideLoader(CLIENT_DATA_TABLE_ID);
+      DataTableModule.showEmpty(CLIENT_DATA_TABLE_ID);
+
+      ActivityToday.startRefresh("#table");
+      return;
+    }
+
+    // Render the Activity Today records.
+    ActivityToday.renderClientData(data, title);
   }
 
   function getCacheKey(category) {
     return `cache_${category.replace(/\s+/g, "")}`;
   }
-
-  /*
-   * Load Paid & Owed client data.
-   *
-   * Source:
-   * Paid & Owed Log!O:S
-   */
+  
   async function renderActivePaidOwedClients(
     debug = false,
     reset = false,
-    callback
+    callback,
   ) {
-    const log = (...args) => debug && console.log(...args);
+    const log = (...args) =>
+      debug && console.log("[renderActivePaidOwedClients]", ...args);
 
-    const cacheKey = "paidOwedClients";
-    const tableId = "#active-clients";
-
-    log("[renderActivePaidOwedClients] loading");
-
-    DataTableModule.showLoader(tableId);
+    const tableId = ACTIVE_CLIENTS_TABLE_ID;
 
     try {
       const [sessionId, signature] = await getAuthArgs();
 
-      AppUtils.cachedGScriptCall(
-        cacheKey,
-        "getActiveClientsPaidOwed",
-        [sessionId, signature],
-        (data) => {
-          log("[renderActivePaidOwedClients] callback:", data);
+      if (reset) {
+        forcePaidOwedRefresh = true;
+      }
 
-          if (!Array.isArray(data)) {
-            AppUtils.showError("⚠️ Invalid paid & owed data.");
-            return;
-          }
+      const table = DataTableModule.getInstance(tableId);
 
-          renderPaidOwedTable(data, callback);
-        },
-        debug,
-        reset,
-      );
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
+      const isInitialized = table && $.fn.DataTable.isDataTable($(tableId)[0]);
+
+      if (isInitialized) {
+        log("Refreshing existing DataTable", { reset });
+
+        table.ajax.reload(() => {
+          log("DataTable refresh complete");
+          callback?.();
+        }, false);
+
         return;
       }
 
-      AppUtils.showError(error?.message || "Failed to load paid and owed active clients data.");
+      // Prevent multiple initializations while the first one is pending.
+      if (paidOwedTableInitializing) {
+        log("Initialization already in progress");
+        return;
+      }
+
+      paidOwedTableInitializing = true;
+      paidOwedTableInitialLoad = true;
+
+      log("Initializing DataTable");
+
+      initPaidOwedDataTable(sessionId, signature, debug, () => {
+        paidOwedTableInitializing = false;
+        callback?.();
+      });
+    } catch (error) {
+      paidOwedTableInitializing = false;
+
+      TableModule.hideRegularTableLoader(tableId);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+      if (handleInvalidSessionError(error)) {return;}
+
+      const message = error?.message || "Failed to load active clients.";
+
+      console.error("[ActiveClients] Loading failed:", error);
+
+      TableModule.showRegularTableError(tableId, message);
+      AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
     }
   }
 
-  function renderPaidOwedTable(data, callback) {
-    const tbody = document.querySelector(`${ACTIVE_CLIENTS_TABLE_ID} tbody`);
+  function initPaidOwedDataTable(sessionId, signature, debug = false, callback) {
+    const tableId = ACTIVE_CLIENTS_TABLE_ID;
 
-    if (!tbody) {
-      return;
-    }
-
-    DataTableModule.hideTableOverlay(ACTIVE_CLIENTS_TABLE_ID);
-
-    tbody.classList.add("simple");
-
-    /*
-     * No data.
-     */
-    if (!data.length) {
-      DataTableModule.showEmpty(
-        ACTIVE_CLIENTS_TABLE_ID,
-        "No active clients found.",
-      );
-
-      return;
-    }
-
-    tbody.innerHTML = "";
-
-    data.forEach((row, index) => {
-      tbody.appendChild(createPaidOwedRow(row, index));
-    });
-
-    DataTableModule.init(
-      ACTIVE_CLIENTS_TITLE,
-      ACTIVE_CLIENTS_TABLE_ID,
-      false,
+    const table = DataTableModule.init(
+      "Active Clients",
+      tableId,
+      debug,
       {
-        responsive: false,
-        lengthChange: false,
-        info: false,
-        paging: false,
-        scrollY: "450px",
-        scrollCollapse: true,
+        processing: false,
+        serverSide: false,
+        searching: true,
+        order: [[1, "asc"]],
 
         layout: {
           topStart: null,
           topEnd: null,
-          bottomStart: null,
-          bottomEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        /*
+         * Fetch the complete dataset from Apps Script.
+         * DataTableModule's batch cache wraps this function.
+         */
+        ajax: (_request, done, _settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: "getActiveClientsPaidOwed",
+            args: [context.sessionId, context.signature],
+            staleCheck: true,
+
+            onSuccess: (data) => {
+              if (!Array.isArray(data)) {
+                fail(new Error("Invalid active clients response."));
+                return;
+              }
+
+              const rows = data.map((row, index) => ({
+                ...row,
+                _paidOwedChartIndex: index,
+              }));
+
+              done({
+                recordsTotal: rows.length,
+                recordsFiltered: rows.length,
+                data: rows,
+              });
+            },
+
+            onError: fail,
+          });
+        },
+
+        columns: [
+          {
+            data: null,
+            className: "text-center align-middle",
+            orderable: false,
+            searchable: false,
+            render: (_data, type, _row, meta) => {
+              if (type !== "display") {
+                return "";
+              }
+
+              const pageStart = Number(meta.settings?._iDisplayStart) || 0;
+
+              return Number(meta.row) + pageStart + 1;
+            },
+          },
+          {
+            data: "client",
+            className: "align-middle",
+            render: (value, type) => {
+              if (type !== "display") {
+                return value || "";
+              }
+
+              const safeName = AppUtils.escapeHtml(String(value || "").trim());
+
+              return `
+                <span
+                  class="client-action-name"
+                  role="button"
+                  tabindex="0"
+                  data-client-details
+                  data-client-name="${safeName}"
+                >
+                  ${safeName}
+                </span>
+              `;
+            },
+          },
+          {
+            data: "paidOwedHistory",
+            className: "align-middle datatable--chart-cell",
+            orderable: false,
+            searchable: false,
+            render: (_data, type, row) => {
+              if (type !== "display") {
+                return "";
+              }
+
+              return `
+                <div class="datatable--row-chart">
+                  <canvas
+                    id="clientHoursChart-desktop-${row._paidOwedChartIndex}"
+                    data-chart-index="${row._paidOwedChartIndex}"
+                  ></canvas>
+                </div>
+              `;
+            },
+          },
+          {
+            data: "totalOwed",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: "currentMonthOwed",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: "totalPaid",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: "today",
+            className: "text-center align-middle",
+            render: (value, type) => {
+              const isIdle =
+                String(value || "")
+                  .trim()
+                  .toLowerCase() === "idle";
+
+              if (type !== "display") {
+                return isIdle ? "Idle" : "Online";
+              }
+
+              return isIdle
+                ? '<span class="badge bg-danger">Idle</span>'
+                : '<span class="badge bg-success">Online</span>';
+            },
+          },
+        ],
+
+        batchCache: {
+          enabled: true,
+          expiry: PAID_OWED_CACHE_EXPIRY,
+          backgroundRefresh: true,
+
+          getKey: () => {
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              PAID_OWED_CACHE_PREFIX,
+              [sessionId, signature],
+              {},
+            );
+
+            paidOwedLatestCacheIdentity = cacheIdentity;
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                requestVersion: paidOwedRequestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            context.requestVersion === paidOwedRequestVersion &&
+            context.cacheIdentity === paidOwedLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            if (!forcePaidOwedRefresh) {
+              return false;
+            }
+
+            forcePaidOwedRefresh = false;
+            return true;
+          },
+
+          onCacheMiss: () => {
+            if (!paidOwedTableInitialLoad) {
+              return;
+            }
+
+            TableModule.showRegularTableLoader(
+              tableId,
+              "Loading active clients...",
+            );
+
+            AppUtils.showDataMobileLoader(
+              "Loading active clients...",
+              "#active-clients-mobile",
+            );
+          },
+
+          onCachedData: (response) => {
+            handlePaidOwedData(response.data, false);
+          },
+
+          onFreshData: (response) => {
+            handlePaidOwedData(response.data, true);
+          },
+
+          onError: (error, _context, _request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            TableModule.hideRegularTableLoader(tableId);
+            AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+            if (!handleInvalidSessionError(error)) {
+              const message =
+                error?.message || "Failed to load active clients.";
+
+              console.error(message, error);
+              TableModule.showRegularTableError(tableId, message);
+              AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
         },
       },
+
+      // DataTableModule calls this through initComplete.
       callback,
     );
 
-    /*
-     * Initialize category filter only when the filter exists.
-     */
-    if (document.getElementById("categoryDtFilter")) {
-      TableFilterService.init(
-        "categoryDtFilter",
-        "active-clients",
-        6,
-        "client-status",
-        "all",
-      );
+    if (!table) {
+      paidOwedTableInitializing = false;
+      return;
     }
+
+    /*
+    * Keep the shared DataTableModule drawCallback intact.
+    * Only attach our page-specific chart rendering.
+    */
+    table.off("draw.dt.paidOwed");
+
+    table.on("draw.dt.paidOwed", () => {
+      requestAnimationFrame(drawVisiblePaidOwedCharts);
+    });
+
+    requestAnimationFrame(drawVisiblePaidOwedCharts);
+  }
+
+  function handlePaidOwedData(data, isFresh = false) {
+    if (!Array.isArray(data)) {
+      const message = "Invalid active clients response.";
+
+      TableModule.hideRegularTableLoader(ACTIVE_CLIENTS_TABLE_ID);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+      TableModule.showRegularTableError(ACTIVE_CLIENTS_TABLE_ID, message);
+
+      AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
+
+      return;
+    }
+
+    paidOwedChartData = data.map((row, index) => ({
+      ...row,
+      _paidOwedChartIndex: index,
+    }));
+
+    renderPaidOwedMobileCards(paidOwedChartData);
+
+    TableModule.hideRegularTableLoader(ACTIVE_CLIENTS_TABLE_ID);
+    AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+    paidOwedTableInitialLoad = false;
+
+    bindPaidOwedChartResize();
+
+    initPaidOwedCategoryFilter();
+
+    requestAnimationFrame(drawVisiblePaidOwedCharts);
+  }
+
+  function renderPaidOwedMobileCards(data) {
+    const container = document.getElementById("active-clients-mobile");
+
+    if (!container) {return;}
+
+    destroyPaidOwedCharts();
+
+    container.innerHTML = "";
+
+    if (!data.length) {
+      container.innerHTML = `
+      <div class="text-muted text-center py-4">
+        No active clients found.
+      </div>
+    `;
+
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    data.forEach((row, index) => {
+      fragment.appendChild(createPaidOwedMobileCard(row, index, false));
+    });
+
+    container.appendChild(fragment);
   }
 
   async function renderActiveClients(debug = false, reset = false) {
@@ -388,94 +693,230 @@ const ClientDataService = (() => {
     return item;
   }
 
-  function createPaidOwedRow(row, index) {
+  function createPaidOwedDesktopRow(row, index, showManager = false) {
     const tr = document.createElement("tr");
-
-    const chartCanvasId = `clientHoursChart-${index}`;
 
     const status = String(row?.today || "").trim();
     const isIdle = status.toLowerCase() === "idle";
 
     const statusValue = isIdle ? "Idle" : "Online";
 
-    const safeName = AppUtils.escapeHtml(row?.client ?? "");
+    const safeName = AppUtils.escapeHtml(String(row?.client || "").trim());
+
+    const managerName = showManager
+      ? AppUtils.escapeHtml(String(row?.managerName || "").trim())
+      : "";
+
+    const managerBadge = managerName
+      ? `
+            <span class="badge bg-light text-muted border ms-2 fw-normal">
+                ${managerName}
+            </span>
+        `
+      : "";
 
     const statusHtml = isIdle
-        ? `
-      <span class="badge bg-danger text-center">
-        Idle
-      </span>
-    `
-        : `
-      <span class="badge bg-success text-center">
-        Online
-      </span>
-    `;
+      ? `<span class="badge bg-danger">Idle</span>`
+      : `<span class="badge bg-success">Online</span>`;
+
+    tr.dataset.clientStatus = statusValue.toLowerCase();
 
     tr.innerHTML = `
-      <td class="text-center align-middle">
-        ${index + 1}
-      </td>
+        <td class="text-center align-middle">
+            ${index + 1}
+        </td>
 
-      <td 
-        class="align-middle client-action-name"
-        role="button"
-        tabindex="0"
-        data-client-details
-        data-client-name="${safeName}"
-      >
-        ${safeName}
-      </td>
+        <td
+            class="align-middle client-action-name"
+            role="button"
+            tabindex="0"
+            data-client-details
+            data-client-name="${safeName}"
+        >
+            <span>${safeName}</span>
+            ${managerBadge}
+        </td>
 
-      <td class="align-middle datatable--chart-cell">
-        <div class="datatable--row-chart">
-          <canvas id="${chartCanvasId}"></canvas>
+        <td class="align-middle datatable--chart-cell">
+            <div class="datatable--row-chart">
+                <canvas id="clientHoursChart-desktop-${index}"></canvas>
+            </div>
+        </td>
+
+        <td class="text-center align-middle">
+            ${formatAmount(row?.totalOwed)}
+        </td>
+
+        <td class="text-center align-middle">
+            ${formatAmount(row?.currentMonthOwed)}
+        </td>
+
+        <td class="text-center align-middle">
+            ${formatAmount(row?.totalPaid)}
+        </td>
+
+        <td class="text-center align-middle">
+            ${statusHtml}
+        </td>
+    `;
+
+    return tr;
+  }
+
+  function createPaidOwedMobileCard(row, index, showManager = false) {
+    const card = document.createElement("div");
+
+    const status = String(row?.today || "").trim();
+    const isIdle = status.toLowerCase() === "idle";
+
+    const statusValue = isIdle ? "idle" : "online";
+
+    const safeName = AppUtils.escapeHtml(String(row?.client || "").trim());
+
+    const managerName = showManager
+      ? AppUtils.escapeHtml(String(row?.managerName || "").trim())
+      : "";
+
+    const managerBadge = managerName
+      ? `
+            <span class="badge bg-light text-muted border fw-normal">
+                ${managerName}
+            </span>
+        `
+      : "";
+
+    const statusBadge = isIdle
+      ? `<span class="badge bg-danger">Idle</span>`
+      : `<span class="badge bg-success">Online</span>`;
+
+    card.className = "admin-mobile-client-card";
+    card.dataset.clientStatus = statusValue;
+
+    card.innerHTML = `
+        <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+
+            <div class="min-w-0">
+
+                <div
+                    class="widget-heading client-action-name text-truncate"
+                    role="button"
+                    tabindex="0"
+                    data-client-details
+                    data-client-name="${safeName}"
+                >
+                    ${safeName}
+                </div>
+
+                ${
+                  managerBadge
+                    ? `
+                    <div class="mt-1">
+                        ${managerBadge}
+                    </div>
+                `
+                    : ""
+                }
+
+            </div>
+
+            ${statusBadge}
+
         </div>
-      </td>
 
-      <td class="text-center align-middle">
-        ${formatAmount(row?.totalOwed)}
-      </td>
+        <div class="mb-3">
+            <div class="text-muted fs-8 mb-2">
+                Paid & Owed History
+            </div>
 
-      <td class="text-center align-middle">
-        ${formatAmount(row?.currentMonthOwed)}
-      </td>
+            <div class="datatable--row-chart">
+                <canvas id="clientHoursChart-mobile-${index}"></canvas>
+            </div>
+        </div>
 
-      <td class="text-center align-middle">
-        ${formatAmount(row?.totalPaid)}
-      </td>
+        <div class="admin-mobile-manager-metrics">
 
-    <td
-      class="text-center align-middle"
-      data-search="${statusValue}"
-    >
-      ${statusHtml}
-    </td>
-  `;
+            <div>
+                <div class="text-muted fs-8">Total Owed</div>
+                <div class="font-weight-bold">
+                    ${formatAmount(row?.totalOwed)}
+                </div>
+            </div>
 
-    setTimeout(() => {
-      const canvas = document.getElementById(chartCanvasId);
+            <div>
+                <div class="text-muted fs-8">Current Month Owed</div>
+                <div class="font-weight-bold">
+                    ${formatAmount(row?.currentMonthOwed)}
+                </div>
+            </div>
+
+            <div>
+                <div class="text-muted fs-8">Total Paid</div>
+                <div class="font-weight-bold">
+                    ${formatAmount(row?.totalPaid)}
+                </div>
+            </div>
+
+            <div>
+                <div class="text-muted fs-8">Today</div>
+                <div class="font-weight-bold">
+                    ${statusValue === "idle" ? "Idle" : "Online"}
+                </div>
+            </div>
+
+        </div>
+    `;
+
+    return card;
+  }
+
+  function destroyPaidOwedCharts() {
+    document
+      .querySelectorAll("#active-clients canvas, #active-clients-mobile canvas")
+      .forEach((canvas) => {
+        const chart = Chart.getChart(canvas);
+
+        if (chart) {
+          chart.destroy();
+        }
+      });
+  }
+
+  function drawVisiblePaidOwedCharts() {
+    if (!paidOwedChartData.length) {
+      return;
+    }
+
+    const isDesktop = window.matchMedia("(min-width: 992px)").matches;
+    const layout = isDesktop ? "desktop" : "mobile";
+
+    paidOwedChartData.forEach((row, index) => {
+      const canvas = document.getElementById(
+        `clientHoursChart-${layout}-${index}`,
+      );
+
+      if (!canvas || !canvas.getClientRects().length) {return;}
 
       if (!canvas) {
         return;
       }
 
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        return;
-      }
-
-      // Optional: destroy existing chart on this canvas
       const existing = Chart.getChart(canvas);
+
       if (existing) {
         existing.destroy();
       }
 
+      const ctx = canvas.getContext("2d");
+
+      if (!ctx) {
+        return;
+      }
+
       ChartModule.drawClientPaidOwedHistoryChart(
         ctx,
-        `client_paid_owed_history_${index}`, // unique type/key per row
+        `client_paid_owed_history_${layout}_${index}`,
         row?.paidOwedHistory || [],
-        false, // animated
+        false,
         {
           showLabel: false,
           showTooltip: true,
@@ -485,9 +926,191 @@ const ClientDataService = (() => {
           showGrid: false,
         },
       );
-    }, 0);
+    });
+  }
 
-    return tr;
+  function buildAdminPaidOwedDetailsTable(manager) {
+    const table = document.createElement("table");
+
+    table.className = "table table-hovered w-100 mb-0 gc-table";
+
+    table.innerHTML = `
+    <thead>
+      <tr>
+        <th class="text-center">#</th>
+        <th>Client</th>
+        <th class="text-center">History</th>
+        <th class="text-center">Total Owed</th>
+        <th class="text-center">Current Month Owed</th>
+        <th class="text-center">Total Paid</th>
+        <th class="text-center">Today</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  `;
+
+    const tbody = table.querySelector("tbody");
+
+    (manager.clients || []).forEach((client) => {
+      const index = client._adminChartIndex;
+
+      tbody.appendChild(
+        createPaidOwedDesktopRow(
+          {
+            ...client,
+            managerName: manager.managerName,
+          },
+          index,
+          true,
+        ),
+      );
+    });
+
+    return table;
+  }
+
+  function bindPaidOwedChartResize() {
+    if (paidOwedChartResizeBound) {return;}
+
+    paidOwedChartResizeBound = true;
+
+    let resizeFrame = null;
+
+    window.addEventListener("resize", () => {
+      if (!paidOwedChartData.length) {return;}
+
+      if (resizeFrame) {
+        cancelAnimationFrame(resizeFrame);
+      }
+
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = null;
+
+        drawVisiblePaidOwedCharts();
+      });
+    });
+  }
+
+  function initPaidOwedCategoryFilter() {
+    const dropdownId = "categoryDtFilter";
+    const dataAttribute = "client-status";
+
+    const desktopDropdown = document.getElementById(dropdownId);
+
+    const items = Array.from(
+      document.querySelectorAll(`.dropdown-item[data-${dataAttribute}]`),
+    );
+
+    if (!items.length) {
+      return;
+    }
+
+    if (paidOwedFilterHandler) {
+      document.removeEventListener("click", paidOwedFilterHandler);
+      paidOwedFilterHandler = null;
+    }
+
+    const setSelected = (value) => {
+      const selectedValue = String(value || "all").toLowerCase();
+
+      // Update desktop dropdown label.
+      const toggleBtn = desktopDropdown?.querySelector(
+        '[data-bs-toggle="dropdown"] > span',
+      );
+
+      if (toggleBtn) {
+        const selectedItem = items.find(
+          (item) =>
+            String(item.dataset.clientStatus || "").toLowerCase() ===
+            selectedValue,
+        );
+
+        toggleBtn.textContent = selectedItem?.textContent.trim() || "Show All";
+      }
+
+      // Synchronize selected state across desktop and mobile dropdowns.
+      items.forEach((item) => {
+        const itemValue = String(item.dataset.clientStatus || "").toLowerCase();
+
+        const isSelected = itemValue === selectedValue;
+
+        item.classList.toggle("disabled", isSelected);
+
+        if (isSelected) {
+          item.setAttribute("aria-disabled", "true");
+        } else {
+          item.removeAttribute("aria-disabled");
+        }
+      });
+
+      applyPaidOwedCategoryFilter(selectedValue);
+    };
+
+    paidOwedFilterHandler = (event) => {
+      const target = event.target;
+
+      if (!(target instanceof Element)) {
+        return;
+      }
+
+      const item = target.closest(`.dropdown-item[data-${dataAttribute}]`);
+
+      if (!item || !items.includes(item)) {
+        return;
+      }
+
+      if (
+        item.classList.contains("disabled") ||
+        item.getAttribute("aria-disabled") === "true"
+      ) {
+        return;
+      }
+
+      // Capture the selected value before closing the dropdown.
+      const selectedValue = item.dataset.clientStatus || "all";
+
+      // Remove focus before Bootstrap hides the menu.
+      item.blur();
+
+      setSelected(selectedValue);
+
+      // Close only the dropdown that was actually clicked.
+      const dropdownMenu = item.closest(".dropdown-menu");
+      const dropdown = dropdownMenu?.closest(".dropdown");
+
+      const button = dropdown?.querySelector('[data-bs-toggle="dropdown"]');
+
+      if (button && dropdownMenu?.classList.contains("show")) {
+        button.click();
+      }
+    };
+
+    document.addEventListener("click", paidOwedFilterHandler);
+
+    setSelected("all");
+  }
+
+  function applyPaidOwedCategoryFilter(value = "all") {
+    const selected = String(value || "all").toLowerCase();
+
+    // Filter desktop DataTable using the Today column.
+    const table = DataTableModule.getInstance(ACTIVE_CLIENTS_TABLE_ID);
+
+    if (table) {
+      const search =
+        selected === "all" ? "" : selected === "idle" ? "^Idle$" : "^Online$";
+
+      table.column(6).search(search, true, false).draw();
+    }
+
+    // Filter mobile cards independently.
+    document
+      .querySelectorAll("#active-clients-mobile [data-client-status]")
+      .forEach((card) => {
+        const status = String(card.dataset.clientStatus || "").toLowerCase();
+
+        card.hidden = selected !== "all" && status !== selected;
+      });
   }
 
   function formatAmount(value) {
@@ -497,10 +1120,592 @@ const ClientDataService = (() => {
     });
   }
 
+  // admin
+
+  async function renderAdminActivePaidOwedClients(
+    debug = false,
+    reset = false,
+    callback,
+  ) {
+    const log = (...args) => debug && console.log(...args);
+    const tableId = ACTIVE_CLIENTS_TABLE_ID;
+
+    log("[renderAdminActivePaidOwedClients] loading");
+
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      if (reset) {
+        forceAdminPaidOwedRefresh = true;
+      }
+
+      adminPaidOwedTableInitialLoad = true;
+
+      DataTableModule.destroy(tableId);
+
+      initAdminPaidOwedDataTable(sessionId, signature, debug, () => {
+        adminPaidOwedTableInitialLoad = false;
+        log("[renderAdminActivePaidOwedClients] initialized");
+        callback?.();
+      });
+    } catch (error) {
+      TableModule.hideRegularTableLoader(tableId);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+      if (handleInvalidSessionError(error)) {return;}
+
+      const message = error?.message || "Failed to load admin active clients.";
+
+      TableModule.showRegularTableError(tableId, message);
+      AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
+    }
+  }
+
+  function normalizeAdminPaidOwedManagers(data) {
+    if (!Array.isArray(data) || !data.length) {
+      return [];
+    }
+
+    // Already grouped by manager.
+    if (data.every((item) => Array.isArray(item.clients))) {
+      return data;
+    }
+
+    // Convert the legacy flat client response into manager groups.
+    const managers = new Map();
+
+    data.forEach((client) => {
+      const managerId = client.managerId || "";
+      const managerName = client.managerName || "Unassigned";
+      const key = String(managerId || managerName).trim();
+
+      if (!managers.has(key)) {
+        managers.set(key, {
+          managerId,
+          managerName,
+          clientCount: 0,
+          totalOwed: 0,
+          currentMonthOwed: 0,
+          totalPaid: 0,
+          clients: [],
+        });
+      }
+
+      const manager = managers.get(key);
+
+      manager.clients.push(client);
+      manager.clientCount++;
+
+      manager.totalOwed += Number(client.totalOwed) || 0;
+      manager.currentMonthOwed += Number(client.currentMonthOwed) || 0;
+      manager.totalPaid += Number(client.totalPaid) || 0;
+    });
+
+    return Array.from(managers.values());
+  }
+
+  function initAdminPaidOwedDataTable(
+    sessionId,
+    signature,
+    debug = false,
+    callback,
+  ) {
+    const tableId = ACTIVE_CLIENTS_TABLE_ID;
+
+    const table = DataTableModule.init(
+      "Admin Active Clients",
+      tableId,
+      debug,
+      {
+        processing: false,
+        serverSide: false,
+        searching: true,
+        order: [[1, "asc"]],
+        scrollX: false,
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: null,
+          bottomEnd: null,
+        },
+
+        ajax: (_request, done, _settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: "getAdminActiveClientsPaidOwed",
+            args: [context.sessionId, context.signature],
+            staleCheck: true,
+
+            onSuccess: (data) => {
+              if (!Array.isArray(data)) {
+                fail(new Error("Invalid admin active clients response."));
+                return;
+              }
+
+              const managers = normalizeAdminPaidOwedManagers(data).map(
+                (manager, index) => ({
+                  ...manager,
+                  _adminManagerIndex: index,
+                }),
+              );
+
+              done({
+                recordsTotal: managers.length,
+                recordsFiltered: managers.length,
+                data: managers,
+              });
+            },
+
+            onError: fail,
+          });
+        },
+
+        columns: [
+          {
+            data: null,
+            className: "text-center align-middle",
+            orderable: false,
+            searchable: false,
+            render: (_data, type, _row, meta) => {
+              if (type !== "display") {
+                return "";
+              }
+
+              const pageStart = Number(meta.settings?._iDisplayStart) || 0;
+              return Number(meta.row) + pageStart + 1;
+            },
+          },
+          {
+            data: "managerName",
+            className: "align-middle",
+            render: (value, type, row) => {
+              const name = String(value || "Unassigned").trim();
+
+              if (type !== "display") {
+                return name;
+              }
+
+              const safeName = AppUtils.escapeHtml(name);
+              const safeId = AppUtils.escapeHtml(String(row.managerId || ""));
+
+              return `
+              <div class="fw-semibold">${safeName}</div>
+              ${safeId ? `<small class="text-muted">${safeId}</small>` : ""}
+            `;
+            },
+          },
+          {
+            data: "clientCount",
+            className: "text-center align-middle",
+            render: (value, type, row) => {
+              const count = Number(value ?? row.clients?.length) || 0;
+              return type === "display" ? count.toLocaleString() : count;
+            },
+          },
+          {
+            data: "totalOwed",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: "currentMonthOwed",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: "totalPaid",
+            className: "text-center align-middle",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : Number(value) || 0,
+          },
+          {
+            data: null,
+            className: "text-center align-middle",
+            orderable: false,
+            searchable: false,
+            render: (_data, type) => {
+              if (type !== "display") {
+                return "";
+              }
+
+              return `
+              <button
+                type="button"
+                class="btn btn-sm btn-light"
+                data-admin-client-toggle
+                data-admin-manager-details
+                aria-expanded="false"
+              >
+                <i class="fas fa-chevron-down"></i>  
+              </button>
+            `;
+            },
+          },
+        ],
+
+        batchCache: {
+          enabled: true,
+          expiry: ADMIN_PAID_OWED_CACHE_EXPIRY,
+          backgroundRefresh: true,
+
+          getKey: () => {
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              ADMIN_PAID_OWED_CACHE_PREFIX,
+              [sessionId, signature],
+              {},
+            );
+
+            adminPaidOwedLatestCacheIdentity = cacheIdentity;
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                requestVersion: adminPaidOwedRequestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            context.requestVersion === adminPaidOwedRequestVersion &&
+            context.cacheIdentity === adminPaidOwedLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            if (!forceAdminPaidOwedRefresh) {
+              return false;
+            }
+
+            forceAdminPaidOwedRefresh = false;
+            return true;
+          },
+
+          onCacheMiss: () => {
+            if (!adminPaidOwedTableInitialLoad) {
+              return;
+            }
+
+            TableModule.showRegularTableLoader(
+              tableId,
+              "Loading active clients...",
+            );
+
+            AppUtils.showDataMobileLoader(
+              "Loading active clients...",
+              "#active-clients-mobile",
+            );
+          },
+
+          onCachedData: (response) => {
+            handleAdminPaidOwedData(response.data, false);
+          },
+
+          onFreshData: (response) => {
+            handleAdminPaidOwedData(response.data, true);
+          },
+
+          onError: (error, _context, _request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            TableModule.hideRegularTableLoader(tableId);
+            AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+            if (!handleInvalidSessionError(error)) {
+              const message =
+                error?.message || "Failed to load admin active clients.";
+
+              console.error(message, error);
+              TableModule.showRegularTableError(tableId, message);
+              AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+      },
+      callback,
+    );
+
+    if (!table) {return;}
+
+    table.off("draw.dt.adminPaidOwed");
+
+    table.on("draw.dt.adminPaidOwed", () => {
+      requestAnimationFrame(drawAdminPaidOwedCharts);
+    });
+
+    requestAnimationFrame(drawAdminPaidOwedCharts);
+  }
+
+  function createAdminPaidOwedMobileManagerCard(manager) {
+    const card = document.createElement("div");
+
+    const managerName = AppUtils.escapeHtml(
+      String(manager.managerName || "Unassigned").trim(),
+    );
+
+    const detailsId = `admin-manager-mobile-details-${manager._adminManagerIndex}`;
+
+    const clients = manager.clients || [];
+
+    const details = document.createElement("div");
+    details.id = detailsId;
+    details.className = "admin-manager-mobile-details d-none";
+
+    clients.forEach((client) => {
+      details.appendChild(
+        createPaidOwedMobileCard(
+          {
+            ...client,
+            managerName: manager.managerName,
+          },
+          client._adminChartIndex,
+          true,
+        ),
+      );
+    });
+
+    card.className = "card card-shadow-sm border-0 mb-3";
+
+    card.innerHTML = `
+    <div class="card-body p-3">
+
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+        <div class="min-w-0">
+          <div class="font-weight-bold">${managerName}</div>
+          <small class="text-muted">
+            ${Number(manager.clientCount ?? clients.length) || 0} active clients
+          </small>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-sm btn-light admin-mobile-toggle"
+          data-admin-client-toggle
+          data-admin-mobile-manager-toggle="${detailsId}"
+          aria-expanded="false"
+          title="View clients"
+        >
+          <i class="fas fa-chevron-down"></i>
+        </button>
+      </div>
+
+      <div class="admin-mobile-manager-metrics">
+        <div>
+          <div class="text-muted fs-8">Total Owed</div>
+          <div class="font-weight-bold">${formatAmount(manager.totalOwed)}</div>
+        </div>
+
+        <div>
+          <div class="text-muted fs-8">Current Month Owed</div>
+          <div class="font-weight-bold">${formatAmount(manager.currentMonthOwed)}</div>
+        </div>
+
+        <div>
+          <div class="text-muted fs-8">Total Paid</div>
+          <div class="font-weight-bold">${formatAmount(manager.totalPaid)}</div>
+        </div>
+      </div>
+
+    </div>
+  `;
+
+    card.appendChild(details);
+
+    return card;
+  }
+
+  function renderAdminPaidOwedMobileManagers(managers) {
+    const container = document.querySelector("#active-clients-mobile");
+
+    if (!container) {return;}
+
+    container.innerHTML = "";
+
+    if (!managers.length) {
+      container.innerHTML = `
+      <div class="text-center text-muted py-4">
+        No active clients found.
+      </div>
+    `;
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    managers.forEach((manager) => {
+      fragment.appendChild(createAdminPaidOwedMobileManagerCard(manager));
+    });
+
+    container.appendChild(fragment);
+  }
+
+  function bindAdminPaidOwedDetailsEvents() {
+    const $table = $(ACTIVE_CLIENTS_TABLE_ID);
+
+    $table
+      .off("click.adminPaidOwedDetails", "[data-admin-manager-details]")
+      .on(
+        "click.adminPaidOwedDetails",
+        "[data-admin-manager-details]",
+        function () {
+          const dt = DataTableModule.getInstance(ACTIVE_CLIENTS_TABLE_ID);
+          if (!dt) {return;}
+
+          const $tr = $(this).closest("tr");
+          const row = dt.row($tr);
+          const manager = row.data();
+
+          if (!manager) {return;}
+
+          if (row.child.isShown()) {
+            row.child.hide();
+            $tr.removeClass("shown");
+
+            $(this)
+              .attr("aria-expanded", "false")
+              .html('<i class="fas fa-chevron-down"></i>');
+
+            return;
+          }
+
+          row.child(buildAdminPaidOwedDetailsTable(manager)).show();
+          $tr.addClass("shown");
+
+          $(this)
+            .attr("aria-expanded", "true")
+            .html('<i class="fas fa-chevron-up me-1"></i>');
+
+          requestAnimationFrame(drawAdminPaidOwedCharts);
+        },
+      );
+
+    $(document)
+      .off("click.adminPaidOwedMobile", "[data-admin-mobile-manager-toggle]")
+      .on(
+        "click.adminPaidOwedMobile",
+        "[data-admin-mobile-manager-toggle]",
+        function () {
+          const detailsId = $(this).attr("data-admin-mobile-manager-toggle");
+
+          const details = document.getElementById(detailsId);
+          if (!details) {return;}
+
+          const expanded = $(this).attr("aria-expanded") === "true";
+
+          details.classList.toggle("d-none", expanded);
+
+          $(this)
+            .attr("aria-expanded", String(!expanded))
+            .html(
+              expanded
+                ? '<i class="fas fa-chevron-down"></i>'
+                : '<i class="fas fa-chevron-up"></i>',
+            );
+
+          if (!expanded) {
+            requestAnimationFrame(drawAdminPaidOwedCharts);
+          }
+        },
+      );
+  }
+
+  function drawAdminPaidOwedCharts() {
+    if (!adminPaidOwedChartData.length) {return;}
+
+    const isDesktop = window.matchMedia("(min-width: 992px)").matches;
+    const layout = isDesktop ? "desktop" : "mobile";
+
+    adminPaidOwedChartData.forEach((row) => {
+      const index = row._adminChartIndex;
+
+      const canvas = document.getElementById(
+        `clientHoursChart-${layout}-${index}`,
+      );
+
+      if (!canvas || !canvas.getClientRects().length) {return;}
+
+      const existing = Chart.getChart(canvas);
+
+      if (existing) {
+        existing.destroy();
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {return;}
+
+      ChartModule.drawClientPaidOwedHistoryChart(
+        ctx,
+        `admin_client_paid_owed_history_${layout}_${index}`,
+        row?.paidOwedHistory || [],
+        false,
+        {
+          showLabel: false,
+          showTooltip: true,
+          showLegend: false,
+          showXAxis: false,
+          showYAxis: true,
+          showGrid: false,
+        },
+      );
+    });
+  }
+
+  function handleAdminPaidOwedData(data, isFresh = false) {
+    const managers = normalizeAdminPaidOwedManagers(data);
+
+    let chartIndex = 0;
+
+    managers.forEach((manager, managerIndex) => {
+      manager._adminManagerIndex = managerIndex;
+
+      manager.clients = (manager.clients || []).map((client) => ({
+        ...client,
+        _adminChartIndex: chartIndex++,
+      }));
+    });
+
+    adminPaidOwedChartData = managers.flatMap((manager) => manager.clients);
+
+    renderAdminPaidOwedMobileManagers(managers);
+    bindAdminPaidOwedDetailsEvents();
+
+    TableModule.hideRegularTableLoader(ACTIVE_CLIENTS_TABLE_ID);
+    AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+    adminPaidOwedTableInitialLoad = false;
+
+    if (!managers.length) {
+      TableModule.showRegularTableEmpty(
+        ACTIVE_CLIENTS_TABLE_ID,
+        "No active clients found.",
+      );
+    }
+
+    requestAnimationFrame(drawAdminPaidOwedCharts);
+  }
+
+  function destroy() {
+    $(document).off("click.adminPaidOwed");
+  }
+
   return {
     renderClientDataByStatus,
     renderActivePaidOwedClients,
     renderActiveClients,
+    renderAdminActivePaidOwedClients,
+    destroy
   };
 })();
 

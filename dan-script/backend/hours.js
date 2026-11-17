@@ -2629,6 +2629,16 @@ function getAdminHoursSummary(sessionId, signature) {
     netHoursYield: 0,
   };
 
+  const parseMetric = (value) => {
+    const normalized = String(value ?? "")
+      .replace(/,/g, "")
+      .replace(/[^\d.-]/g, "");
+
+    const number = Number(normalized);
+
+    return Number.isFinite(number) ? number : 0;
+  };
+
   let successfulManagerCount = 0;
   const errors = [];
 
@@ -2643,22 +2653,22 @@ function getAdminHoursSummary(sessionId, signature) {
 
       const values = sheet.getRange("A2:I2").getValues()[0];
 
-      overall.totalHours += toHoursNumber_(values[1]);
-      overall.totalPaid += toHoursNumber_(values[2]);
-      overall.owedHours += toHoursNumber_(values[3]);
-      overall.netHours += toHoursNumber_(values[4]);
+      overall.totalHours += parseMetric(values[1]);
+      overall.totalPaid += parseMetric(values[2]);
+      overall.owedHours += parseMetric(values[3]);
+      overall.netHours += parseMetric(values[4]);
 
       successfulManagerCount++;
     } catch (error) {
       console.error(
-        `[Admin Dashboard] Failed to read ${manager.managerId}: ${error.message}`,
+        `[Admin Dashboard] Failed to read ${manager.managerId}:`,
+        error,
       );
 
       errors.push(manager.managerId);
     }
   });
 
-  // Calculate combined percentages.
   if (overall.totalHours > 0) {
     overall.collectionRate = (overall.totalPaid / overall.totalHours) * 100;
 
@@ -2666,13 +2676,633 @@ function getAdminHoursSummary(sessionId, signature) {
 
     overall.netHoursYield = (overall.netHours / overall.totalHours) * 100;
 
-    overall.lifetimePercent = overall.totalHours > 0 ? 100 : 0;
+    overall.lifetimePercent = 100;
   }
 
   console.log(
     `[Admin Dashboard] Hours summary: ${successfulManagerCount}/${managers.length} managers loaded. Failed: ${errors.length}.`,
   );
 
+  if (errors.length) {
+    console.error("[Admin Dashboard] Failed manager IDs:", errors);
+  }
+
   return overall;
 }
 
+function getAdminTodayChargedHours(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  let todayHours = 0;
+  let yesterdayHours = 0;
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Daily Activities Metrics");
+
+      if (!sheet) {
+        errors.push({
+          managerId: manager.managerId,
+          error: 'Missing "Daily Activities Metrics" sheet',
+        });
+        return;
+      }
+
+      const values = sheet.getRange("R35:R41").getValues();
+
+      todayHours += Number(values[0][0]) || 0;
+      yesterdayHours += Number(values[3][0]) || 0;
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  return {
+    todayHours,
+    yesterdayHours,
+    change: yesterdayHours !== 0 ? todayHours / yesterdayHours - 1 : null,
+    managerCount: managers.length,
+    successfulManagerCount: managers.length - errors.length,
+    errors,
+  };
+}
+
+function getAdminDailyOverviewSummary(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const currentMonth = new Date().getMonth() + 1;
+  const previousMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+
+  const totals = {
+    overall: 0,
+    overallTotalHours: 0,
+    currentMonth: 0,
+    currentMonthAverage: 0,
+    activeClientsToday: 0,
+    activeClientsYesterday: 0,
+    todayHours: 0,
+    yesterdayHours: 0,
+  };
+
+  let hasCurrentMonthAverage = false;
+  let previousMonthHours = 0;
+  let hasPreviousMonth = false;
+
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Daily Activities Metrics");
+
+      if (!sheet) {
+        errors.push({
+          managerId: manager.managerId,
+          managerName: manager.managerName,
+          error: 'Missing "Daily Activities Metrics" sheet',
+        });
+        return;
+      }
+
+      const values = sheet.getRange("R2:R29").getValues();
+
+      totals.overall += Number(values[0][0]) || 0;
+      totals.overallTotalHours += Number(values[3][0]) || 0;
+      totals.currentMonth += Number(values[6][0]) || 0;
+
+      totals.activeClientsToday += Number(values[12][0]) || 0;
+      totals.activeClientsYesterday += Number(values[15][0]) || 0;
+
+      totals.todayHours += Number(values[18][0]) || 0;
+      totals.yesterdayHours += Number(values[21][0]) || 0;
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 2) return;
+
+      const monthlyValues = sheet
+        .getRange(2, 15, lastRow - 1, 3)
+        .getValues()
+        .filter((row) => row[0] !== "");
+
+      const currentMonthRow = monthlyValues.find(
+        (row) => Number(row[0]) === currentMonth,
+      );
+
+      if (currentMonthRow) {
+        totals.currentMonthAverage += Number(currentMonthRow[2]) || 0;
+        hasCurrentMonthAverage = true;
+      }
+
+      const previousMonthRow = monthlyValues.find(
+        (row) => Number(row[0]) === previousMonth,
+      );
+
+      if (previousMonthRow) {
+        previousMonthHours += Number(previousMonthRow[1]) || 0;
+        hasPreviousMonth = true;
+      }
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  const calculateChange = (current, previous) => {
+    return previous !== 0 ? current / previous - 1 : null;
+  };
+
+  return {
+    ...totals,
+
+    currentMonthAverage: hasCurrentMonthAverage
+      ? totals.currentMonthAverage
+      : null,
+
+    hoursVsYesterday: calculateChange(totals.todayHours, totals.yesterdayHours),
+
+    monthVsPreviousMonth:
+      hasPreviousMonth && previousMonthHours !== 0
+        ? calculateChange(totals.currentMonth, previousMonthHours)
+        : null,
+
+    managerCount: managers.length,
+    successfulManagerCount: managers.length - errors.length,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminMonthlyHoursSummary(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
+
+  const previousMonthDate = new Date(currentYear, currentMonth - 1, 1);
+
+  const totals = {
+    currentHours: 0,
+    previousHours: 0,
+    lastYearHours: 0,
+    chargedHours: 0,
+    weeklyTotals: [0, 0, 0, 0, 0],
+  };
+
+  let currentLabel = Utilities.formatDate(
+    now,
+    Session.getScriptTimeZone(),
+    "MMMM yyyy",
+  );
+
+  let previousLabel = "";
+  let lastYearLabel = "";
+
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+
+      const monthlySheet = ss.getSheetByName("Monthly Hours Log");
+      const currentSheet = ss.getSheetByName("Current Month Log");
+
+      if (!monthlySheet) {
+        errors.push({
+          managerId: manager.managerId,
+          managerName: manager.managerName,
+          error: 'Missing "Monthly Hours Log" sheet',
+        });
+        return;
+      }
+
+      const lastColumn = monthlySheet.getLastColumn();
+
+      if (lastColumn >= 13) {
+        const width = lastColumn - 12;
+
+        const headers = monthlySheet.getRange(1, 13, 1, width).getValues()[0];
+
+        const hours = monthlySheet.getRange(2, 13, 1, width).getValues()[0];
+
+        headers.forEach((header, index) => {
+          if (!header) return;
+
+          const date = header instanceof Date ? header : new Date(header);
+
+          if (isNaN(date.getTime())) return;
+
+          const year = date.getFullYear();
+          const month = date.getMonth();
+          const value = Number(hours[index]) || 0;
+
+          if (year === currentYear && month === currentMonth) {
+            totals.currentHours += value;
+
+            currentLabel = Utilities.formatDate(
+              date,
+              Session.getScriptTimeZone(),
+              "MMMM yyyy",
+            );
+          }
+
+          if (
+            year === previousMonthDate.getFullYear() &&
+            month === previousMonthDate.getMonth()
+          ) {
+            totals.previousHours += value;
+
+            previousLabel = Utilities.formatDate(
+              date,
+              Session.getScriptTimeZone(),
+              "MMMM yyyy",
+            );
+          }
+
+          if (year === currentYear - 1 && month === currentMonth) {
+            totals.lastYearHours += value;
+
+            lastYearLabel = Utilities.formatDate(
+              date,
+              Session.getScriptTimeZone(),
+              "MMMM yyyy",
+            );
+          }
+        });
+      }
+
+      if (currentSheet) {
+        const weeklyTotals = currentSheet
+          .getRange("AR2:AV2")
+          .getValues()[0]
+          .map((value) => Number(value) || 0);
+
+        weeklyTotals.forEach((value, index) => {
+          totals.weeklyTotals[index] += value;
+        });
+
+        totals.chargedHours += weeklyTotals.reduce(
+          (sum, value) => sum + value,
+          0,
+        );
+      }
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        error: error.message || String(error),
+      });
+    }
+  });
+
+  const percentageChange = (current, previous) => {
+    if (!previous) return null;
+
+    return ((current - previous) / Math.abs(previous)) * 100;
+  };
+
+  const activeWeeks = totals.weeklyTotals.filter((value) => value > 0).length;
+
+  const chargedRate =
+    totals.currentHours > 0
+      ? (totals.chargedHours / totals.currentHours) * 100
+      : null;
+
+  const averageWeekly = activeWeeks > 0 ? totals.chargedHours / activeWeeks : 0;
+
+  return {
+    currentMonth: {
+      label: currentLabel,
+      hours: totals.currentHours,
+    },
+
+    previousMonth: {
+      label: previousLabel,
+      hours: totals.previousHours,
+    },
+
+    lastYear: {
+      label: lastYearLabel,
+      hours: totals.lastYearHours,
+    },
+
+    previousMonthChange: percentageChange(
+      totals.currentHours,
+      totals.previousHours,
+    ),
+
+    lastYearChange: percentageChange(totals.currentHours, totals.lastYearHours),
+
+    chargedHours: totals.chargedHours,
+    chargedRate,
+    averageWeekly,
+    activeWeeks,
+
+    managerCount: managers.length,
+    successfulManagerCount: managers.length - errors.length,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminYearHoursSummary(sessionId, signature, year) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const targetYear = Number(year);
+  const previousYear = targetYear - 1;
+
+  const current = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    netHours: 0,
+  };
+
+  const previous = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    netHours: 0,
+  };
+
+  let lifetimeHours = 0;
+  let successfulManagerCount = 0;
+  let managersWithCurrentYear = 0;
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Other Analytics");
+
+      if (!sheet) {
+        errors.push({
+          managerId: manager.managerId,
+          error: "Other Analytics sheet not found.",
+        });
+        return;
+      }
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 5) {
+        return;
+      }
+
+      const data = sheet.getRange(5, 1, lastRow - 4, 13).getValues();
+
+      successfulManagerCount++;
+
+      // Include all available yearly hours in the lifetime denominator.
+      data.forEach((row) => {
+        lifetimeHours += Number(row[1]) || 0;
+      });
+
+      const currentRow = data.find((row) => Number(row[0]) === targetYear);
+
+      const previousRow = data.find((row) => Number(row[0]) === previousYear);
+
+      if (currentRow) {
+        managersWithCurrentYear++;
+
+        current.hours += Number(currentRow[1]) || 0;
+        current.paid += Number(currentRow[2]) || 0;
+        current.owed += Number(currentRow[3]) || 0;
+        current.netHours += Number(currentRow[4]) || 0;
+      }
+
+      if (previousRow) {
+        previous.hours += Number(previousRow[1]) || 0;
+        previous.paid += Number(previousRow[2]) || 0;
+        previous.owed += Number(previousRow[3]) || 0;
+        previous.netHours += Number(previousRow[4]) || 0;
+      }
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        error: error.message,
+      });
+    }
+  });
+
+  if (successfulManagerCount === 0 || managersWithCurrentYear === 0) {
+    return null;
+  }
+
+  const getCollectionRate = (metrics) => {
+    const total = metrics.paid + metrics.owed;
+    return total > 0 ? metrics.paid / total : 0;
+  };
+
+  const getDebtRate = (metrics) => {
+    return metrics.hours > 0 ? metrics.owed / metrics.hours : 0;
+  };
+
+  const getYieldRate = (metrics) => {
+    return metrics.hours > 0 ? metrics.netHours / metrics.hours : 0;
+  };
+
+  const getChange = (currentValue, previousValue) => {
+    if (!previousValue) return null;
+
+    return (currentValue - previousValue) / Math.abs(previousValue);
+  };
+
+  const currentCollection = getCollectionRate(current);
+  const previousCollection = getCollectionRate(previous);
+
+  const currentDebt = getDebtRate(current);
+  const previousDebt = getDebtRate(previous);
+
+  const currentYield = getYieldRate(current);
+  const previousYield = getYieldRate(previous);
+
+  return {
+    year: targetYear,
+
+    // Combined current-year metrics
+    hours: current.hours,
+    paid: current.paid,
+    owed: current.owed,
+    netHours: current.netHours,
+
+    lifetime: lifetimeHours > 0 ? current.hours / lifetimeHours : 0,
+
+    collection: currentCollection,
+    debt: currentDebt,
+    yield: currentYield,
+
+    // Combined year-over-year changes
+    hoursYoY: getChange(current.hours, previous.hours),
+    collectionYoY: getChange(currentCollection, previousCollection),
+    debtYoY: getChange(currentDebt, previousDebt),
+    yieldYoY: getChange(currentYield, previousYield),
+
+    managerCount: managers.length,
+    successfulManagerCount,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminGrowthComparisonSummary(
+  sessionId,
+  signature,
+  currentYear,
+  comparisonYear,
+) {
+  requireAdminSession_(sessionId, signature);
+
+  currentYear = Number(currentYear);
+  comparisonYear = Number(comparisonYear);
+
+  if (!currentYear || !comparisonYear) {
+    return null;
+  }
+
+  const managers = getAdminDashboardManagers_();
+
+  const current = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    netHours: 0,
+    monthlyAverage: 0,
+  };
+
+  const previous = {
+    hours: 0,
+    paid: 0,
+    owed: 0,
+    netHours: 0,
+    monthlyAverage: 0,
+  };
+
+  let currentLifetimeHours = 0;
+  let previousLifetimeHours = 0;
+  let currentFound = false;
+  let previousFound = false;
+  let successfulManagerCount = 0;
+
+  const errors = [];
+
+  managers.forEach((manager) => {
+    try {
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Other Analytics");
+
+      if (!sheet || sheet.getLastRow() < 5) {
+        errors.push({
+          managerId: manager.managerId,
+          error: "Yearly analytics data not found.",
+        });
+        return;
+      }
+
+      const data = sheet.getRange(5, 1, sheet.getLastRow() - 4, 14).getValues();
+
+      successfulManagerCount++;
+
+      // Lifetime hours across all available years.
+      const lifetimeHours = data.reduce(
+        (total, row) => total + (Number(row[1]) || 0),
+        0,
+      );
+
+      const currentRow = data.find((row) => Number(row[0]) === currentYear);
+
+      const previousRow = data.find((row) => Number(row[0]) === comparisonYear);
+
+      if (currentRow) {
+        currentFound = true;
+
+        current.hours += Number(currentRow[1]) || 0;
+        current.paid += Number(currentRow[2]) || 0;
+        current.owed += Number(currentRow[3]) || 0;
+        current.netHours += Number(currentRow[4]) || 0;
+        current.monthlyAverage += Number(currentRow[13]) || 0;
+
+        currentLifetimeHours += lifetimeHours;
+      }
+
+      if (previousRow) {
+        previousFound = true;
+
+        previous.hours += Number(previousRow[1]) || 0;
+        previous.paid += Number(previousRow[2]) || 0;
+        previous.owed += Number(previousRow[3]) || 0;
+        previous.netHours += Number(previousRow[4]) || 0;
+        previous.monthlyAverage += Number(previousRow[13]) || 0;
+
+        previousLifetimeHours += lifetimeHours;
+      }
+    } catch (error) {
+      errors.push({
+        managerId: manager.managerId,
+        error: error.message,
+      });
+    }
+  });
+
+  if (!currentFound || !previousFound) {
+    return null;
+  }
+
+  const getCollectionRate = (metrics) => {
+    const total = metrics.paid + metrics.owed;
+
+    return total > 0 ? metrics.paid / total : 0;
+  };
+
+  const getDebtRate = (metrics) => {
+    return metrics.hours > 0 ? metrics.owed / metrics.hours : 0;
+  };
+
+  const getYieldRate = (metrics) => {
+    return metrics.hours > 0 ? metrics.netHours / metrics.hours : 0;
+  };
+
+  return {
+    currentYear,
+    comparisonYear,
+
+    current: {
+      ...current,
+      lifetime:
+        currentLifetimeHours > 0 ? current.hours / currentLifetimeHours : 0,
+      collection: getCollectionRate(current),
+      debt: getDebtRate(current),
+      yield: getYieldRate(current),
+    },
+
+    previous: {
+      ...previous,
+      lifetime:
+        previousLifetimeHours > 0 ? previous.hours / previousLifetimeHours : 0,
+      collection: getCollectionRate(previous),
+      debt: getDebtRate(previous),
+      yield: getYieldRate(previous),
+    },
+
+    managerCount: managers.length,
+    successfulManagerCount,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}

@@ -1061,4 +1061,1096 @@ function applyFormulaToExternalProjectTab_(
   };
 }
 
+/* =========================================================
+   FORMULA CLONE
+   ========================================================= */
+
+function getFormulaCloneSource_(target, sheetName, sessionId, signature) {
+  let spreadsheet;
+
+  if (target === "main") {
+    const templateId = String(
+      PropertiesService.getScriptProperties().getProperty(
+        "MAIN_SHEET_TEMPLATE_ID",
+      ) || "",
+    ).trim();
+
+    if (!templateId) {
+      throw new Error("MAIN_SHEET_TEMPLATE_ID is not configured.");
+    }
+
+    spreadsheet = openSpreadsheetById(templateId);
+  } else if (target === "external-main") {
+    requireCapability(sessionId, signature, "clients.manage");
+    spreadsheet = getExternalSheetTemplate_().spreadsheet;
+  } else {
+    throw new Error("Invalid formula clone target.");
+  }
+
+  const sheet = spreadsheet.getSheetByName(sheetName);
+
+  if (!sheet) {
+    throw new Error(
+      `Source tab "${sheetName}" was not found in the selected template.`,
+    );
+  }
+
+  return { spreadsheet, sheet };
+}
+
+function getFormulaCloneDestinationTargets_(target) {
+  let result;
+
+  if (target === "main") {
+    const managers = getManagers_();
+
+    Logger.log(
+      "[Formula Clone] Main manager count: %s",
+      Array.isArray(managers) ? managers.length : "NOT AN ARRAY",
+    );
+
+    if (!Array.isArray(managers)) {
+      throw new Error("getManagers_() did not return an array.");
+    }
+
+    result = {
+      targets: managers.map((manager) => ({
+        managerId: manager?.managerId || "",
+        spreadsheetId: String(manager?.spreadsheetId || "").trim(),
+        source: "manager-main",
+      })),
+      errors: [],
+    };
+  } else if (target === "external-main") {
+    result = getAllManagerExternalSpreadsheetTargets_();
+  } else {
+    throw new Error("Invalid formula clone target.");
+  }
+
+  Logger.log(
+    "[Formula Clone] Target: %s | Targets: %s | Errors: %s",
+    target,
+    result?.targets?.length ?? "INVALID",
+    result?.errors?.length ?? "INVALID",
+  );
+
+  (result?.targets || []).forEach((item, index) => {
+    Logger.log(
+      "[Formula Clone] Destination %s | Manager: %s | Spreadsheet ID present: %s | Source: %s",
+      index + 1,
+      item.managerId || "Unknown",
+      Boolean(item.spreadsheetId),
+      item.source || "",
+    );
+  });
+
+  return result;
+}
+
+function inspectFormulaCloneDestinations_(
+  target,
+  sheetName,
+  sessionId,
+  signature,
+) {
+  const { targets = [], errors = [] } =
+    getFormulaCloneDestinationTargets_(target);
+
+  if (!Array.isArray(targets) || !targets.length) {
+    throw new Error(
+      `No destination spreadsheets were resolved for target "${target}". ` +
+        "Check manager spreadsheet discovery.",
+    );
+  }
+
+  const eligible = [];
+  const skipped = errors.map((item) => ({
+    managerId: item.managerId || "",
+    spreadsheetId: "",
+    success: false,
+    reason: item.error || "Unable to resolve destination spreadsheet.",
+  }));
+
+  targets.forEach((targetInfo) => {
+    const spreadsheetId = String(
+      targetInfo?.spreadsheetId || "",
+    ).trim();
+
+    if (!spreadsheetId) {
+      skipped.push({
+        managerId: targetInfo?.managerId || "",
+        spreadsheetId: "",
+        success: false,
+        reason: "Destination spreadsheet ID is missing.",
+      });
+      return;
+    }
+
+    try {
+      const ss = openSpreadsheetById(spreadsheetId);
+      const sheet = ss.getSheetByName(sheetName);
+
+      if (!sheet) {
+        skipped.push({
+          managerId: targetInfo.managerId || "",
+          spreadsheetId,
+          spreadsheetName: ss.getName(),
+          success: false,
+          reason: `Destination tab "${sheetName}" does not exist.`,
+        });
+        return;
+      }
+
+      eligible.push({
+        managerId: targetInfo.managerId || "",
+        spreadsheetId,
+        spreadsheetName: ss.getName(),
+        sheetName,
+        sheet,
+        source: targetInfo.source || "",
+      });
+    } catch (error) {
+      skipped.push({
+        managerId: targetInfo.managerId || "",
+        spreadsheetId,
+        success: false,
+        reason: String(error?.message || error).slice(0, 300),
+      });
+    }
+  });
+
+  return { eligible, skipped };
+}
+
+/**
+ * Generates a TXT snapshot of the current destination tabs.
+ * Includes formulas and displayed static values.
+ */
+function buildFormulaCloneBackupTxt_(destinations, target, sheetName) {
+  const lines = [
+    "GCB Formula Clone - Destination Backup",
+    `Target: ${target}`,
+    `Source Tab: ${sheetName}`,
+    `Exported: ${Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone(),
+      "yyyy-MM-dd HH:mm:ss",
+    )}`,
+    "",
+  ];
+
+  destinations.forEach((destination) => {
+    const sheet = destination.sheet;
+    const lastRow = sheet.getLastRow();
+    const lastColumn = sheet.getLastColumn();
+
+    lines.push("==================================================");
+    lines.push(`Manager: ${destination.managerId || "Unknown"}`);
+    lines.push(`Spreadsheet: ${destination.spreadsheetName}`);
+    lines.push(`Spreadsheet ID: ${destination.spreadsheetId}`);
+    lines.push(`Sheet Tab: ${destination.sheetName}`);
+    lines.push("==================================================");
+
+    if (!lastRow || !lastColumn) {
+      lines.push("[No populated cells]");
+      lines.push("");
+      return;
+    }
+
+    const range = sheet.getRange(1, 1, lastRow, lastColumn);
+    const formulas = range.getFormulas();
+    const values = range.getDisplayValues();
+
+    for (let row = 0; row < lastRow; row++) {
+      for (let column = 0; column < lastColumn; column++) {
+        const formula = formulas[row][column];
+        const value = values[row][column];
+
+        const cell = `${columnToLetter_(column + 1)}${row + 1}`;
+
+        if (formula) {
+          lines.push(`${cell}: ${formula}`);
+        } else if (value !== "") {
+          const safeValue = value
+            .replace(/\r?\n/g, "\\n")
+            .replace(/\r/g, "\\r");
+
+          lines.push(`${cell} = **${safeValue}**`);
+        }
+      }
+    }
+
+    lines.push("");
+  });
+
+  return lines.join("\n");
+}
+
+function previewFormulaClone(
+  sessionId,
+  signature,
+  target,
+  sheetName,
+  cloneMode,
+) {
+  requireRole(sessionId, signature, "admin");
+
+  const validatedTarget = String(target || "").trim();
+  const validatedSheetName = String(sheetName || "").trim();
+  const validatedMode = String(cloneMode || "").trim();
+
+  if (!["main", "external-main"].includes(validatedTarget)) {
+    throw new Error("Invalid formula clone target.");
+  }
+
+  if (!validatedSheetName || validatedSheetName.length > 100) {
+    throw new Error("Please select a valid source sheet tab.");
+  }
+
+  if (!["full", "formulas", "formatting"].includes(validatedMode)) {
+    throw new Error("Invalid formula clone mode.");
+  }
+
+  const { sheet: sourceSheet } = getFormulaCloneSource_(
+    validatedTarget,
+    validatedSheetName,
+    sessionId,
+    signature,
+  );
+
+  const { eligible, skipped } = inspectFormulaCloneDestinations_(
+    validatedTarget,
+    validatedSheetName,
+    sessionId,
+    signature,
+  );
+
+  if (!eligible.length) {
+    throw new Error(
+      "No matching destination tabs were found. No changes were made.",
+    );
+  }
+
+  const date = Utilities.formatDate(
+    new Date(),
+    Session.getScriptTimeZone(),
+    "yyyy-MM-dd",
+  );
+
+  const safeSheetName = validatedSheetName
+    .replace(/[\\/:*?"<>|]/g, "-")
+    .replace(/\s+/g, "-");
+
+  return {
+    success: true,
+    target: validatedTarget,
+    sheetName: validatedSheetName,
+    cloneMode: validatedMode,
+    sourceRows: sourceSheet.getMaxRows(),
+    sourceColumns: sourceSheet.getMaxColumns(),
+    eligibleCount: eligible.length,
+    skippedCount: skipped.length,
+    destinations: eligible.map((item) => ({
+      managerId: item.managerId,
+      spreadsheetName: item.spreadsheetName,
+      spreadsheetId: item.spreadsheetId,
+      sheetName: item.sheetName,
+      status: "Ready",
+    })),
+    skipped,
+    backupFileName:
+      `Formula-Clone-Backup-${safeSheetName}-${date}.txt`,
+  };
+}
+
+/**
+ * Creates a recoverable Drive copy of the destination spreadsheet.
+ * The backup is created before any destination is modified.
+ *
+ * This copies the entire spreadsheet, not just the selected tab.
+ */
+function createFormulaCloneDriveBackup_(destinationSheet, backupFolder) {
+  const sourceSS = destinationSheet.getParent();
+  const sourceFile = DriveApp.getFileById(sourceSS.getId());
+
+  const backupName =
+    `${sourceSS.getName()} - ${destinationSheet.getName()} - Backup - ${Date.now()}`;
+
+  try {
+    const backupFile = sourceFile.makeCopy(
+      backupName,
+      backupFolder,
+    );
+
+    return {
+      id: backupFile.getId(),
+      name: backupFile.getName(),
+      url: backupFile.getUrl(),
+    };
+  } catch (error) {
+    throw new Error(
+      `Could not back up "${destinationSheet.getName()}": ${error.message}`,
+    );
+  }
+}
+
+/**
+ * Copies row heights and column widths.
+ * Reads source metadata once and writes dimensions in one batch.
+ */
+function copyFormulaCloneDimensions_(
+  sourceSheet,
+  destinationSheet,
+  spreadsheetId,
+  rows,
+  columns,
+) {
+  const sourceSS = sourceSheet.getParent();
+
+  const metadata = Sheets.Spreadsheets.get(
+    sourceSS.getId(),
+    {
+      ranges: [`'${sourceSheet.getName().replace(/'/g, "''")}'`],
+      includeGridData: true,
+      fields: "sheets(data(rowMetadata(pixelSize),columnMetadata(pixelSize)))",
+    },
+  );
+
+  const gridData = metadata.sheets?.[0]?.data?.[0];
+
+  if (!gridData) {
+    throw new Error(
+      `Could not read dimension metadata for "${sourceSheet.getName()}".`,
+    );
+  }
+
+  const destinationSheetId = destinationSheet.getSheetId();
+  const requests = [];
+
+  function addDimensionRequests(metadataItems, dimension, count) {
+    let start = 0;
+    let previousSize = metadataItems[0]?.pixelSize;
+
+    for (let index = 1; index <= count; index++) {
+      const size =
+        index < count
+          ? metadataItems[index]?.pixelSize
+          : null;
+
+      if (size !== previousSize) {
+        if (Number.isFinite(previousSize)) {
+          requests.push({
+            updateDimensionProperties: {
+              range: {
+                sheetId: destinationSheetId,
+                dimension,
+                startIndex: start,
+                endIndex: index,
+              },
+              properties: {
+                pixelSize: previousSize,
+              },
+              fields: "pixelSize",
+            },
+          });
+        }
+
+        start = index;
+        previousSize = size;
+      }
+    }
+  }
+
+  addDimensionRequests(
+    gridData.columnMetadata || [],
+    "COLUMNS",
+    columns,
+  );
+
+  addDimensionRequests(
+    gridData.rowMetadata || [],
+    "ROWS",
+    rows,
+  );
+
+  if (requests.length) {
+    Sheets.Spreadsheets.batchUpdate(
+      { requests },
+      spreadsheetId,
+    );
+  }
+
+  return {
+    dimensionRequests: requests.length,
+    rows,
+    columns,
+  };
+}
+
+function createFormulaCloneTxtBackup_(backupFolder, fileName, content) {
+  const file = backupFolder.createFile(
+    fileName,
+    content || "No populated cells found in the destination sheets.",
+    MimeType.PLAIN_TEXT,
+  );
+
+  return {
+    id: file.getId(),
+    name: file.getName(),
+    url: file.getUrl(),
+  };
+}
+
+function ensureFormulaCloneGrid_(sheet, requiredRows, requiredColumns) {
+  const currentRows = sheet.getMaxRows();
+  const currentColumns = sheet.getMaxColumns();
+
+  if (currentRows < requiredRows) {
+    sheet.insertRowsAfter(
+      currentRows,
+      requiredRows - currentRows,
+    );
+  }
+
+  if (currentColumns < requiredColumns) {
+    sheet.insertColumnsAfter(
+      currentColumns,
+      requiredColumns - currentColumns,
+    );
+  }
+}
+
+/**
+ * Applies source formulas using one Sheets API batchUpdate.
+ * Static destination values and formatting remain untouched.
+ */
+function applyFormulaCloneFormulas_(sourceSheet, destinationSheet) {
+  const lastRow = sourceSheet.getLastRow();
+  const lastColumn = sourceSheet.getLastColumn();
+
+  if (!lastRow || !lastColumn) {
+    return 0;
+  }
+
+  ensureFormulaCloneGrid_(
+    destinationSheet,
+    lastRow,
+    lastColumn,
+  );
+
+  const formulas = sourceSheet
+    .getRange(1, 1, lastRow, lastColumn)
+    .getFormulas();
+
+  const spreadsheetId = destinationSheet.getParent().getId();
+  const sheetId = destinationSheet.getSheetId();
+
+  const requests = [];
+  let formulasApplied = 0;
+
+  for (let row = 0; row < lastRow; row++) {
+    let column = 0;
+
+    while (column < lastColumn) {
+      if (!formulas[row][column]) {
+        column++;
+        continue;
+      }
+
+      const startColumn = column;
+      const cells = [];
+
+      while (
+        column < lastColumn &&
+        formulas[row][column]
+      ) {
+        cells.push({
+          userEnteredValue: {
+            formulaValue: formulas[row][column],
+          },
+        });
+
+        formulasApplied++;
+        column++;
+      }
+
+      requests.push({
+        updateCells: {
+          start: {
+            sheetId,
+            rowIndex: row,
+            columnIndex: startColumn,
+          },
+          rows: [
+            {
+              values: cells,
+            },
+          ],
+          fields: "userEnteredValue",
+        },
+      });
+    }
+  }
+
+  if (requests.length) {
+    Sheets.Spreadsheets.batchUpdate(
+      { requests },
+      spreadsheetId,
+    );
+  }
+
+  return formulasApplied;
+}
+
+
+/**
+ * Copies cell formatting, merged cells, conditional formatting,
+ * row/column dimensions and frozen panes without replacing cell contents.
+ */
+function applyFormulaCloneFormatting_(
+  sourceSheet,
+  destinationSheet,
+  destinationSpreadsheet,
+) {
+  const temporarySheet = sourceSheet.copyTo(destinationSpreadsheet);
+
+  try {
+    temporarySheet.setName(
+      `__GCB_FORMAT_${Utilities.getUuid().slice(0, 12)}`,
+    );
+
+    const rows = temporarySheet.getMaxRows();
+    const columns = temporarySheet.getMaxColumns();
+
+    ensureFormulaCloneGrid_(destinationSheet, rows, columns);
+
+    const destinationRange = destinationSheet.getRange(
+      1,
+      1,
+      rows,
+      columns,
+    );
+
+    // Remove old merges in the destination range.
+    destinationRange.breakApart();
+
+    // Copy cell formatting without replacing values or formulas.
+    temporarySheet
+      .getRange(1, 1, rows, columns)
+      .copyFormatToRange(destinationSheet, 1, columns, 1, rows);
+
+    // Recreate merged cells.
+    temporarySheet.getMergedRanges().forEach((range) => {
+      destinationSheet
+        .getRange(range.getA1Notation())
+        .merge();
+    });
+
+    // Copy conditional formatting rules.
+    const conditionalRules = temporarySheet
+      .getConditionalFormatRules()
+      .map((rule) => {
+        const destinationRanges = rule.getRanges().map((range) =>
+          destinationSheet.getRange(range.getA1Notation()),
+        );
+
+        return rule.copy().setRanges(destinationRanges).build();
+      });
+
+    destinationSheet.setConditionalFormatRules(conditionalRules);
+
+    const dimensionDetails = copyFormulaCloneDimensions_(
+      temporarySheet,
+      destinationSheet,
+      destinationSpreadsheet.getId(),
+      rows,
+      columns,
+    );
+
+    destinationSheet.setFrozenRows(temporarySheet.getFrozenRows());
+    destinationSheet.setFrozenColumns(temporarySheet.getFrozenColumns());
+
+    return {
+      rows,
+      columns,
+      conditionalRules: conditionalRules.length,
+      mergedRanges: temporarySheet.getMergedRanges().length,
+      ...dimensionDetails,
+    };
+  } finally {
+    destinationSpreadsheet.deleteSheet(temporarySheet);
+  }
+}
+
+/**
+ * Full copy: clears the existing destination tab and copies
+ * the source tab's cell contents and formatting into it.
+ *
+ * The destination sheet itself is never deleted.
+ */
+function applyFormulaCloneFull_(
+  sourceSheet,
+  destinationSheet,
+  destinationSpreadsheet,
+) {
+  const temporarySheet = sourceSheet.copyTo(
+    destinationSpreadsheet,
+  );
+
+  try {
+    temporarySheet.setName(`__GCB_CLONE_${Utilities.getUuid().slice(0, 12)}`);
+
+    const rows = temporarySheet.getMaxRows();
+    const columns = temporarySheet.getMaxColumns();
+
+    ensureFormulaCloneGrid_(destinationSheet, rows, columns);
+
+    // Remove existing merges before replacing the tab contents.
+    destinationSheet
+      .getRange(
+        1,
+        1,
+        destinationSheet.getMaxRows(),
+        destinationSheet.getMaxColumns(),
+      )
+      .breakApart();
+
+    destinationSheet.clear();
+    destinationSheet.clearConditionalFormatRules();
+
+    destinationSheet.getBandings().forEach((banding) => {
+      banding.remove();
+    });
+
+    const filter = destinationSheet.getFilter();
+
+    if (filter) {
+      filter.remove();
+    }
+
+    temporarySheet
+      .getRange(1, 1, rows, columns)
+      .copyTo(destinationSheet.getRange(1, 1));
+
+    // Reapply the original template formulas exactly.
+    // This avoids retaining references to the temporary copied tab.
+    applyFormulaCloneFormulas_(sourceSheet, destinationSheet);
+
+    const dimensionDetails = copyFormulaCloneDimensions_(
+      temporarySheet,
+      destinationSheet,
+      destinationSpreadsheet.getId(),
+      rows,
+      columns,
+    );
+
+    // Copy selected sheet-level layout settings.
+    destinationSheet.setFrozenRows(temporarySheet.getFrozenRows());
+
+    destinationSheet.setFrozenColumns(temporarySheet.getFrozenColumns());
+
+    destinationSheet.setHiddenGridlines(temporarySheet.hasHiddenGridlines());
+
+    destinationSheet.setRightToLeft(temporarySheet.isRightToLeft());
+
+    // Rebuild conditional formatting rules for the destination tab.
+    const conditionalRules = temporarySheet
+      .getConditionalFormatRules()
+      .map((rule) => {
+        const destinationRanges = rule
+          .getRanges()
+          .map((range) => destinationSheet.getRange(range.getA1Notation()));
+
+        return rule.copy().setRanges(destinationRanges).build();
+      });
+
+    destinationSheet.setConditionalFormatRules(conditionalRules);
+
+    return {
+      rows,
+      columns,
+      ...dimensionDetails,
+    };
+  } finally {
+    // Always remove the temporary source copy.
+    destinationSpreadsheet.deleteSheet(temporarySheet);
+  }
+}
+
+/**
+ * Main deployment endpoint.
+ */
+function executeFormulaClone(
+  sessionId,
+  signature,
+  target,
+  sheetName,
+  cloneMode,
+  backupConfirmed,
+) {
+  requireRole(sessionId, signature, "admin");
+
+  if (backupConfirmed !== true) {
+    throw new Error(
+      "Please review and confirm the Drive backup before proceeding.",
+    );
+  }
+
+  const validatedTarget = String(target || "").trim();
+  const validatedSheetName = String(sheetName || "").trim();
+  const validatedMode = String(cloneMode || "").trim();
+
+  if (!["main", "external-main"].includes(validatedTarget)) {
+    throw new Error("Invalid formula clone target.");
+  }
+
+  if (!validatedSheetName || validatedSheetName.length > 100) {
+    throw new Error("Invalid source sheet tab.");
+  }
+
+  if (!["full", "formulas", "formatting"].includes(validatedMode)) {
+    throw new Error("Invalid formula clone mode.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(10000)) {
+    throw new Error(
+      "Another deployment is currently running. Please try again shortly.",
+    );
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    const folderId = String(
+      properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
+    ).trim();
+
+    if (!folderId) {
+      throw new Error("FORMULA_CLONE_BACKUP_FOLDER_ID is not configured.");
+    }
+
+    const backupFolder = DriveApp.getFolderById(folderId);
+
+    const date = Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone(),
+      "yyyy-MM-dd",
+    );
+
+    const dateFolderIterator = backupFolder.getFoldersByName(date);
+
+    const dateFolder = dateFolderIterator.hasNext()
+      ? dateFolderIterator.next()
+      : backupFolder.createFolder(date);
+
+    const { sheet: sourceSheet } = getFormulaCloneSource_(
+      validatedTarget,
+      validatedSheetName,
+      sessionId,
+      signature,
+    );
+
+    const { eligible, skipped } = inspectFormulaCloneDestinations_(
+      validatedTarget,
+      validatedSheetName,
+      sessionId,
+      signature,
+    );
+
+    if (!eligible.length) {
+      throw new Error("No eligible destination tabs were found.");
+    }
+
+    const spreadsheetBackups = [];
+
+    // 1. Back up every eligible destination tab first.
+    for (const item of eligible) {
+      const backup = createFormulaCloneDriveBackup_(item.sheet, dateFolder);
+
+      spreadsheetBackups.push({
+        spreadsheetName: item.spreadsheetName,
+        sheetName: item.sheetName,
+        ...backup,
+      });
+    }
+
+    // 2. Create the TXT audit backup in the same date folder.
+    // Use your existing helper to collect formulas and static displayed values.
+    const txtContent = buildFormulaCloneBackupTxt_(
+      eligible,
+      validatedTarget,
+      validatedSheetName,
+    );
+
+    const txtBackup = createFormulaCloneTxtBackup_(
+      dateFolder,
+      `Formula Clone - ${target} - ${sheetName} - ${Date.now()}.txt`,
+      txtContent,
+    );
+
+    // 3. Only after all backups succeed, proceed with the clone operations.
+
+    // -------------------------------------------------------
+    // APPLY CLONE
+    // Every eligible destination now has a Drive backup.
+    // -------------------------------------------------------
+
+    let updated = 0;
+    let failed = 0;
+
+    const results = [];
+
+    eligible.forEach((destination) => {
+      try {
+        const destinationSheet = destination.sheet;
+        
+        if (!destinationSheet) {
+          throw new Error(
+            `Destination tab "${validatedSheetName}" was not found.`,
+          );
+        }
+        
+        const ss = destinationSheet.getParent();
+
+        let details = {};
+
+        if (validatedMode === "full") {
+          details = applyFormulaCloneFull_(sourceSheet, destinationSheet, ss);
+        } else if (validatedMode === "formulas") {
+          details.formulasApplied = applyFormulaCloneFormulas_(
+            sourceSheet,
+            destinationSheet,
+          );
+        } else if (validatedMode === "formatting") {
+          details = applyFormulaCloneFormatting_(
+            sourceSheet,
+            destinationSheet,
+            ss,
+          );
+        }
+
+        updated++;
+
+        results.push({
+          managerId: destination.managerId,
+          spreadsheetId: destination.spreadsheetId,
+          spreadsheetName: destination.spreadsheetName,
+          sheetName: destination.sheetName,
+          success: true,
+          details,
+        });
+      } catch (error) {
+        failed++;
+
+        results.push({
+          managerId: destination.managerId,
+          spreadsheetId: destination.spreadsheetId,
+          spreadsheetName: destination.spreadsheetName,
+          sheetName: destination.sheetName,
+          success: false,
+          error: String(error?.message || error).slice(0, 300),
+        });
+
+        console.warn(
+          `[Formula Clone] Failed for ${destination.managerId} → ` +
+            `${destination.sheetName}:`,
+          error,
+        );
+      }
+    });
+
+    logResponse(
+      `Formula clone completed. Target: ${validatedTarget}, ` +
+        `Tab: ${validatedSheetName}, Mode: ${validatedMode}, ` +
+        `Updated: ${updated}, Failed: ${failed}.`,
+    );
+
+    return {
+      success: failed === 0,
+      target: validatedTarget,
+      sheetName: validatedSheetName,
+      cloneMode: validatedMode,
+      updated,
+      failed,
+      skipped,
+      backups: spreadsheetBackups,
+      txtBackup,
+      results,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getFormulaExportSheetOptions(sessionId, signature, target) {
+  requireRole(sessionId, signature, "admin");
+
+  const validatedTarget = String(target || "").trim();
+
+  let spreadsheet;
+
+  if (validatedTarget === "main") {
+    const templateId = String(
+      PropertiesService.getScriptProperties().getProperty(
+        "MAIN_SHEET_TEMPLATE_ID",
+      ) || "",
+    ).trim();
+
+    if (!templateId) {
+      throw new Error("MAIN_SHEET_TEMPLATE_ID is not configured.");
+    }
+
+    spreadsheet = openSpreadsheetById(templateId);
+  } else if (validatedTarget === "external") {
+    requireCapability(sessionId, signature, "clients.manage");
+
+    spreadsheet = getExternalSheetTemplate_().spreadsheet;
+  } else {
+    throw new Error("Invalid spreadsheet type.");
+  }
+
+  return {
+    success: true,
+    sheets: spreadsheet.getSheets().map((sheet) => sheet.getName()),
+  };
+}
+
+function exportFormulaList(sessionId, signature, target, sheetName, exportMode) {
+  requireRole(sessionId, signature, "admin");
+
+  const validatedTarget = String(target || "").trim();
+  const validatedSheetName = String(sheetName || "").trim();
+
+  if (!validatedSheetName || validatedSheetName.length > 100) {
+    throw new Error("Please select a valid sheet tab.");
+  }
+
+  const validatedExportMode = String(exportMode || "").trim();
+
+  if (
+    validatedExportMode !== "formulas_headers_only" &&
+    validatedExportMode !== "formulas_all_values"
+  ) {
+    throw new Error("Please select a valid export contents option.");
+  }
+
+  let spreadsheet;
+  let typeLabel;
+
+  if (validatedTarget === "main") {
+    const templateId = String(
+      PropertiesService.getScriptProperties().getProperty(
+        "MAIN_SHEET_TEMPLATE_ID",
+      ) || "",
+    ).trim();
+
+    if (!templateId) {
+      throw new Error("MAIN_SHEET_TEMPLATE_ID is not configured.");
+    }
+
+    spreadsheet = openSpreadsheetById(templateId);
+    typeLabel = "Main Sheet";
+  } else if (validatedTarget === "external") {
+    requireCapability(sessionId, signature, "clients.manage");
+
+    const template = getExternalSheetTemplate_();
+    spreadsheet = template.spreadsheet;
+    typeLabel = "External Client Sheet";
+  } else {
+    throw new Error("Invalid spreadsheet type.");
+  }
+
+  const sheet = spreadsheet.getSheetByName(validatedSheetName);
+
+  if (!sheet) {
+    throw new Error(
+      `Sheet tab "${validatedSheetName}" was not found in the selected template.`,
+    );
+  }
+
+  const lastRow = sheet.getLastRow();
+  const lastColumn = sheet.getLastColumn();
+
+  if (!lastRow || !lastColumn) {
+    throw new Error(
+      "The selected sheet does not contain any values or formulas.",
+    );
+  }
+
+  const range = sheet.getRange(1, 1, lastRow, lastColumn);
+  const formulas = range.getFormulas();
+  const displayValues = range.getDisplayValues();
+
+  const includeAllStaticValues = validatedExportMode === "formulas_all_values";
+
+  const lines = [];
+
+  for (let row = 0; row < lastRow; row++) {
+    for (let column = 0; column < lastColumn; column++) {
+      const formula = formulas[row][column];
+      const displayValue = displayValues[row][column];
+      const cell = `${columnToLetter_(column + 1)}${row + 1}`;
+
+      if (formula) {
+        lines.push(`${cell}: ${formula}`);
+        continue;
+      }
+
+      const isHeaderRow = row === 0;
+
+      if (includeAllStaticValues || isHeaderRow) {
+        if (displayValue !== "") {
+          lines.push(`${cell} = **${displayValue}**`);
+        }
+      }
+    }
+  }
+
+  if (!lines.length) {
+    throw new Error("No values or formulas were found in the selected sheet.");
+  }
+
+  const date = Utilities.formatDate(
+    new Date(),
+    Session.getScriptTimeZone(),
+    "yyyy-MM-dd",
+  );
+
+  const safeSheetName = validatedSheetName
+    .replace(/[\\/:*?"<>|]/g, "-")
+    .replace(/\s+/g, "-");
+
+  const fileName = `Formula-List-${validatedTarget}-${safeSheetName}-${date}.txt`;
+
+  const content = [
+    `Formula List`,
+    `Spreadsheet: ${typeLabel}`,
+    `Sheet Tab: ${validatedSheetName}`,
+    `Exported: ${date}`,
+    "",
+    ...lines,
+  ].join("\n");
+
+  return {
+    success: true,
+    fileName,
+    content,
+    sheetName: validatedSheetName,
+    totalEntries: lines.length,
+  };
+}
+
+function columnToLetter_(column) {
+  let result = "";
+
+  while (column > 0) {
+    const remainder = (column - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    column = Math.floor((column - 1) / 26);
+  }
+
+  return result;
+}
 

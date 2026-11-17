@@ -1,752 +1,753 @@
-<div class="row" id="hours-summary">
+<div id="homepage">
 
-  <!-- TOTAL HOURS -->
-  <div class="col-md-6 col-xl-3 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body d-flex justify-content-between align-items-center">
+    <!-- =====================================================
+         1. PERFORMANCE OVERVIEW
+    ====================================================== -->
 
+    <div class="d-flex align-items-center justify-content-between flex-wrap mb-3">
         <div>
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Total Hours
-          </div>
-
-          <div class="h3 mb-0 font-weight-bold text-dark">
-            <span data-metric="total-hours">0.0</span>
-            <span class="font-size-sm font-weight-normal text-secondary">
-              hrs
-            </span>
-          </div>
-        </div>
-
-        <div class="text-right">
-          <div
-            data-metric="lifetime"
-            class="text-primary font-weight-bold h4 mb-0 px-2 py-1 rounded bg-primary-light"
-          >
-            0%
-          </div>
-
-          <div class="text-muted font-size-xs opacity-7">
-            of lifetime vol
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  <!-- COLLECTION RATE -->
-  <div class="col-md-6 col-xl-3 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body d-flex justify-content-between align-items-center">
-
-        <div>
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Collection Rate
-          </div>
-
-          <div class="h3 mb-0 font-weight-bold text-dark">
-            <span data-metric="paid-hours">0.0</span>
-            <span class="font-size-sm font-weight-normal text-secondary">
-              paid
-            </span>
-          </div>
-        </div>
-
-        <div class="text-right">
-          <div
-            data-metric="collection"
-            class="font-weight-bold h4 mb-0 px-2 py-1 rounded"
-          >
-            0%
-          </div>
-
-          <div class="text-muted font-size-xs opacity-7 mt-1">
-            clearance rate
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  <!-- DEBT EXPOSURE -->
-  <div class="col-md-6 col-xl-3 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body d-flex justify-content-between align-items-center">
-
-        <div>
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Debt Exposure
-          </div>
-
-          <div class="h3 mb-0 font-weight-bold text-dark">
-            <span data-metric="owed-hours">0.0</span>
-            <span class="font-size-sm font-weight-normal text-secondary">
-              owed
-            </span>
-          </div>
-        </div>
-
-        <div class="text-right">
-          <div
-            data-metric="debt"
-            class="font-weight-bold h4 mb-0 px-2 py-1 rounded"
-          >
-            0%
-          </div>
-
-          <div class="text-muted font-size-xs opacity-7 mt-1">
-            invoice weight
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  <!-- NET HOURS YIELD -->
-  <div class="col-md-6 col-xl-3 mb-4">
-    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-      <div class="card-body d-flex justify-content-between align-items-center">
-
-        <div>
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Net Hours Yield
-          </div>
-
-          <div
-            data-metric="net-hours"
-            class="h3 mb-0 font-weight-bold"
-          >
-            0.0
-          </div>
-        </div>
-
-        <div class="text-right">
-          <div
-            data-metric="yield"
-            class="font-weight-bold h4 mb-0 px-2 py-1 rounded"
-          >
-            0%
-          </div>
-
-          <div class="text-muted font-size-xs opacity-7 mt-1">
-            net yield
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-</div>
-
-<div class="row">
-    <div class="col-md-12 col-lg-9">
-        <div class="mb-3 card skeleton-target">
-            <div class="card-header-tab card-header">
-                <div class="card-header-title">
-                    Monthly Overview
-                </div>
-                <ul class="nav">
-                    <li class="nav-item"><a class="active nav-link" data-bs-toggle="tab" data-bs-target="#tab-monthly-curr-year">Current</a></li>
-                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-monthly-prev-year">Previous</a></li>
-                </ul>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">WORKSPACE</span>
+                <span data-required-role="admin">ADMINISTRATION</span>
             </div>
-            <div class="tab-content">
-                <div class="tab-pane fade active show" id="tab-monthly-curr-year">
-                    <div class="position-absolute pt-1 pt-md-2 pe-1 pe-md-2 end-0 z-1">
 
-                        <div class="admin-chart-filters d-flex align-items-stretch gap-2 ml-md-auto me-2 mt-2" data-admin-chart="monthly" data-required-role="admin" data-admin-chart-filters="">
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="manager">
+                Dashboard
+            </h4>
 
-                            <select class="custom-select js-select2 select2-sm admin-chart-mode">
-                                <option value="overall">Overall</option>
-                                <option value="manager">Individual Manager</option>
-                                <option value="comparison">Compare Managers</option>
-                            </select>
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading" data-required-role="admin">
+                Executive Dashboard
+            </h4>
 
-                            <select class="custom-select js-select2 select2-sm admin-chart-manager d-none">
-                                <option value="">Select Manager</option>
-                            </select>
-
-                        </div>
-
-                    </div>
-                    <div class="widget-chart p-3">
-                        <div class="chart-loading-container">
-
-                            <div
-                                id="chart-monthly-loading"
-                                class="chart-loading-overlay d-none"
-                            >
-                                <div class="chart-loading-content">
-
-                                    <div class="chart-loading-spinner"></div>
-
-                                    <div class="chart-loading-text">
-                                        Updating chart...
-                                    </div>
-
-                                </div>
-                            </div>
-
-                            <div
-                                id="chart-monthly"
-                                style="height:440px;"
-                            >
-                                <div class="bar-loader">
-                                    <span></span>
-                                    <span></span>
-                                    <span></span>
-                                </div>
-                            </div>
-
-                        </div>
-                        <div class="widget-chart-content text-center mt-5">
-                            <div class="widget-description mt-0">
-                                <span class="ps-1" id="current-paid-growth"></span>
-                                <span class="text-muted opacity-8 ps-1">paid hours growth (vs last year)</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div class="row" id="current-performance-summary">
-                        <!-- Collection Rate -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-1-1"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-1-1">
-                                    Collection Rate
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-1-1"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Debt Exposure Rate -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-2-1"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-2-1">
-                                    Debt Exposure Rate
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-2-1"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Net Hours Yield -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-3-1"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-3-1">
-                                    Net Hours Yield
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-3-1"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Lifetime Volume -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-4-1"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-4-1">
-                                    % of Lifetime Vol
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-4-1"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="tab-pane fade" id="tab-monthly-prev-year">
-                    <div class="position-absolute pt-1 pt-md-2 pe-1 pe-md-2 end-0 z-1">
-
-                        <div class="admin-chart-filters d-flex align-items-stretch gap-2 ml-md-auto me-2 mt-2" data-admin-chart="monthly-prev-merged" data-required-role="admin" data-admin-chart-filters="">
-
-                            <select class="custom-select js-select2 select2-sm admin-chart-mode">
-                                <option value="overall">Overall</option>
-                                <option value="manager">Individual Manager</option>
-                                <option value="comparison">Compare Managers</option>
-                            </select>
-
-                            <select class="custom-select js-select2 select2-sm admin-chart-manager d-none">
-                                <option value="">Select Manager</option>
-                            </select>
-
-                        </div>
-
-                    </div>
-                    <div class="widget-chart p-3">
-                        <div class="chart-loading-container">
-
-                            <div
-                                id="chart-monthly-prev-merged-loading"
-                                class="chart-loading-overlay d-none"
-                            >
-                                <div class="chart-loading-content">
-                                    <div class="chart-loading-spinner"></div>
-
-                                    <div class="chart-loading-text">
-                                        Updating chart...
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div
-                                id="chart-monthly-prev-merged"
-                                style="height:440px;"
-                            >
-                                <div class="bar-loader">
-                                    <span></span>
-                                    <span></span>
-                                    <span></span>
-                                </div>
-                            </div>
-
-                        </div>
-                        <div class="widget-chart-content text-center mt-5">
-                            <div class="widget-description mt-0">
-                                <span class="ps-1" id="previous-paid-growth"></span>
-                                <span class="text-muted opacity-8 ps-1">paid hours growth (vs last year)</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div class="row" id="previous-performance-summary">
-                        <!-- Collection Rate -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-1-2"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-1-2">
-                                    Collection Rate
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-1-2"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Debt Exposure Rate -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-2-2"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-2-2">
-                                    Debt Exposure Rate
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-2-2"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Net Hours Yield -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-3-2"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-3-2">
-                                    Net Hours Yield
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-3-2"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-
-                        <!-- Lifetime Volume -->
-                        <div class="col-md-3">
-                            <div class="widget-content">
-                            <div class="widget-content-outer">
-                                <div class="widget-content-wrapper">
-                                <div class="widget-content-left">
-                                    <div
-                                    class="widget-numbers fsize-2 text-muted"
-                                    id="percent-4-2"
-                                    >
-                                    0%
-                                    </div>
-                                </div>
-
-                                <div class="widget-content-right">
-                                    <div class="text-muted opacity-6" id="label-4-2">
-                                    % of Lifetime Vol
-                                    </div>
-                                </div>
-                                </div>
-
-                                <div class="widget-progress-wrapper mt-1">
-                                <div class="progress-bar-sm progress-bar-animated-alt progress">
-                                    <div
-                                    class="progress-bar"
-                                    id="progress-4-2"
-                                    style="width: 0%;"
-                                    ></div>
-                                </div>
-                                </div>
-                            </div>
-                            </div>
-                        </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Your organization's activity, working hours, and performance at a glance
+                </span>
+                <span data-required-role="admin">
+                    Organization-wide activity, working hours, and performance at a glance
+                </span>
             </div>
         </div>
     </div>
-    <div class="col-md-12 col-lg-3">
-        <div class="mb-3 card skeleton-target" id="today-hours-summary">
-            <div class="card-body p-4">
-                <h5 class="card-title widget-card-title mb-2">Hours Today</h5>
 
-                <div class="row gy-0">
-                    <div class="col-12">
-                        <h4 class="mb-0" data-metric="today-hours">0.0</h4>
-                    </div>
+    <div class="row" id="hours-summary">
 
-                    <div class="col-12 my-2">
-                        <div class="d-flex align-items-center">
-                        <span
-                            class="fs-6 bsb-w-25 bsb-h-25 rounded-circle d-flex align-items-center justify-content-center me-2 status-icon-sm"
-                            data-metric="today-hours-status"
-                        >
-                            <i class="fa-solid fa-arrow-right"></i>
+        <!-- TOTAL HOURS -->
+        <div class="col-6 col-xl-3 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Total Hours
                         </span>
+                        <span class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-clock font-size-lg"></i>
+                        </span>
+                    </div>
 
-                        <div>
-                            <span
-                            class="fs-7"
-                            data-metric="today-hours-change"
-                            >
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="total-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">hrs</small>
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between mt-3">
+                        <span class="text-muted font-size-xs">Lifetime volume</span>
+                        <span data-metric="lifetime" class="text-primary font-weight-bold font-size-sm">
                             0%
-                            </span>
-
-                            <span
-                            class="fs-8 text-muted ms-1"
-                            data-metric="today-hours-label"
-                            >
-                            vs yesterday
-                            </span>
-                        </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="chart-daily" style="height:120px;">
-                    <div class="bar-loader">
-                        <span></span><span></span><span></span>
-                    </div>
-                </div>
-                
-                <h5 class="card-title widget-card-title mt-3">Top Clients</h5>
-                <div class="scroll-area-sm scrollbar-hover">
-                    <div class="scrollbar-container">
-                        <div class="client-list" id="top-paid-clients">
-                            <div class="client-loading text-muted">Loading...</div>
-                        </div>
-                    </div>
-                </div>
-
-
-                <h5 class="card-title widget-card-title mt-2">Top Projects</h5>
-                <div class="scroll-area-sm scrollbar-hover">
-                    <div class="scrollbar-container">
-                        <div class="project-list" id="top-projects">
-                            <div class="project-loading text-muted">Loading...</div>
-                        </div>
+                        </span>
                     </div>
                 </div>
             </div>
         </div>
-        
+
+        <!-- COLLECTION RATE -->
+        <div class="col-6 col-xl-3 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Collection Rate
+                        </span>
+                        <span class="rounded-circle bg-success-light text-success p-2 pb-1">
+                            <i class="pe-7s-check font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="paid-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">paid</small>
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between mt-3">
+                        <span class="text-muted font-size-xs">Clearance rate</span>
+                        <span data-metric="collection" class="font-weight-bold font-size-sm">
+                            0%
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- DEBT EXPOSURE -->
+        <div class="col-6 col-xl-3 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Debt Exposure
+                        </span>
+                        <span class="rounded-circle bg-warning-light text-warning p-2 pb-1">
+                            <i class="pe-7s-attention font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1">
+                        <span data-metric="owed-hours">0.0</span>
+                        <small class="font-size-sm text-muted font-weight-normal">owed</small>
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between mt-3">
+                        <span class="text-muted font-size-xs">Owed share</span>
+                        <span data-metric="debt" class="font-weight-bold font-size-sm">
+                            0%
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- NET HOURS YIELD -->
+        <div class="col-6 col-xl-3 mb-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                            Net Hours Yield
+                        </span>
+                        <span class="rounded-circle bg-info-light text-info p-2 pb-1">
+                            <i class="pe-7s-graph1 font-size-lg"></i>
+                        </span>
+                    </div>
+
+                    <div class="h2 font-weight-bold text-dark mb-1" data-metric="net-hours">
+                        0.0
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between mt-3">
+                        <span class="text-muted font-size-xs">Net yield</span>
+                        <span data-metric="yield" class="font-weight-bold font-size-sm">
+                            0%
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
     </div>
-</div>
 
-<div class="row">
-    <div class="col-md-12">
-        <div class="main-card mb-3 card skeleton-target">
-          <div class="card-body">
 
-            <div class="d-flex align-items-start mb-3">
+    <!-- =====================================================
+         2. ANALYTICS WORKSPACE
+    ====================================================== -->
 
-                <h5 class="card-title widget-card-title mb-2">Active Clients This Month</h5>
+    <div class="d-flex align-items-center justify-content-between flex-wrap mt-4 mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                <span data-required-role="manager">ANALYTICS</span>
+                <span data-required-role="admin">PERFORMANCE</span>
+            </div>
 
-                <div class="ms-auto d-flex justify-content-end">
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading">
+                <span data-required-role="manager">Daily Activity Analytics</span>
+                <span data-required-role="admin">Organization Daily Analytics</span>
+            </h4>
 
-                    <!-- DESKTOP CONTROLS -->
-                    <div class="responsive-desktop-actions d-flex">
+            <div class="text-muted font-size-sm mt-1">
+                <span data-required-role="manager">
+                    Daily working hours and client activity across your organization
+                </span>
+                <span data-required-role="admin">
+                    Daily working hours and manager-level comparisons
+                </span>
+            </div>
+        </div>
+        <ul class="nav nav-underline p-1 mt-2 mt-md-0">
+            <li class="nav-item">
+                <a class="active nav-link"
+                   data-bs-toggle="tab"
+                   data-bs-target="#tab-monthly-curr-year">
+                    Current Year
+                </a>
+            </li>
 
-                        <div class="btn-group" id="categoryDtFilter">
+            <li class="nav-item">
+                <a class="nav-link"
+                   data-bs-toggle="tab"
+                   data-bs-target="#tab-monthly-prev-year">
+                    Previous Year
+                </a>
+            </li>
+        </ul>
+    </div>
 
-                            <a
-                                data-bs-toggle="dropdown"
-                                aria-haspopup="true"
-                                aria-expanded="false"
-                                class="p-0 btn"
-                            >
-                                <span class="px-2">Show All</span>
-                                <i class="fa fa-angle-down ms-2 opacity-8"></i>
-                            </a>
+    <div class="tab-content">
 
+        <!-- CURRENT YEAR -->
+        <div class="tab-pane fade active show" id="tab-monthly-curr-year">
+
+            <div class="card skeleton-target border-0 card-shadow-sm mb-3">
+                <div class="card-body px-3 px-lg-4 pt-4">
+
+                    <div class="pb-2">
+                        <h5 class="font-size-lg text-capitalize fw-normal mb-1">Monthly Performance</h5>
+                        <div class="text-muted font-size-xs">
+                            Monthly working hours and collection performance
+                        </div>
+                    </div>
+
+                    <div class="chart-loading-container position-relative">
+
+                        <div class="chart-float-panel">
                             <div
-                                tabindex="-1"
-                                role="menu"
-                                aria-hidden="true"
-                                class="dropdown-menu dropdown-menu-right"
+                                class="admin-chart-filters d-flex align-items-stretch gap-2 ms-md-auto me-2 mt-2"
+                                data-admin-chart="monthly"
+                                data-required-role="admin"
+                                data-admin-chart-filters=""
                             >
-                                <button
-                                    type="button"
-                                    tabindex="0"
-                                    class="dropdown-item"
-                                    data-client-status="all"
+                                <select
+                                    class="custom-select js-select2 select2-sm select2-muted admin-chart-selection"
                                 >
-                                    All
-                                </button>
+                                    <optgroup label="Overview">
+                                        <option value="overall">Overall</option>
+                                        <option value="comparison">Comparison</option>
+                                    </optgroup>
 
-                                <button
-                                    type="button"
-                                    tabindex="0"
-                                    class="dropdown-item"
-                                    data-client-status="Online"
-                                >
-                                    Online
-                                </button>
+                                    <optgroup label="Manager" class="admin-manager-options"></optgroup>
+                                </select>
+                            </div>
+                        </div>
 
-                                <button
-                                    type="button"
-                                    tabindex="0"
-                                    class="dropdown-item"
-                                    data-client-status="Idle"
-                                >
-                                    Idle
-                                </button>
+                        <div id="chart-monthly-loading" class="chart-loading-overlay">
+                            <div class="chart-loading-content">
+                                <div class="bar-loader">
+                                    <span></span>
+                                    <span></span>
+                                    <span></span>
+                                </div>
+
+                                <div class="chart-loading-text">
+                                    Updating chart...
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="chart-monthly" style="height:420px;"></div>
+
+                    </div>
+
+                    <div class="px-3 px-lg-4 py-3">
+                        <div class="widget-chart-content text-center">
+                            <div class="widget-description mt-0">
+                                <span class="ps-1 font-weight-bold" id="current-paid-growth"></span>
+                                <span class="text-muted opacity-8 ps-1">
+                                    paid hours growth (vs last year)
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- PERFORMANCE INDICATORS -->
+                    <div class="px-3 px-lg-4 py-4 bg-gc-white">
+
+                        <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider mb-3">
+                            Performance Indicators
+                        </div>
+
+                        <div class="row" id="current-performance-summary">
+
+                            <div class="col-6 col-lg-3 mb-3 mb-lg-0">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-1-1">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-1-1">Collection Rate</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-1-1" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3 mb-3 mb-lg-0">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-2-1">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-2-1">Debt Exposure Rate</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-2-1" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-3-1">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-3-1">Net Hours Yield</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-3-1" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-4-1">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-4-1">% of Lifetime Vol</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-4-1" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
 
                         </div>
-
-                    </div>
-
-
-                    <!-- MOBILE CONTROLS -->
-                    <div class="responsive-mobile-actions dropdown mb-2">
-
-                        <button
-                            type="button"
-                            class="btn btn-light"
-                            data-bs-toggle="dropdown"
-                            aria-expanded="false"
-                            aria-label="Client status options"
-                            title="Client status options"
-                        >
-                            <i class="fa fa-ellipsis-v"></i>
-                        </button>
-
-                        <ul class="dropdown-menu dropdown-menu-end">
-
-                            <li>
-                                <h6 class="dropdown-header">
-                                    View
-                                </h6>
-                            </li>
-
-                            <li>
-                                <button
-                                    type="button"
-                                    class="dropdown-item"
-                                    data-client-status="all"
-                                >
-                                    All
-                                </button>
-                            </li>
-
-                            <li>
-                                <button
-                                    type="button"
-                                    class="dropdown-item"
-                                    data-client-status="Online"
-                                >
-                                    Online
-                                </button>
-                            </li>
-
-                            <li>
-                                <button
-                                    type="button"
-                                    class="dropdown-item"
-                                    data-client-status="Idle"
-                                >
-                                    Idle
-                                </button>
-                            </li>
-
-                        </ul>
-
                     </div>
 
                 </div>
-
             </div>
 
-            <div class="table-responsive mt-4">
-                <table
-                    id="active-clients"
-                    class="table table-hovered scrollbar-hover nowrap w-100"
-                >
+        </div>
+
+
+        <!-- PREVIOUS YEAR -->
+        <div class="tab-pane fade" id="tab-monthly-prev-year">
+
+            <div class="card skeleton-target border-0 card-shadow-sm mb-3">
+                <div class="card-body px-3 px-lg-4 pt-4">
+
+                    <div class="pb-2">
+                        <h5 class="font-size-lg text-capitalize fw-normal mb-1">Monthly Performance</h5>
+                        <div class="text-muted font-size-xs">
+                            Previous year hours and collection performance
+                        </div>
+                    </div>
+
+                    <div class="chart-loading-container position-relative">
+
+                        <div class="chart-float-panel">
+                            <div
+                                class="admin-chart-filters d-flex align-items-stretch gap-2 ms-md-auto me-2 mt-2"
+                                data-admin-chart="monthly-prev-merged"
+                                data-required-role="admin"
+                                data-admin-chart-filters=""
+                            >
+                                <select
+                                    class="custom-select js-select2 select2-sm select2-muted admin-chart-selection"
+                                >
+                                    <optgroup label="Overview">
+                                        <option value="overall">Overall</option>
+                                        <option value="comparison">Comparison</option>
+                                    </optgroup>
+
+                                    <optgroup label="Manager" class="admin-manager-options"></optgroup>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="chart-monthly-prev-merged-loading" class="chart-loading-overlay">
+                            <div class="chart-loading-content">
+                                <div class="bar-loader">
+                                    <span></span>
+                                    <span></span>
+                                    <span></span>
+                                </div>
+
+                                <div class="chart-loading-text">
+                                    Updating chart...
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="chart-monthly-prev-merged" style="height:420px;"></div>
+
+                    </div>
+
+                    <div class="px-3 px-lg-4 py-3">
+                        <div class="widget-chart-content text-center">
+                            <div class="widget-description mt-0">
+                                <span class="ps-1 font-weight-bold" id="previous-paid-growth"></span>
+                                <span class="text-muted opacity-8 ps-1">
+                                    paid hours growth (vs last year)
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- PERFORMANCE INDICATORS -->
+                    <div class="px-3 px-lg-4 py-4 bg-gc-white">
+
+                        <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider mb-3">
+                            Performance Indicators
+                        </div>
+
+                        <div class="row" id="previous-performance-summary">
+
+                            <div class="col-6 col-lg-3 mb-3 mb-lg-0">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-1-2">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-1-2">Collection Rate</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-1-2" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3 mb-3 mb-lg-0">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-2-2">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-2-2">Debt Exposure Rate</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-2-2" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-3-2">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-3-2">Net Hours Yield</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-3-2" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-6 col-lg-3">
+                                <div class="widget-content">
+                                    <div class="widget-content-outer">
+                                        <div class="widget-content-wrapper">
+                                            <div class="widget-content-left">
+                                                <div class="widget-numbers fsize-2 text-muted" id="percent-4-2">0%</div>
+                                            </div>
+                                            <div class="widget-content-right">
+                                                <div class="text-muted opacity-6" id="label-4-2">% of Lifetime Vol</div>
+                                            </div>
+                                        </div>
+                                        <div class="widget-progress-wrapper mt-1">
+                                            <div class="progress-bar-sm progress-bar-animated-alt progress">
+                                                <div class="progress-bar" id="progress-4-2" style="width:0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- =====================================================
+         3. OPERATIONAL INSIGHTS
+    ====================================================== -->
+
+    <div class="d-flex align-items-center justify-content-between flex-wrap mt-4 mb-3">
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                OPERATIONS
+            </div>
+
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading">
+                Operational Insights
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                Today's activity and leading contributors
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+
+        <!-- HOURS TODAY -->
+        <div class="col-12 col-lg-4 mb-3">
+            <div class="card skeleton-target border-0 card-shadow-sm"
+                 id="today-hours-summary">
+
+                <div class="card-body p-4">
+
+                    <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div>
+                            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                                DAILY ACTIVITY
+                            </div>
+                            <h5 class="font-size-lg text-capitalize fw-normal mb-0 mt-1">Hours Today</h5>
+                        </div>
+
+                        <i class="pe-7s-timer font-size-2xl text-primary"></i>
+                    </div>
+
+                    <div class="d-flex align-items-end justify-content-between">
+                        <h2 class="font-weight-bold mb-0" data-metric="today-hours">0.0</h2>
+
+                        <div class="d-flex align-items-end justify-content-between gap-1 align-items-center">
+                            <span class="fs-6 bsb-w-25 bsb-h-25 rounded-circle d-inline-flex align-items-center justify-content-center status-icon-sm"
+                                  data-metric="today-hours-status">
+                                <i class="fa-solid fa-arrow-right"></i>
+                            </span>
+
+                            <div class="m-0">
+                                <span class="font-weight-bold font-size-sm"
+                                      data-metric="today-hours-change">0%</span>
+
+                                <span class="text-muted font-size-xs"
+                                      data-metric="today-hours-label">vs yesterday</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-3" id="chart-daily" style="height:143px;">
+                        <div class="bar-loader">
+                            <span></span><span></span><span></span>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- TOP CLIENTS -->
+        <div class="col-12 col-lg-4 mb-3">
+            <div class="card skeleton-target border-0 card-shadow-sm">
+                <div class="card-body p-4">
+
+                    <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div>
+                            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                                CLIENT RANKING
+                            </div>
+                            <h5 class="font-size-lg text-capitalize fw-normal mb-0 mt-1">Top Clients</h5>
+                        </div>
+
+                        <i class="pe-7s-users font-size-2xl text-primary"></i>
+                    </div>
+
+                    <div class="scroll-area-sm scrollbar-hover">
+                        <div class="scrollbar-container">
+                            <div class="client-list" id="top-paid-clients">
+                                <div class="client-loading text-muted">Loading...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- TOP PROJECTS -->
+        <div class="col-12 col-lg-4 mb-3">
+            <div class="card skeleton-target border-0 card-shadow-sm">
+                <div class="card-body p-4">
+
+                    <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div>
+                            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                                PROJECT RANKING
+                            </div>
+                            <h5 class="font-size-lg text-capitalize fw-normal mb-0 mt-1">Top Projects</h5>
+                        </div>
+
+                        <i class="pe-7s-portfolio font-size-2xl text-primary"></i>
+                    </div>
+
+                    <div class="scroll-area-sm scrollbar-hover">
+                        <div class="scrollbar-container">
+                            <div class="project-list" id="top-projects">
+                                <div class="project-loading text-muted">Loading...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+
+    <!-- =====================================================
+         4. CLIENT PORTFOLIO
+    ====================================================== -->
+
+    <div class="d-flex align-items-center justify-content-between flex-wrap mt-4 mb-3">
+
+        <div>
+            <div class="text-uppercase text-muted font-size-xs font-weight-bold tracking-wider">
+                ORGANIZATION
+            </div>
+
+            <h4 class="font-weight-bold mb-0 mt-1 gc-main-heading">
+                Client Portfolio
+            </h4>
+
+            <div class="text-muted font-size-sm mt-1">
+                Active clients and their current billing activity
+            </div>
+        </div>
+
+        <div class="mt-2">
+
+            <!-- DESKTOP FILTER -->
+            <div class="responsive-desktop-actions d-flex">
+                <div class="btn-group" id="categoryDtFilter">
+
+                    <a data-bs-toggle="dropdown"
+                       aria-haspopup="true"
+                       aria-expanded="false"
+                       class="btn btn-light">
+                        <span class="px-2">Show All</span>
+                        <i class="fa fa-angle-down ms-2 opacity-8"></i>
+                    </a>
+
+                    <div tabindex="-1"
+                         role="menu"
+                         aria-hidden="true"
+                         class="dropdown-menu dropdown-menu-right">
+
+                        <button type="button" tabindex="0"
+                                class="dropdown-item"
+                                data-client-status="all">All</button>
+
+                        <button type="button" tabindex="0"
+                                class="dropdown-item"
+                                data-client-status="Online">Online</button>
+
+                        <button type="button" tabindex="0"
+                                class="dropdown-item"
+                                data-client-status="Idle">Idle</button>
+
+                    </div>
+                </div>
+            </div>
+
+            <!-- MOBILE FILTER -->
+            <div class="responsive-mobile-actions dropdown mb-2">
+
+                <button type="button"
+                        class="btn btn-light"
+                        data-bs-toggle="dropdown"
+                        aria-expanded="false"
+                        aria-label="Client status options"
+                        title="Client status options">
+                    <i class="fa fa-ellipsis-v"></i>
+                </button>
+
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><h6 class="dropdown-header">View</h6></li>
+
+                    <li>
+                        <button type="button" class="dropdown-item"
+                                data-client-status="all">All</button>
+                    </li>
+
+                    <li>
+                        <button type="button" class="dropdown-item"
+                                data-client-status="Online">Online</button>
+                    </li>
+
+                    <li>
+                        <button type="button" class="dropdown-item"
+                                data-client-status="Idle">Idle</button>
+                    </li>
+                </ul>
+
+            </div>
+        </div>
+
+    </div>
+
+    <div class="card skeleton-target border-0 card-shadow-sm mb-4">
+        <div class="card-body p-3">
+
+            <div class="table-responsive admin-managers-desktop d-none d-lg-block">
+
+                <!-- DESKTOP TABLE -->
+                <table id="active-clients"
+                    class="table table-hovered w-100 mb-0 gc-table">
+
                     <thead>
                         <tr>
                             <th class="text-center">#</th>
@@ -759,11 +760,20 @@
                         </tr>
                     </thead>
 
-                    <tbody id="data-table-body" class="scrollbar-hover"></tbody>
+                    <tbody id="data-table-body"></tbody>
+
                 </table>
+
             </div>
 
-          </div>
+            <!-- MOBILE / TABLET CARDS -->
+            <div
+                id="active-clients-mobile"
+                class="admin-managers-mobile d-lg-none"
+            ></div>
+
         </div>
     </div>
+
 </div>
+
