@@ -1,12 +1,19 @@
-const STORAGE_KEY = "gcb_request_manager_v1";
-
-const MAX_HISTORY = 50;
-const HOURS_BATCH_DELAY = 400;
-const STATUS_BATCH_DELAY = 400;
+import { AppUtils } from "../utils/utils";
 
 const RequestManager = (() => {
+  const STORAGE_KEY = "gcb_request_manager_v1";
+
+  const MAX_HISTORY = 50;
+  const HOURS_BATCH_DELAY = 400;
+  const STATUS_BATCH_DELAY = 400;
+
   const handlers = new Map();
   const listeners = new Set();
+
+  const STATUS_REQUEST_TYPES = new Set([
+    "update-client-record-status",
+    "update-admin-client-record-status",
+  ]);
 
   let processing = false;
   let processTimer = null;
@@ -225,7 +232,19 @@ const RequestManager = (() => {
         !Number.isInteger(normalized.rowIndex) ||
         normalized.rowIndex < 3 ||
         normalized.statusColumnIndex !== 9 ||
-        !["INVOICED", "PAID", "UNPAID"].includes(normalized.newStatus)
+        ![
+          "INVOICED",
+          "PAID",
+          "UNPAID",
+          "OUTSTANDING",
+          "DISPUTED",
+          "UNTRACKED",
+        ].includes(normalized.newStatus) ||
+        !normalized.expectedType ||
+        normalized.expectedTask === null ||
+        normalized.expectedHours === null ||
+        normalized.expectedDate === null ||
+        normalized.originalStatus === null
       ) {
         throw new Error("A status operation contains invalid data.");
       }
@@ -234,6 +253,8 @@ const RequestManager = (() => {
     });
 
     return {
+      managerId: String(payload.managerId ?? "").trim(),
+      managerName: String(payload.managerName ?? "").trim(),
       clientName,
       spreadsheetId,
       sheetId,
@@ -248,6 +269,7 @@ const RequestManager = (() => {
     if (
       normalizeText(existing.clientName) !==
         normalizeText(incoming.clientName) ||
+      normalizeText(existing.managerId) !== normalizeText(incoming.managerId) ||
       existing.spreadsheetId !== incoming.spreadsheetId ||
       existing.sheetId !== incoming.sheetId
     ) {
@@ -275,6 +297,8 @@ const RequestManager = (() => {
     });
 
     return {
+      managerId: existing.managerId,
+      managerName: existing.managerName,
       clientName: existing.clientName,
       spreadsheetId: existing.spreadsheetId,
       sheetId: existing.sheetId,
@@ -388,13 +412,15 @@ const RequestManager = (() => {
       payload = normalizedPayload;
     }
 
-    if (type === "update-client-record-status") {
+    if (STATUS_REQUEST_TYPES.has(type)) {
       const normalizedPayload = normalizeStatusPayload(payload);
 
       const existing = state.queue.find(
         (request) =>
-          request.type === "update-client-record-status" &&
+          request.type === type &&
           ["pending", "paused"].includes(request.status) &&
+          normalizeText(request.payload?.managerId) ===
+            normalizeText(normalizedPayload.managerId) &&
           normalizeText(request.payload?.clientName) ===
             normalizeText(normalizedPayload.clientName) &&
           request.payload?.spreadsheetId === normalizedPayload.spreadsheetId &&
@@ -444,11 +470,11 @@ const RequestManager = (() => {
     // Give consecutive hour submissions a chance to merge.
     // Other request types retain immediate processing.
     scheduleProcessQueue(
-      ["record-hours", "update-client-record-status"].includes(type)
-        ? type === "record-hours"
-          ? HOURS_BATCH_DELAY
-          : STATUS_BATCH_DELAY
-        : 0,
+      type === "record-hours"
+        ? HOURS_BATCH_DELAY
+        : STATUS_REQUEST_TYPES.has(type)
+          ? STATUS_BATCH_DELAY
+          : 0,
     );
 
     return request.id;
@@ -491,7 +517,8 @@ const RequestManager = (() => {
         }
 
         if (
-          ["record-hours", "update-client-record-status"].includes(request.type)
+          request.type === "record-hours" ||
+          STATUS_REQUEST_TYPES.has(request.type)
         ) {
           const batchDelay =
             request.type === "record-hours"
@@ -523,6 +550,19 @@ const RequestManager = (() => {
 
           if (result?.cancelled === true) {
             finishRequest(request, "cancelled", "Cancelled by user", result);
+            continue;
+          }
+
+          if (STATUS_REQUEST_TYPES.has(request.type) && result?.success === false) {
+            finishRequest(
+              request,
+              result.succeeded > 0 ? "completed" : "failed",
+              result.succeeded > 0
+                ? `${result.succeeded} updated; ${result.failed} failed.`
+                : `All ${result.failed} status updates failed.`,
+              result,
+            );
+
             continue;
           }
 
@@ -579,88 +619,28 @@ const RequestManager = (() => {
     state.history = state.history.slice(0, MAX_HISTORY);
 
     notify();
-  }
 
-  function getProjectedHours() {
-    const byClient = {};
-    let total = 0;
-
-    state.queue.forEach((request) => {
-      if (
-        request.type !== "record-hours" ||
-        !["pending", "paused", "running"].includes(request.status)
-      ) {
-        return;
-      }
-
-      let records;
-
-      try {
-        records = normalizeHoursPayload(request.payload).records;
-      } catch {
-        return;
-      }
-
-      const client = String(request.payload?.client || "").trim();
-
-      if (!client) {
-        return;
-      }
-
-      records.forEach((record) => {
-        byClient[client] = (byClient[client] || 0) + record.hour;
-        total += record.hour;
-      });
-    });
-
-    return { total, byClient };
-  }
-
-  function getRequestClientName(request) {
-    if (
-      !["create-client-sheet", "create-external-sheet"].includes(request?.type)
-    ) {
-      return "";
+    // Play an error sound when a request fails.
+    if (status === "failed") {
+      AppUtils.playErrorRequest();
+      return;
     }
 
-    return String(
-      request.payload?.clientName || request.payload?.name || "",
-    ).trim();
-  }
+    // Check whether any active requests remain.
+    const hasActiveRequests = state.queue.some((item) =>
+      ["pending", "running"].includes(item.status),
+    );
 
-  function getActiveTodayHoursChanges(clientName) {
-    const normalizedClient = normalizeText(clientName);
-
-    if (!normalizedClient) {
-      return [];
+    // Notify when the last active request finishes successfully.
+    if (status === "completed" && !hasActiveRequests) {
+      AppUtils.playSuccessRequest();
     }
-
-    const activeStatuses = ["pending", "paused", "running", "interrupted"];
-
-    return state.queue
-      .filter(
-        (request) =>
-          request.type === "edit-today-hours" &&
-          activeStatuses.includes(request.status) &&
-          normalizeText(request.payload?.client) === normalizedClient,
-      )
-      .flatMap((request) =>
-        (request.payload?.records || []).map((record) => ({
-          ...record,
-          requestId: request.id,
-          requestStatus: request.status,
-        })),
-      );
   }
 
   function retryRequest(id) {
     let request = state.queue.find((item) => item.id === id);
 
     if (request && isNonRetryableRequest(request)) {
-      return false;
-    }
-
-    if (request && !handlers.has(request.type)) {
       return false;
     }
 
@@ -683,13 +663,6 @@ const RequestManager = (() => {
 
       if (
         isNonRetryableRequest(historyRequest) ||
-        !["interrupted", "failed"].includes(historyRequest.status) ||
-        !handlers.has(historyRequest.type)
-      ) {
-        return false;
-      }
-
-      if (
         !["interrupted", "failed"].includes(historyRequest.status) ||
         !handlers.has(historyRequest.type)
       ) {
@@ -977,6 +950,78 @@ const RequestManager = (() => {
     scheduleProcessQueue(0);
 
     return true;
+  }
+
+  function getProjectedHours() {
+    const byClient = {};
+    let total = 0;
+
+    state.queue.forEach((request) => {
+      if (
+        request.type !== "record-hours" ||
+        !["pending", "paused", "running"].includes(request.status)
+      ) {
+        return;
+      }
+
+      let records;
+
+      try {
+        records = normalizeHoursPayload(request.payload).records;
+      } catch {
+        return;
+      }
+
+      const client = String(request.payload?.client || "").trim();
+
+      if (!client) {
+        return;
+      }
+
+      records.forEach((record) => {
+        byClient[client] = (byClient[client] || 0) + record.hour;
+        total += record.hour;
+      });
+    });
+
+    return { total, byClient };
+  }
+
+  function getRequestClientName(request) {
+    if (
+      !["create-client-sheet", "create-external-sheet"].includes(request?.type)
+    ) {
+      return "";
+    }
+
+    return String(
+      request.payload?.clientName || request.payload?.name || "",
+    ).trim();
+  }
+
+  function getActiveTodayHoursChanges(clientName) {
+    const normalizedClient = normalizeText(clientName);
+
+    if (!normalizedClient) {
+      return [];
+    }
+
+    const activeStatuses = ["pending", "paused", "running", "interrupted"];
+
+    return state.queue
+      .filter(
+        (request) =>
+          request.type === "edit-today-hours" &&
+          activeStatuses.includes(request.status) &&
+          normalizeText(request.payload?.client) === normalizedClient,
+      )
+      .flatMap((request) =>
+        (request.payload?.records || []).map((record) => ({
+          ...record,
+          requestId: request.id,
+          requestStatus: request.status,
+        })),
+      );
   }
 
   return {

@@ -19,7 +19,20 @@ const AppUtils = (() => {
     DAY: 24 * 60 * 60 * 1000,
     WEEK: 7 * 24 * 60 * 60 * 1000,
   };
-  let notificationAudio = null;
+
+  const SOUND_BASE_URL = "https://raw.githubusercontent.com/gcbops/gcb/main/";
+
+  const SOUND_FILES = {
+    activityNotif: "slick-notification.ogg",
+    error: "freesound_community-warning-sound.mp3",
+    errorRequest: "universfield-warning-notification.mp3",
+    successRequest: "freesound_community-success_bell.mp3",
+  };
+
+  const soundCache = {};
+
+  let keyPressIndicatorTimer = null;
+  const modalClosePromises = new WeakMap();
 
   const APP_CONFIG = {
     HTML_VERSIONING: true,
@@ -289,11 +302,13 @@ const AppUtils = (() => {
     args = [],
     onSuccess = null,
     onError = null,
+    onFinally = null,
     staleCheck = true,
     log = false,
   } = {}) {
     if (!gscriptFunc) {
       showError("No Google Apps Script function provided.");
+      onFinally?.();
       return;
     }
 
@@ -310,6 +325,24 @@ const AppUtils = (() => {
       return requestToken !== RouterModule.getPageToken();
     };
 
+    let finalized = false;
+
+    const finalize = () => {
+      if (finalized) {
+        return;
+      }
+
+      finalized = true;
+
+      if (typeof onFinally === "function") {
+        try {
+          onFinally();
+        } catch (error) {
+          console.error("[GScript] onFinally callback failed:", error);
+        }
+      }
+    };
+
     if (log) {
       console.log(`[GScript] Calling "${gscriptFunc}" with args:`, args);
     }
@@ -318,55 +351,69 @@ const AppUtils = (() => {
       safeRun(() => {
         google.script.run
           .withSuccessHandler((response) => {
-            if (isStale()) {
-              if (log) {
-                console.log(`[GScript] Ignored stale response: ${gscriptFunc}`);
+            try {
+              if (isStale()) {
+                if (log) {
+                  console.log(
+                    `[GScript] Ignored stale response: ${gscriptFunc}`,
+                  );
+                }
+
+                return;
               }
 
-              return;
-            }
-
-            if (typeof onSuccess === "function") {
-              onSuccess(response);
+              if (typeof onSuccess === "function") {
+                onSuccess(response);
+              }
+            } finally {
+              finalize();
             }
           })
           .withFailureHandler((error) => {
-            if (isStale()) {
-              if (log) {
-                console.log(`[GScript] Ignored stale error: ${gscriptFunc}`);
+            try {
+              if (isStale()) {
+                if (log) {
+                  console.log(`[GScript] Ignored stale error: ${gscriptFunc}`);
+                }
+
+                return;
               }
 
-              return;
-            }
+              if (handleInvalidSessionError(error)) {
+                if (typeof onError === "function") {
+                  onError(error);
+                }
 
-            if (handleInvalidSessionError(error)) {
+                return;
+              }
+
+              if (log) {
+                console.error(`[GScript] "${gscriptFunc}" failed:`, error);
+              }
+
               if (typeof onError === "function") {
                 onError(error);
+              } else {
+                showError(error);
               }
-
-              return;
-            }
-
-            if (log) {
-              console.error(`[GScript] "${gscriptFunc}" failed:`, error);
-            }
-
-            if (typeof onError === "function") {
-              onError(error);
-            } else {
-              showError(error);
+            } finally {
+              finalize();
             }
           })[gscriptFunc](...args);
       }, 0);
     } catch (error) {
-      if (log) {
-        console.error(`[GScript] "${gscriptFunc}" threw an error:`, error);
-      }
+      try {
+        if (log) {
+          console.error(`[GScript] "${gscriptFunc}" threw an error:`, error);
+        }
 
-      if (typeof onError === "function") {
-        onError(error);
-      } else {
-        showError(error);
+        if (typeof onError === "function") {
+          onError(error);
+        } else {
+          showError(error);
+        }
+      } finally {
+        finalize();
       }
     }
   }
@@ -381,6 +428,7 @@ const AppUtils = (() => {
     reset = false,
     expiry = CACHE_EXPIRY.DAY,
     onFreshData = null,
+    onError = null,
   ) {
     const cached = cacheGet(cacheKey, expiry);
 
@@ -448,6 +496,11 @@ const AppUtils = (() => {
           );
         }
 
+        if (typeof onError === "function") {
+          onError(err);
+          return;
+        }
+
         showError(err);
       },
     });
@@ -513,19 +566,26 @@ const AppUtils = (() => {
     }
   }
 
-  function playNotif() {
+  function playSound(key, { volume = 1 } = {}) {
     try {
-      if (!notificationAudio) {
-        notificationAudio = new Audio(
-          "https://raw.githubusercontent.com/gcbops/gcb/main/slick-notification.ogg",
-        );
+      const file = SOUND_FILES[key];
 
-        notificationAudio.preload = "auto";
+      if (!file) {
+        console.warn(`Unknown sound key: "${key}"`);
+        return;
       }
 
-      notificationAudio.currentTime = 0;
+      if (!soundCache[key]) {
+        soundCache[key] = new Audio(SOUND_BASE_URL + file);
+        soundCache[key].preload = "auto";
+      }
 
-      const playPromise = notificationAudio.play();
+      const audio = soundCache[key];
+
+      audio.volume = Math.min(Math.max(volume, 0), 1);
+      audio.currentTime = 0;
+
+      const playPromise = audio.play();
 
       if (playPromise?.catch) {
         playPromise.catch(() => {
@@ -533,8 +593,24 @@ const AppUtils = (() => {
         });
       }
     } catch (err) {
-      console.warn("Notification sound could not be played:", err);
+      console.warn(`Sound "${key}" could not be played:`, err);
     }
+  }
+
+  function playActivityNotif() {
+    playSound("activityNotif");
+  }
+
+  function playError() {
+    playSound("error", { volume: 0.8 });
+  }
+
+  function playErrorRequest() {
+    playSound("errorRequest");
+  }
+
+  function playSuccessRequest() {
+    playSound("successRequest");
   }
 
   function getInitials(name) {
@@ -839,6 +915,11 @@ const AppUtils = (() => {
       });
     }
 
+    if (type === "error") {
+      console.error("Error:", msg);
+      playError();
+    }
+
     return toastId;
   }
 
@@ -848,6 +929,87 @@ const AppUtils = (() => {
     if (container) {
       container.remove();
     }
+  }
+
+  function showFeedback(message, options = {}) {
+    const {
+      target,
+      type = "info",
+      baseClass = "app-feedback",
+      typeClassPrefix = "is-",
+      className = "",
+      duration = 0,
+      role = "status",
+      ariaLive = "polite",
+      preserveClasses = false,
+    } = options;
+
+    // Resolve target element.
+    const element =
+      typeof target === "string"
+        ? document.querySelector(target)
+        : target instanceof HTMLElement
+          ? target
+          : null;
+
+    if (!element) {
+      return null;
+    }
+
+    // Clear previous auto-hide timer.
+    if (element._feedbackTimer) {
+      clearTimeout(element._feedbackTimer);
+      element._feedbackTimer = null;
+    }
+
+    // Clear previous type classes when using the same prefix.
+    if (!preserveClasses) {
+      Array.from(element.classList).forEach((classItem) => {
+        if (classItem.startsWith(typeClassPrefix) || classItem === baseClass) {
+          element.classList.remove(classItem);
+        }
+      });
+    }
+
+    // Empty message hides the feedback.
+    const text = String(message ?? "").trim();
+
+    if (!text) {
+      element.hidden = true;
+      element.textContent = "";
+      return element;
+    }
+
+    // Apply classes.
+    element.classList.add(baseClass);
+
+    if (type) {
+      element.classList.add(`${typeClassPrefix}${type}`);
+    }
+
+    if (className) {
+      className
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((classItem) => element.classList.add(classItem));
+    }
+
+    // Update content and accessibility.
+    element.textContent = text;
+    element.hidden = false;
+    element.setAttribute("role", role);
+    element.setAttribute("aria-live", ariaLive);
+
+    // Optional auto-hide.
+    if (Number(duration) > 0) {
+      element._feedbackTimer = setTimeout(() => {
+        element.hidden = true;
+        element.textContent = "";
+        element._feedbackTimer = null;
+      }, Number(duration));
+    }
+
+    return element;
   }
 
   function openDrawer(drawerSelector, options = {}) {
@@ -1182,6 +1344,43 @@ const AppUtils = (() => {
     };
   }
 
+  /*
+   * ----------------------------------------------------------
+   * OPTIONAL CUSTOM ACTIONS
+   * ----------------------------------------------------------
+   */
+  // footerActions: {
+  //   main: [
+  //     {
+  //       label: "Clone",
+  //       icon: "pe-7s-copy",
+  //       className: "btn-info",
+
+  //       onClick: ($modal, $btn) => {
+  //         cloneProjects($btn);
+  //       },
+  //     },
+  //   ],
+
+  //   review: [
+  //     {
+  //       label: "Save Draft",
+  //       icon: "pe-7s-diskette",
+  //       onClick: ($modal, $btn) => {
+  //         saveFormulaDraft($modal, $btn);
+  //       },
+  //     },
+
+  //     {
+  //       label: "Clone",
+  //       icon: "pe-7s-copy",
+  //       onClick: ($modal, $btn) => {
+  //         cloneProjects($btn);
+  //       },
+  //     },
+  //   ],
+  // },
+
   function openModal(modalSelector, options = {}) {
     const {
       size = "",
@@ -1225,6 +1424,18 @@ const AppUtils = (() => {
         "AppUtils.openModal: Modal element must have an ID.",
         modalEl,
       );
+      return;
+    }
+
+    // Wait for an active closing transition before reopening this modal.
+    const pendingClose = modalClosePromises.get(modalEl);
+
+    if (pendingClose) {
+
+      pendingClose.then(() => {
+        openModal(modalSelector, options);
+      });
+
       return;
     }
 
@@ -1541,7 +1752,7 @@ const AppUtils = (() => {
         trigger: ".btn-review",
         back: ".btn-modal-back",
         proceed: ".btn-proceed",
-        ...review.selectors,
+        ...(review.selectors || {}),
       };
 
       const $reviewButtons = () => $modal.find(selectors.proceed);
@@ -1707,8 +1918,8 @@ const AppUtils = (() => {
         }
       });
 
-      $modal.find(review.selectors.main).show();
-      $modal.find(review.selectors.review).hide();
+      $modal.find(selectors.main).show();
+      $modal.find(selectors.review).hide();
 
       showStep("main");
     }
@@ -1731,7 +1942,7 @@ const AppUtils = (() => {
     /*
      * Modal closed.
      */
-    $modal.one("hidden.bs.modal.AppUtilsModal", function () {
+    $modal.one("hidden.bs.modal", function () {
       if (typeof onClose === "function") {
         onClose($modal, $dialog, $content);
       }
@@ -1785,51 +1996,26 @@ const AppUtils = (() => {
     $trigger.remove();
   }
 
-  /*
-   * ----------------------------------------------------------
-   * OPTIONAL CUSTOM ACTIONS
-   * ----------------------------------------------------------
-   */
-  // footerActions: {
-  //   main: [
-  //     {
-  //       label: "Clone",
-  //       icon: "pe-7s-copy",
-  //       className: "btn-info",
-
-  //       onClick: ($modal, $btn) => {
-  //         cloneProjects($btn);
-  //       },
-  //     },
-  //   ],
-
-  //   review: [
-  //     {
-  //       label: "Save Draft",
-  //       icon: "pe-7s-diskette",
-  //       onClick: ($modal, $btn) => {
-  //         saveFormulaDraft($modal, $btn);
-  //       },
-  //     },
-
-  //     {
-  //       label: "Clone",
-  //       icon: "pe-7s-copy",
-  //       onClick: ($modal, $btn) => {
-  //         cloneProjects($btn);
-  //       },
-  //     },
-  //   ],
-  // },
-
   function closeModal(modalSelector = "#app-modal") {
     const $modal = $(modalSelector);
 
     if (!$modal.length) {
-      return;
+      return Promise.resolve();
     }
 
     const modalEl = $modal[0];
+
+    // Reuse an existing close operation.
+    const existingClose = modalClosePromises.get(modalEl);
+
+    if (existingClose) {
+      return existingClose;
+    }
+
+    // Nothing is currently open.
+    if (!$modal.hasClass("show")) {
+      return Promise.resolve();
+    }
 
     // Destroy Select2 instances before hiding.
     Select2Module.destroy($modal);
@@ -1847,18 +2033,45 @@ const AppUtils = (() => {
     // Restore focus to the document.
     document.activeElement?.blur();
 
+    let resolveClose;
+
+    const closePromise = new Promise((resolve) => {
+      resolveClose = resolve;
+    });
+
+    // Register the close operation BEFORE triggering Bootstrap.
+    modalClosePromises.set(modalEl, closePromise);
+
+    // Wait until Bootstrap completes the closing transition.
+    modalEl.addEventListener(
+      "hide.bs.modal",
+      () => {},
+      { once: true },
+    );
+
+    modalEl.addEventListener(
+      "hidden.bs.modal",
+      () => {
+        modalClosePromises.delete(modalEl);
+        resolveClose();
+      },
+      { once: true },
+    );
+
     // Close through Bootstrap's existing jQuery data API.
     const $closeTrigger = $(`
-      <button
-        type="button"
-        class="d-none"
-        data-bs-dismiss="modal">
-      </button>
-    `);
+    <button
+      type="button"
+      class="d-none"
+      data-bs-dismiss="modal">
+    </button>
+  `);
 
     $modal.append($closeTrigger);
     $closeTrigger.trigger("click");
     $closeTrigger.remove();
+
+    return closePromise;
   }
 
   function lockModal(modalSelector) {
@@ -2288,7 +2501,7 @@ const AppUtils = (() => {
 
     $mobile.html(`
     <div class="mobile-data-loader text-center py-4">
-      <div class="font-weight-bold text-muted">
+      <div class="fw-bold text-muted">
         ${message}
       </div>
     </div>
@@ -2312,7 +2525,7 @@ const AppUtils = (() => {
         <i class="fa fa-exclamation-circle text-danger mb-3"
            aria-hidden="true"></i>
 
-        <div class="font-weight-bold text-muted">
+        <div class="fw-bold text-muted">
           ${message}
         </div>
 
@@ -2410,6 +2623,282 @@ const AppUtils = (() => {
       .remove();
   }
 
+  function showKeyPressIndicator(key, options = {}) {
+    const { position = "bottom-center", duration = 650 } = options;
+
+    const positions = {
+      "top-center": {
+        top: "24px",
+        left: "50%",
+        transform: "translateX(-50%)",
+      },
+      "bottom-center": {
+        bottom: "30px",
+        left: "50%",
+        transform: "translateX(-50%)",
+      },
+      center: {
+        top: "50%",
+        left: "50%",
+        transform: "translate(-50%, -50%)",
+      },
+      "top-left": {
+        top: "24px",
+        left: "24px",
+      },
+      "top-right": {
+        top: "24px",
+        right: "24px",
+      },
+      "bottom-left": {
+        bottom: "24px",
+        left: "24px",
+      },
+      "bottom-right": {
+        bottom: "24px",
+        right: "24px",
+      },
+      "left-center": {
+        top: "50%",
+        left: "24px",
+        transform: "translateY(-50%)",
+      },
+      "right-center": {
+        top: "50%",
+        right: "24px",
+        transform: "translateY(-50%)",
+      },
+    };
+
+    let $indicator = $("#gcb-keypress-indicator");
+
+    if (!$indicator.length) {
+      $indicator = $(`
+      <div id="gcb-keypress-indicator" aria-hidden="true">
+        <span class="keypress-key"></span>
+      </div>
+    `);
+
+      $("body").append($indicator);
+    }
+
+    clearTimeout(keyPressIndicatorTimer);
+
+    const style = positions[position] || positions["bottom-center"];
+
+    $indicator.css({
+      position: "fixed",
+      zIndex: 99999,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      pointerEvents: "none",
+      opacity: 0,
+      scale: "0.85",
+      transition: "opacity 150ms ease, scale 150ms ease",
+      ...style,
+    });
+
+    const displayKey = key || "Search";
+
+    $indicator.find(".keypress-key").text(displayKey);
+
+    $indicator.find(".keypress-key").css({
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      minWidth: "64px",
+      minHeight: "56px",
+      maxWidth: "75vw",
+      padding: "14px 24px",
+      borderRadius: "14px",
+      background: "rgba(30, 34, 42, 0.94)",
+      color: "#fff",
+      fontSize: "22px",
+      fontWeight: 600,
+      fontFamily: "inherit",
+      boxShadow: "0 8px 30px rgba(0,0,0,0.22)",
+      border: "1px solid rgba(255,255,255,0.12)",
+      textTransform: "none",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+    });
+
+    requestAnimationFrame(() => {
+      $indicator.css({
+        opacity: 1,
+        scale: "1",
+      });
+    });
+
+    keyPressIndicatorTimer = setTimeout(() => {
+      $indicator.css({
+        opacity: 0,
+        scale: "0.85",
+      });
+    }, duration);
+  }
+
+  function initQuickSearch(options = {}) {
+    const {
+      tableId,
+      mobileContainerId,
+      namespace = "gcbQuickSearch",
+      debug = false,
+      position = "center",
+      duration = 1000,
+      mobileSearchSelector = ".mobile-stack-controls input[type='search'], .mobile-stack-controls input",
+    } = options;
+
+    if (!tableId || !mobileContainerId) {
+      console.warn("[QuickSearch] tableId and mobileContainerId are required.");
+      return;
+    }
+
+    const log = (...args) => debug && console.log(`[${namespace}]`, ...args);
+
+    const tableSelector = tableId.startsWith("#") ? tableId : `#${tableId}`;
+
+    const containerSelector = mobileContainerId.startsWith("#")
+      ? mobileContainerId
+      : `#${mobileContainerId}`;
+
+    const tableElementId = tableSelector.slice(1);
+    const wrapperSelector = `#${tableElementId}_wrapper`;
+
+    const desktopSearchSelectors = [
+      `${wrapperSelector} .dt-search input`,
+      `${wrapperSelector} .dataTables_filter input`,
+    ];
+
+    const searchSelectors = [...desktopSearchSelectors, mobileSearchSelector];
+
+    const safeNamespace = namespace.replace(/[^a-zA-Z0-9_-]/g, "");
+
+    const eventName = `keydown.${safeNamespace}`;
+    const eventNamespace = `.${safeNamespace}`;
+
+    const isPageAvailable = () => {
+      return $(tableSelector).length > 0 && $(containerSelector).length > 0;
+    };
+
+    const isEditableElement = (element) => {
+      return $(element).is(
+        "input, textarea, select, [contenteditable='true'], " +
+          "[contenteditable=''], [role='textbox']",
+      );
+    };
+
+    const isSearchInput = (element) => {
+      return searchSelectors.some((selector) => $(element).is(selector));
+    };
+
+    const isOverlayOpen = () => {
+      return (
+        $(
+          ".modal.show, " +
+            ".offcanvas.show, " +
+            ".drawer.show, " +
+            ".drawer.open",
+        ).length > 0
+      );
+    };
+
+    const getVisibleSearchInput = () => {
+      for (const selector of searchSelectors) {
+        const $input = $(selector).filter(":visible").first();
+
+        if ($input.length) {
+          return $input;
+        }
+      }
+
+      return $();
+    };
+
+    log("Initializing quick search...");
+
+    $(document)
+      .off(eventNamespace)
+      .on(eventName, function (event) {
+        log("Keydown detected:", event.key);
+
+        if (!isPageAvailable()) {
+          return;
+        }
+
+        if (
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.isComposing
+        ) {
+          return;
+        }
+
+        // Preserve normal typing in other form fields.
+        // Our own DataTables search input is handled here.
+        if (isEditableElement(event.target) && !isSearchInput(event.target)) {
+          return;
+        }
+
+        if (isOverlayOpen()) {
+          return;
+        }
+
+        const isPrintableKey =
+          event.key.length === 1 &&
+          /^[\p{L}\p{N}\p{P}\p{S}\s]$/u.test(event.key);
+
+        const isBackspace = event.key === "Backspace";
+        const isEscape = event.key === "Escape";
+
+        if (!isPrintableKey && !isBackspace && !isEscape) {
+          return;
+        }
+
+        const $search = getVisibleSearchInput();
+
+        if (!$search.length) {
+          log("No visible search input found.");
+          return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const currentValue = String($search.val() || "");
+        let nextValue = currentValue;
+
+        if (isPrintableKey) {
+          nextValue += event.key;
+        } else if (isBackspace) {
+          nextValue = currentValue.slice(0, -1);
+        } else if (isEscape) {
+          nextValue = "";
+        }
+
+        // Update DataTables without focusing its search input.
+        $search.val(nextValue).trigger("input");
+
+        AppUtils.showKeyPressIndicator(nextValue || "Search cleared", {
+          position,
+          duration,
+        });
+
+        log("Search updated:", nextValue);
+      });
+
+    log("Quick search listener attached:", namespace);
+  }
+
+  function destroyQuickSearch(namespace = "gcbQuickSearch") {
+    const safeNamespace = namespace.replace(/[^a-zA-Z0-9_-]/g, "");
+
+    $(document).off(`.${safeNamespace}`);
+  }
+
   return {
     CACHE_EXPIRY,
 
@@ -2433,7 +2922,9 @@ const AppUtils = (() => {
     // utils
     escapeHtml,
     showError,
-    playNotif,
+    playActivityNotif,
+    playErrorRequest,
+    playSuccessRequest,
     getInitials,
     formatHours,
     formatPercent,
@@ -2442,6 +2933,7 @@ const AppUtils = (() => {
 
     showDashboardToast,
     clearDashboardToasts,
+    showFeedback,
     submitForm,
     setButtonLoading,
 
@@ -2464,6 +2956,10 @@ const AppUtils = (() => {
 
     showScreenLoader,
     hideScreenLoader,
+
+    showKeyPressIndicator,
+    initQuickSearch,
+    destroyQuickSearch,
   };
 }
 )();

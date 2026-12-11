@@ -380,7 +380,7 @@ const growthComparisonOverviewPage = (() => {
 
     if (change === null) {
       $element.html(`
-        <span class="text-muted font-weight-bold">
+        <span class="text-muted fw-bold">
           —
         </span>
         ${yearText}
@@ -394,7 +394,7 @@ const growthComparisonOverviewPage = (() => {
     const formattedChange = `${Math.abs(change).toFixed(2)}%`;
 
     $element.html(`
-      <span class="font-weight-bold me-1">
+      <span class="fw-bold me-1">
         <i class="fa fa-arrow-${direction} me-1"></i>
         ${formattedChange}
       </span>
@@ -411,7 +411,7 @@ const growthComparisonOverviewPage = (() => {
 
     if (change === 0) {
       $element.html(`
-        <span class="text-muted font-weight-bold">
+        <span class="text-muted fw-bold">
           —
         </span>
         ${yearText}
@@ -423,7 +423,7 @@ const growthComparisonOverviewPage = (() => {
     const direction = change > 0 ? "up" : "down";
 
     $element.html(`
-      <span class="font-weight-bold me-1">
+      <span class="fw-bold me-1">
         <i class="fa fa-arrow-${direction} me-1"></i>
         ${Math.abs(change).toFixed(2)} pts
       </span>

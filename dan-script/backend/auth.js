@@ -1715,116 +1715,214 @@ function authorizeSpreadsheetAccess() {
  * Run manually once from the Apps Script editor
  * using the account that owns the scheduled triggers.
  */
+// function authorizeTriggerManagement() {
+//   const startedAt = Date.now();
+
+//   let testTrigger = null;
+
+//   try {
+//     Logger.log("[AUTH][TRIGGERS] Starting authorization...");
+
+//     // 1. Verify permission to inspect project triggers.
+//     const existingTriggers = ScriptApp.getProjectTriggers();
+
+//     Logger.log(
+//       "[AUTH][TRIGGERS] getProjectTriggers successful. Existing triggers: " +
+//         existingTriggers.length,
+//     );
+
+//     // 2. Verify trigger creation permission.
+//     // Use an existing handler instead of creating a separate test function.
+//     testTrigger = ScriptApp.newTrigger("dailyNotification")
+//       .timeBased()
+//       .after(60 * 60 * 1000)
+//       .create();
+
+//     const testTriggerId = testTrigger.getUniqueId();
+
+//     Logger.log("[AUTH][TRIGGERS] Temporary trigger created.");
+//     Logger.log(
+//       "[AUTH][TRIGGERS] Test trigger ID: " + testTriggerId,
+//     );
+
+//     // 3. Verify that the newly created trigger is visible.
+//     const updatedTriggers = ScriptApp.getProjectTriggers();
+
+//     const found = updatedTriggers.some(
+//       (trigger) => trigger.getUniqueId() === testTriggerId,
+//     );
+
+//     if (!found) {
+//       throw new Error(
+//         "Temporary trigger was created but could not be found in project triggers.",
+//       );
+//     }
+
+//     Logger.log("[AUTH][TRIGGERS] Trigger inspection successful.");
+
+//     // 4. Verify permission to delete triggers.
+//     ScriptApp.deleteTrigger(testTrigger);
+
+//     testTrigger = null;
+
+//     Logger.log(
+//       "[AUTH][TRIGGERS] Temporary trigger deleted successfully.",
+//     );
+
+//     // 5. Verify that the temporary trigger no longer exists.
+//     const remainingTriggers = ScriptApp.getProjectTriggers();
+
+//     const testTriggerRemaining = remainingTriggers.some(
+//       (trigger) => trigger.getUniqueId() === testTriggerId,
+//     );
+
+//     if (testTriggerRemaining) {
+//       throw new Error(
+//         "The temporary authorization trigger still exists.",
+//       );
+//     }
+
+//     Logger.log(
+//       "[AUTH][TRIGGERS] All trigger management permissions verified.",
+//     );
+
+//     return {
+//       success: true,
+//       service: "Apps Script Trigger Management",
+//       permissions: {
+//         getProjectTriggers: true,
+//         createTrigger: true,
+//         deleteTrigger: true,
+//       },
+//       existingTriggerCount: remainingTriggers.length,
+//     };
+
+//   } catch (error) {
+//     Logger.log(
+//       "[AUTH][TRIGGERS][ERROR] " +
+//         String(error?.message || error),
+//     );
+
+//     throw error;
+
+//   } finally {
+//     // Safety cleanup if execution fails after trigger creation.
+//     if (testTrigger) {
+//       try {
+//         ScriptApp.deleteTrigger(testTrigger);
+
+//         Logger.log(
+//           "[AUTH][TRIGGERS] Temporary trigger removed during cleanup.",
+//         );
+
+//       } catch (cleanupError) {
+//         Logger.log(
+//           "[AUTH][TRIGGERS][CLEANUP ERROR] " +
+//             String(cleanupError?.message || cleanupError),
+//         );
+//       }
+//     }
+
+//     Logger.log(
+//       `[AUTH][TRIGGERS] Finished in ${Date.now() - startedAt}ms.`,
+//     );
+//   }
+// }
+
+
+/**
+ * Authorize and verify Apps Script Trigger Management.
+ *
+ * Requests authorization when required.
+ * Does not create or delete any triggers.
+ *
+ * Run manually using the account that owns
+ * the scheduled GCB triggers.
+ */
 function authorizeTriggerManagement() {
   const startedAt = Date.now();
-
-  let testTrigger = null;
 
   try {
     Logger.log("[AUTH][TRIGGERS] Starting authorization...");
 
-    // 1. Verify permission to inspect project triggers.
-    const existingTriggers = ScriptApp.getProjectTriggers();
-
-    Logger.log(
-      "[AUTH][TRIGGERS] getProjectTriggers successful. Existing triggers: " +
-        existingTriggers.length,
+    // 1. Check whether full authorization is required.
+    const authInfo = ScriptApp.getAuthorizationInfo(
+      ScriptApp.AuthMode.FULL
     );
 
-    // 2. Verify trigger creation permission.
-    // Use an existing handler instead of creating a separate test function.
-    testTrigger = ScriptApp.newTrigger("dailyNotification")
-      .timeBased()
-      .after(60 * 60 * 1000)
-      .create();
+    const authStatus = authInfo.getAuthorizationStatus();
 
-    const testTriggerId = testTrigger.getUniqueId();
+    if (
+      authStatus !== ScriptApp.AuthorizationStatus.NOT_REQUIRED
+    ) {
+      const authorizationUrl = authInfo.getAuthorizationUrl();
 
-    Logger.log("[AUTH][TRIGGERS] Temporary trigger created.");
-    Logger.log(
-      "[AUTH][TRIGGERS] Test trigger ID: " + testTriggerId,
-    );
-
-    // 3. Verify that the newly created trigger is visible.
-    const updatedTriggers = ScriptApp.getProjectTriggers();
-
-    const found = updatedTriggers.some(
-      (trigger) => trigger.getUniqueId() === testTriggerId,
-    );
-
-    if (!found) {
-      throw new Error(
-        "Temporary trigger was created but could not be found in project triggers.",
+      Logger.log(
+        "[AUTH][TRIGGERS] Authorization required."
       );
+
+      Logger.log(
+        "[AUTH][TRIGGERS] Authorization URL: " +
+        authorizationUrl
+      );
+
+      return {
+        success: false,
+        authorizationRequired: true,
+        authorizationUrl: authorizationUrl,
+      };
     }
 
-    Logger.log("[AUTH][TRIGGERS] Trigger inspection successful.");
-
-    // 4. Verify permission to delete triggers.
-    ScriptApp.deleteTrigger(testTrigger);
-
-    testTrigger = null;
+    // 2. Verify trigger inspection.
+    const triggers = ScriptApp.getProjectTriggers();
 
     Logger.log(
-      "[AUTH][TRIGGERS] Temporary trigger deleted successfully.",
+      "[AUTH][TRIGGERS] Trigger inspection successful. Count: " +
+      triggers.length
     );
 
-    // 5. Verify that the temporary trigger no longer exists.
-    const remainingTriggers = ScriptApp.getProjectTriggers();
+    // 3. Verify trigger creation API availability.
+    const createAvailable =
+      typeof ScriptApp.newTrigger === "function";
 
-    const testTriggerRemaining = remainingTriggers.some(
-      (trigger) => trigger.getUniqueId() === testTriggerId,
-    );
+    // 4. Verify trigger deletion API availability.
+    const deleteAvailable =
+      typeof ScriptApp.deleteTrigger === "function";
 
-    if (testTriggerRemaining) {
-      throw new Error(
-        "The temporary authorization trigger still exists.",
-      );
-    }
-
-    Logger.log(
-      "[AUTH][TRIGGERS] All trigger management permissions verified.",
-    );
-
-    return {
-      success: true,
+    const result = {
+      success:
+        createAvailable &&
+        deleteAvailable,
+      authorizationRequired: false,
       service: "Apps Script Trigger Management",
       permissions: {
         getProjectTriggers: true,
-        createTrigger: true,
-        deleteTrigger: true,
+        createTriggerAvailable: createAvailable,
+        deleteTriggerAvailable: deleteAvailable,
       },
-      existingTriggerCount: remainingTriggers.length,
+      existingTriggerCount: triggers.length,
     };
+
+    Logger.log(
+      "[AUTH][TRIGGERS] Result:\n" +
+      JSON.stringify(result, null, 2)
+    );
+
+    return result;
 
   } catch (error) {
     Logger.log(
       "[AUTH][TRIGGERS][ERROR] " +
-        String(error?.message || error),
+      String(error?.message || error)
     );
 
     throw error;
 
   } finally {
-    // Safety cleanup if execution fails after trigger creation.
-    if (testTrigger) {
-      try {
-        ScriptApp.deleteTrigger(testTrigger);
-
-        Logger.log(
-          "[AUTH][TRIGGERS] Temporary trigger removed during cleanup.",
-        );
-
-      } catch (cleanupError) {
-        Logger.log(
-          "[AUTH][TRIGGERS][CLEANUP ERROR] " +
-            String(cleanupError?.message || cleanupError),
-        );
-      }
-    }
-
     Logger.log(
-      `[AUTH][TRIGGERS] Finished in ${Date.now() - startedAt}ms.`,
+      "[AUTH][TRIGGERS] Finished in " +
+      (Date.now() - startedAt) +
+      "ms."
     );
   }
 }

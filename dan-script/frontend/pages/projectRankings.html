@@ -1,457 +1,563 @@
-<div id="project-rankings-page">
+<section class="row" id="project-rankings-page">
+  <div class="col-12">
 
-  <!-- Summary -->
-  <div id="project-rankings-overview" class="row">
+    <!-- =====================================================
+         1. PAGE HEADER
+    ====================================================== -->
 
-    <!-- TOTAL PROJECTS -->
-    <div class="col-md-6 col-xl-3">
-      <div class="main-card mb-3 card skeleton-target">
-        <div class="card-body">
-
-          <div class="d-flex align-items-center">
-
-            <div class="project-summary-icon project-icon-primary">
-              <i class="fa fa-folder-open"></i>
-            </div>
-
-            <div class="ms-3">
-              <div class="text-muted text-uppercase small">
-                Total Projects
-              </div>
-
-              <div
-                class="fs-4 fw-bold"
-                id="project-total-count"
-              >
-                0
-              </div>
-            </div>
-
-          </div>
-
-        </div>
+    <div class="mb-4">
+      <div class="text-uppercase text-muted font-size-xs fw-bold tracking-wider">
+        <span data-required-role="manager">PERFORMANCE</span>
+        <span data-required-role="admin">ADMINISTRATION</span>
       </div>
+
+      <h4 class="gc-main-heading fw-bold mb-1">
+        <span data-required-role="manager">Project Rankings</span>
+        <span data-required-role="admin">Organization Project Rankings</span>
+      </h4>
+
+      <p class="text-muted mb-0">
+        <span data-required-role="manager">
+          Project performance, activity, and client comparisons
+        </span>
+        <span data-required-role="admin">
+          Organization-wide project performance, activity, and manager comparisons
+        </span>
+      </p>
     </div>
 
 
-    <!-- ACTIVE THIS YEAR -->
-    <div class="col-md-6 col-xl-3">
-      <div class="main-card mb-3 card skeleton-target">
-        <div class="card-body">
+    <!-- =====================================================
+         2. PROJECT RANKING SUMMARY
+    ====================================================== -->
 
-          <div class="d-flex align-items-center">
+    <div id="project-rankings-overview" class="row">
 
-            <div class="project-summary-icon project-icon-success">
-              <i class="fa fa-chart-line"></i>
+      <!-- TOTAL PROJECTS -->
+      <div class="col-6 col-xl-3">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
+
+            <div class="d-flex align-items-center">
+
+              <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 flex-shrink-0">
+                <i class="fa fa-folder-open font-size-lg"></i>
+              </div>
+
+              <div class="ms-2 ms-md-3 flex-grow-1 min-w-0">
+                <div class="text-muted text-uppercase font-size-xs fw-bold">
+                  Total Projects
+                </div>
+
+                <h2
+                  class="fw-bold text-dark mb-0 mt-1 text-break"
+                  id="project-total-count"
+                >
+                  0
+                </h2>
+              </div>
+
             </div>
 
-            <div class="ms-3">
-              <div class="text-muted text-uppercase small">
-                Active This Year
-              </div>
-
-              <div
-                class="fs-4 fw-bold"
-                id="project-active-year-count"
-              >
-                0
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-      </div>
-    </div>
-
-
-    <!-- ACTIVE THIS MONTH -->
-    <div class="col-md-6 col-xl-3">
-      <div class="main-card mb-3 card skeleton-target">
-        <div class="card-body">
-
-          <div class="d-flex align-items-center">
-
-            <div class="project-summary-icon project-icon-info">
-              <i class="fa fa-calendar-check"></i>
-            </div>
-
-            <div class="ms-3">
-              <div class="text-muted text-uppercase small">
-                Active This Month
-              </div>
-
-              <div
-                class="fs-4 fw-bold"
-                id="project-active-month-count"
-              >
-                0
-              </div>
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Registered projects
             </div>
 
           </div>
-
-        </div>
-      </div>
-    </div>
-
-
-    <!-- NEW THIS YEAR -->
-    <div class="col-md-6 col-xl-3">
-      <div class="main-card mb-3 card skeleton-target">
-        <div class="card-body">
-
-          <div class="d-flex align-items-center">
-
-            <div class="project-summary-icon project-icon-warning">
-              <i class="fa fa-wand-magic-sparkles"></i>
-            </div>
-
-            <div class="ms-3">
-              <div class="text-muted text-uppercase small">
-                New This Year
-              </div>
-
-              <div
-                class="fs-4 fw-bold"
-                id="project-new-year-count"
-              >
-                0
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-      </div>
-    </div>
-
-  </div>
-
-  <!-- TOP PROJECTS -->
-  <div class="main-card mb-3 card skeleton-target project-featured">
-
-    <div class="card-body">
-
-      <div class="d-flex align-items-center mb-3">
-
-        <div class="project-icon project-icon-primary me-3">
-          <i class="fa fa-trophy"></i>
-        </div>
-
-        <div>
-          <h5 class="card-title mb-0">
-            Top Projects by Hours
-          </h5>
-
-          <div class="text-muted small">
-            Projects with the highest total hours
-          </div>
-        </div>
-
-      </div>
-
-      <div class="project-list" id="top-projects">
-        <div class="project-loading text-muted">
-          Loading...
         </div>
       </div>
 
-    </div>
 
-  </div>
+      <!-- ACTIVE THIS YEAR -->
+      <div class="col-6 col-xl-3">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
 
-  <!-- Top + Recent -->
-  <div class="row">
+            <div class="d-flex align-items-center">
 
-    <!-- Recent Projects -->
-    <div class="col-lg-6">
-
-      <div class="main-card mb-3 card skeleton-target">
-
-        <div class="card-body">
-
-          <div class="d-flex align-items-center mb-3">
-
-            <div class="project-icon project-icon-info me-3">
-              <i class="fa fa-clock-rotate-left"></i>
-            </div>
-
-            <div>
-              <h5 class="card-title mb-0">
-                Most Recent Projects
-              </h5>
-
-              <div class="text-muted small">
-                Recently started projects
+              <div class="rounded-circle bg-success-light text-success p-2 pb-1 flex-shrink-0">
+                <i class="fa fa-chart-line font-size-lg"></i>
               </div>
+
+              <div class="ms-2 ms-md-3 flex-grow-1 min-w-0">
+                <div class="text-muted text-uppercase font-size-xs fw-bold">
+                  Active This Year
+                </div>
+
+                <h2
+                  class="fw-bold text-dark mb-0 mt-1 text-break"
+                  id="project-active-year-count"
+                >
+                  0
+                </h2>
+              </div>
+
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Projects with yearly activity
             </div>
 
           </div>
-
-          <div class="project-list" id="recent-projects">
-            <div class="project-loading text-muted">
-              Loading...
-            </div>
-          </div>
-
         </div>
+      </div>
 
+
+      <!-- ACTIVE THIS MONTH -->
+      <div class="col-6 col-xl-3">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
+
+            <div class="d-flex align-items-center">
+
+              <div class="rounded-circle bg-info-light text-info p-2 pb-1 flex-shrink-0">
+                <i class="fa fa-calendar-check font-size-lg"></i>
+              </div>
+
+              <div class="ms-2 ms-md-3 flex-grow-1 min-w-0">
+                <div class="text-muted text-uppercase font-size-xs fw-bold">
+                  Active This Month
+                </div>
+
+                <h2
+                  class="fw-bold text-dark mb-0 mt-1 text-break"
+                  id="project-active-month-count"
+                >
+                  0
+                </h2>
+              </div>
+
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Projects with monthly activity
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+
+      <!-- NEW THIS YEAR -->
+      <div class="col-6 col-xl-3">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+          <div class="card-body p-3 p-lg-4">
+
+            <div class="d-flex align-items-center">
+
+              <div class="rounded-circle bg-warning-light text-warning p-2 pb-1 flex-shrink-0">
+                <i class="fa fa-wand-magic-sparkles font-size-lg"></i>
+              </div>
+
+              <div class="ms-2 ms-md-3 flex-grow-1 min-w-0">
+                <div class="text-muted text-uppercase font-size-xs fw-bold">
+                  New This Year
+                </div>
+
+                <h2
+                  class="fw-bold text-dark mb-0 mt-1 text-break"
+                  id="project-new-year-count"
+                >
+                  0
+                </h2>
+              </div>
+
+            </div>
+
+            <div class="pt-3 mt-3 border-top font-size-xs text-secondary">
+              Recently added projects
+            </div>
+
+          </div>
+        </div>
       </div>
 
     </div>
 
-    <!-- Clients by Project Count -->
-    <div class="col-lg-6">
 
-      <div class="main-card mb-3 card skeleton-target">
+    <!-- =====================================================
+         3. TOP PROJECTS
+    ====================================================== -->
 
-        <div class="card-body">
+    <div class="card skeleton-target card-shadow-sm border-0 mb-4 bg-white project-featured">
 
-          <div class="d-flex align-items-center mb-3">
+      <div class="card-body p-3 p-lg-4">
 
-            <div class="project-icon project-icon-primary me-3">
-              <i class="fa fa-users"></i>
-            </div>
+        <div class="d-flex align-items-center mb-3">
 
-            <div>
-              <h5 class="card-title mb-0">
-                Clients by Project Count
-              </h5>
-
-              <div class="text-muted small">
-                Clients with the most projects
-              </div>
-            </div>
-
+          <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+            <i class="fa fa-trophy font-size-lg"></i>
           </div>
 
-          <div class="project-list" id="project-client-summary">
-            <div class="project-loading text-muted">
-              Loading...
+          <div>
+            <h5 class="fw-bold text-dark mb-0">
+              Top Projects by Hours
+            </h5>
+
+            <div class="text-muted font-size-sm">
+              Projects with the highest total hours
             </div>
           </div>
 
+        </div>
+
+        <div
+          class="project-list"
+          id="top-projects"
+        >
+          <div class="project-loading text-muted">
+            Loading...
+          </div>
         </div>
 
       </div>
 
     </div>
 
-  </div>
 
-  <!-- Activity Summary -->
-  <div class="row">
+    <!-- =====================================================
+         4. PROJECT PERFORMANCE RANKINGS
+    ====================================================== -->
 
-    <!-- Project Activity -->
-    <div class="col-lg-6">
+    <div class="mb-3">
+      <div class="text-uppercase text-muted font-size-xs fw-bold tracking-wider">
+        ANALYTICS
+      </div>
 
-      <div class="main-card mb-3 card skeleton-target">
+      <h5 class="gc-main-heading fw-bold mb-1">
+        Project Performance Rankings
+      </h5>
 
-        <div class="card-body">
+      <p class="text-muted font-size-sm mb-0">
+        Explore recent project activity and client project distribution
+      </p>
+    </div>
 
-          <div class="d-flex align-items-center mb-3">
 
-            <div class="project-icon project-icon-success me-3">
-              <i class="fa fa-chart-line"></i>
+    <div class="row">
+
+      <!-- MOST RECENT PROJECTS -->
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
+
+          <div class="card-body p-3 p-lg-4">
+
+            <div class="d-flex align-items-center mb-3">
+
+              <div class="rounded-circle bg-info-light text-info p-2 pb-1 me-3">
+                <i class="fa fa-clock-rotate-left font-size-lg"></i>
+              </div>
+
+              <div>
+                <h5 class="fw-bold text-dark mb-0">
+                  Most Recent Projects
+                </h5>
+
+                <div class="text-muted font-size-sm">
+                  Recently started projects
+                </div>
+              </div>
+
             </div>
 
-            <div>
-              <h5 class="card-title mb-0">
-                Project Activity
-              </h5>
-
-              <div class="text-muted small">
-                Current project activity and hours
+            <div
+              class="project-list"
+              id="recent-projects"
+            >
+              <div class="project-loading text-muted">
+                Loading...
               </div>
             </div>
 
           </div>
 
+        </div>
+      </div>
 
-          <div class="row g-3">
 
-            <!-- Active This Year -->
-            <div class="col-md-6">
-              <div class="card widget-content border-0 shadow-sm">
-                <div class="widget-content-wrapper">
+      <!-- CLIENTS BY PROJECT COUNT -->
+      <div class="col-12 col-xl-6">
+        <div class="card skeleton-target card-shadow-sm border-0 mb-3 bg-white">
 
-                  <div class="widget-content-left">
-                    <div class="d-flex align-items-center">
+          <div class="card-body p-3 p-lg-4">
 
-                      <div class="project-icon project-icon-success me-3">
-                        <i class="fa fa-circle-check"></i>
-                      </div>
+            <div class="d-flex align-items-center mb-3">
 
-                      <div>
-                        <div class="widget-heading">
-                          Active This Year
-                        </div>
+              <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+                <i class="fa fa-users font-size-lg"></i>
+              </div>
 
-                        <div class="widget-subheading">
-                          Projects
-                        </div>
-                      </div>
+              <div>
+                <h5 class="fw-bold text-dark mb-0">
+                  Clients by Project Count
+                </h5>
 
+                <div class="text-muted font-size-sm">
+                  Clients with the most projects
+                </div>
+              </div>
+
+            </div>
+
+            <div
+              class="project-list"
+              id="project-client-summary"
+            >
+              <div class="project-loading text-muted">
+                Loading...
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+
+
+    <!-- =====================================================
+         5. PROJECT ACTIVITY
+    ====================================================== -->
+
+    <div class="mb-3 mt-3">
+      <div class="text-uppercase text-muted font-size-xs fw-bold tracking-wider">
+        ACTIVITY OVERVIEW
+      </div>
+
+      <h5 class="gc-main-heading fw-bold mb-1">
+        Project Activity
+      </h5>
+
+      <p class="text-muted font-size-sm mb-0">
+        Monitor active and inactive projects across yearly and monthly periods
+      </p>
+    </div>
+
+
+    <div class="card skeleton-target card-shadow-sm border-0 mb-4 bg-white">
+
+      <div class="card-body p-3 p-lg-4">
+
+        <!-- ACTIVITY METRICS -->
+        <div class="row g-3">
+
+          <!-- ACTIVE THIS YEAR -->
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="card border-0 bg-success-light">
+              <div class="card-body p-3">
+
+                <div class="d-flex align-items-center justify-content-between">
+
+                  <div>
+                    <div class="text-secondary font-size-xs fw-bold mb-1">
+                      Active This Year
+                    </div>
+
+                    <div class="text-muted font-size-xs">
+                      Projects
                     </div>
                   </div>
 
-                  <div class="widget-content-right">
-                    <div
-                      class="widget-numbers text-success"
-                      id="project-activity-year"
-                    >
-                      0
+                  <div class="rounded-circle bg-white text-success p-2">
+                    <i class="fa fa-circle-check"></i>
+                  </div>
+
+                </div>
+
+                <div
+                  class="font-size-xl fw-bold text-success mt-3"
+                  id="project-activity-year"
+                >
+                  0
+                </div>
+
+              </div>
+            </div>
+          </div>
+
+
+          <!-- INACTIVE THIS YEAR -->
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="card border-0 bg-warning-light">
+              <div class="card-body p-3">
+
+                <div class="d-flex align-items-center justify-content-between">
+
+                  <div>
+                    <div class="text-secondary font-size-xs fw-bold mb-1">
+                      Inactive This Year
+                    </div>
+
+                    <div class="text-muted font-size-xs">
+                      Projects
+                    </div>
+                  </div>
+
+                  <div class="rounded-circle bg-white text-warning p-2">
+                    <i class="fa fa-pause-circle"></i>
+                  </div>
+
+                </div>
+
+                <div
+                  class="font-size-xl fw-bold text-warning mt-3"
+                  id="project-activity-year-inactive"
+                >
+                  0
+                </div>
+
+              </div>
+            </div>
+          </div>
+
+
+          <!-- ACTIVE THIS MONTH -->
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="card border-0 bg-info-light">
+              <div class="card-body p-3">
+
+                <div class="d-flex align-items-center justify-content-between">
+
+                  <div>
+                    <div class="text-secondary font-size-xs fw-bold mb-1">
+                      Active This Month
+                    </div>
+
+                    <div class="text-muted font-size-xs">
+                      Projects
+                    </div>
+                  </div>
+
+                  <div class="rounded-circle bg-white text-info p-2">
+                    <i class="fa fa-calendar-check"></i>
+                  </div>
+
+                </div>
+
+                <div
+                  class="font-size-xl fw-bold text-info mt-3"
+                  id="project-activity-month"
+                >
+                  0
+                </div>
+
+              </div>
+            </div>
+          </div>
+
+
+          <!-- INACTIVE THIS MONTH -->
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="card border-0 bg-danger-light">
+              <div class="card-body p-3">
+
+                <div class="d-flex align-items-center justify-content-between">
+
+                  <div>
+                    <div class="text-secondary font-size-xs fw-bold mb-1">
+                      Inactive This Month
+                    </div>
+
+                    <div class="text-muted font-size-xs">
+                      Projects
+                    </div>
+                  </div>
+
+                  <div class="rounded-circle bg-white text-danger p-2">
+                    <i class="fa fa-calendar-xmark"></i>
+                  </div>
+
+                </div>
+
+                <div
+                  class="font-size-xl fw-bold text-danger mt-3"
+                  id="project-activity-month-inactive"
+                >
+                  0
+                </div>
+
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+
+        <!-- HOURS SUMMARY -->
+        <div class="row g-3 mt-2">
+
+          <!-- TOTAL PROJECT HOURS -->
+          <div class="col-12 col-md-6">
+            <div class="border rounded-3 p-3 h-auto">
+
+              <div class="d-flex align-items-center justify-content-between">
+
+                <div class="d-flex align-items-center">
+
+                  <div class="rounded-circle bg-info-light text-info p-2 me-3">
+                    <i class="fa fa-clock font-size-lg"></i>
+                  </div>
+
+                  <div>
+                    <div class="text-muted font-size-xs fw-bold">
+                      Total Project Hours
+                    </div>
+
+                    <div class="text-secondary font-size-xs">
+                      All tracked project hours
                     </div>
                   </div>
 
                 </div>
+
+                <strong
+                  class="text-dark font-size-lg"
+                  id="project-total-hours"
+                >
+                  0
+                </strong>
+
               </div>
+
             </div>
-
-
-            <!-- Inactive This Year -->
-            <div class="col-md-6">
-              <div class="card widget-content border-0 shadow-sm">
-                <div class="widget-content-wrapper">
-
-                  <div class="widget-content-left">
-                    <div class="d-flex align-items-center">
-
-                      <div class="project-icon project-icon-warning me-3">
-                        <i class="fa fa-pause-circle"></i>
-                      </div>
-
-                      <div>
-                        <div class="widget-heading">
-                          Inactive This Year
-                        </div>
-
-                        <div class="widget-subheading">
-                          Projects
-                        </div>
-                      </div>
-
-                    </div>
-                  </div>
-
-                  <div class="widget-content-right">
-                    <div
-                      class="widget-numbers text-warning"
-                      id="project-activity-year-inactive"
-                    >
-                      0
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-            </div>
-
-
-            <!-- Active This Month -->
-            <div class="col-md-6">
-              <div class="card widget-content border-0 shadow-sm">
-                <div class="widget-content-wrapper">
-
-                  <div class="widget-content-left">
-                    <div class="d-flex align-items-center">
-
-                      <div class="project-icon project-icon-info me-3">
-                        <i class="fa fa-calendar-check"></i>
-                      </div>
-
-                      <div>
-                        <div class="widget-heading">
-                          Active This Month
-                        </div>
-
-                        <div class="widget-subheading">
-                          Projects
-                        </div>
-                      </div>
-
-                    </div>
-                  </div>
-
-                  <div class="widget-content-right">
-                    <div
-                      class="widget-numbers text-info"
-                      id="project-activity-month"
-                    >
-                      0
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-            </div>
-
-
-            <!-- Inactive This Month -->
-            <div class="col-md-6">
-              <div class="card widget-content border-0 shadow-sm">
-                <div class="widget-content-wrapper">
-
-                  <div class="widget-content-left">
-                    <div class="d-flex align-items-center">
-
-                      <div class="project-icon project-icon-danger me-3">
-                        <i class="fa fa-calendar-xmark"></i>
-                      </div>
-
-                      <div>
-                        <div class="widget-heading">
-                          Inactive This Month
-                        </div>
-
-                        <div class="widget-subheading">
-                          Projects
-                        </div>
-                      </div>
-
-                    </div>
-                  </div>
-
-                  <div class="widget-content-right">
-                    <div
-                      class="widget-numbers text-danger"
-                      id="project-activity-month-inactive"
-                    >
-                      0
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-            </div>
-
           </div>
 
 
-          <!-- Hours Summary -->
-          <div class="mt-3">
+          <!-- AVERAGE PROJECT HOURS -->
+          <div class="col-12 col-md-6">
+            <div class="border rounded-3 p-3 h-auto">
 
-            <div class="d-flex justify-content-between">
-              <span class="text-muted">
-                Total Project Hours
-              </span>
+              <div class="d-flex align-items-center justify-content-between">
 
-              <strong id="project-total-hours">
-                0
-              </strong>
+                <div class="d-flex align-items-center">
+
+                  <div class="rounded-circle bg-primary-light text-primary p-2 me-3">
+                    <i class="fa fa-chart-simple font-size-lg"></i>
+                  </div>
+
+                  <div>
+                    <div class="text-muted font-size-xs fw-bold">
+                      Average Hours per Project
+                    </div>
+
+                    <div class="text-secondary font-size-xs">
+                      Average tracked hours
+                    </div>
+                  </div>
+
+                </div>
+
+                <strong
+                  class="text-dark font-size-lg"
+                  id="project-average-hours"
+                >
+                  0
+                </strong>
+
+              </div>
+
             </div>
-
-            <div class="d-flex justify-content-between mt-2">
-              <span class="text-muted">
-                Average Hours per Project
-              </span>
-
-              <strong id="project-average-hours">
-                0
-              </strong>
-            </div>
-
           </div>
 
         </div>
@@ -461,5 +567,4 @@
     </div>
 
   </div>
-
-</div>
+</section>

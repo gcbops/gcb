@@ -1,394 +1,455 @@
-<div id="client-opportunities-page">
+<section id="client-opportunities-page">
 
-    <!-- Summary -->
-    <div class="row g-3 mb-3">
-
-    <!-- Total Upsell -->
-    <div class="col-lg-6 col-md-12">
-        <div class="main-card card skeleton-target">
-        <div class="card-body py-3">
-
-            <div class="d-flex align-items-center justify-content-between pb-1">
-
-            <div>
-                <div class="text-muted fs-7">
-                Total Upsell
-                </div>
-
-                <div
-                class="fw-bold text-primary"
-                id="opportunities-total-upsell"
-                style="font-size: 1.75rem; line-height: 1.2;"
-                >
-                0
-                </div>
-
-                <div class="text-muted fs-7">
-                Approved upsell hours
-                </div>
+    
+    <!-- PAGE HEADER -->
+    <div class="d-flex flex-row justify-content-between align-items-center mb-4">
+        <div>
+            <div class="font-size-xs fw-bold mb-1">
+                <span data-required-role="manager">CLIENT MANAGEMENT</span>
+                <span data-required-role="admin">ORGANIZATION OVERVIEW</span>
             </div>
 
-            <div
-                class="rounded-circle d-flex align-items-center justify-content-center bg-primary bg-opacity-10 text-primary"
-                style="width: 40px; height: 40px;"
-            >
-                <i class="pe-7s-plus"></i>
-            </div>
+            <h4 class="text-gc fw-bold mb-1">
+                <span data-required-role="manager">Client Opportunities</span>
+                <span data-required-role="admin">Organization Client Opportunities</span>
+            </h4>
 
-            </div>
-
-        </div>
+            <p class="text-muted mb-0 font-size-sm">
+                <span data-required-role="manager">
+                    Monitor upsell opportunities, legacy accounts, and hourly activity across your clients.
+                </span>
+                <span data-required-role="admin">
+                    Monitor organization-wide upsell opportunities, legacy accounts, and hourly activity.
+                </span>
+            </p>
         </div>
     </div>
+    
+    <!-- SUMMARY -->
+    <div class="row g-3 mb-4">
 
+        <!-- CLIENT OPPORTUNITIES -->
+        <div class="col-12 col-md-6">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
 
-    <!-- Legacy Clients -->
-    <div class="col-lg-6 col-md-12">
-        <div class="main-card card skeleton-target">
-        <div class="card-body py-3">
+                    <div class="d-flex align-items-start justify-content-between">
+                        <div>
+                            <div class="text-secondary font-size-sm fw-bold mb-2">
+                                Client Opportunities
+                            </div>
 
-            <div class="d-flex align-items-center justify-content-between">
+                            <h2
+                                class="fw-bold text-primary mb-1"
+                                id="opportunities-total-tracked-hours"
+                            >
+                                0
+                            </h2>
 
-            <div>
-                <div class="text-muted fs-7">
-                Legacy Clients
-                </div>
+                            <div class="text-secondary font-size-xs">
+                                Combined tracked hours
+                            </div>
+                        </div>
 
-                <div
-                class="fw-bold text-primary"
-                id="opportunities-legacy-clients"
-                style="font-size: 1.75rem; line-height: 1.2;"
-                >
-                0
-                </div>
-
-                <div class="d-flex flex-wrap gap-1 mt-2">
-
-                <span class="badge bg-light text-dark">
-                    Fixed
-                    <strong id="opportunities-fixed-clients" class="ms-1">
-                    0
-                    </strong>
-                </span>
-
-                <span class="badge bg-light text-dark">
-                    Hourly
-                    <strong id="opportunities-hourly-clients" class="ms-1">
-                    0
-                    </strong>
-                </span>
-
-                <span class="badge bg-light text-dark">
-                    Manual
-                    <strong id="opportunities-manual-clients" class="ms-1">
-                    0
-                    </strong>
-                </span>
-
-                </div>
-            </div>
-
-            <div
-                class="rounded-circle d-flex align-items-center justify-content-center bg-primary bg-opacity-10 text-primary"
-                style="width: 40px; height: 40px;"
-            >
-                <i class="pe-7s-users"></i>
-            </div>
-
-            </div>
-
-        </div>
-        </div>
-    </div>
-
-    </div>
-
-    <!-- Upsell -->
-    <div class="main-card mb-3 card skeleton-target">
-
-        <div class="card-body">
-
-            <div class="d-flex align-items-center gap-3 mb-3">
-
-                <div>
-                    <h5 class="card-title mb-1">
-                    Upsell Opportunities
-                    </h5>
-
-                    <div class="text-muted fs-7">
-                    Approved upsell work and hours performed.
+                        <div class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-graph" style="font-size: 1.7rem;"></i>
+                        </div>
                     </div>
-                </div>
 
-                <div data-required-capability="clients.edit" class="ms-auto d-flex justify-content-end">
+                    <!-- OPPORTUNITY BREAKDOWN -->
+                    <div class="row g-0 border-top mt-3 pt-3">
 
-                    <!-- DESKTOP CONTROLS -->
-                    <div class="responsive-desktop-actions d-flex">
+                        <div class="col-6">
+                            <div class="text-secondary font-size-xs mb-1">
+                                Upsell Hours
+                            </div>
+                            <div class="fw-bold text-dark">
+                                <span id="opportunities-upsell-hours">0</span>
+                            </div>
+                        </div>
 
-                        <button
-                            type="button"
-                            class="btn btn-gc me-2"
-                            id="add-opportunity-upsell"
-                            data-required-role="manager"
-                        >
-                            <i class="fa-solid fa-arrow-up-wide-short me-1"></i>
-                            Add Upsell
-                        </button>
-                        
-                        <button
-                            type="button"
-                            class="btn border-0 p-0"
-                            data-bs-toggle="dropdown"
-                            aria-expanded="false"
-                            aria-label="Upsell option"
-                            title="Upsell option"
-                        >
-                            <i class="fa fa-ellipsis-v fs-5"></i>
-                        </button>
-
-                        <ul class="dropdown-menu dropdown-menu-end">
-
-                            <li>
-                                <h6 class="dropdown-header">
-                                    Action
-                                </h6>
-                            </li>
-
-                            <li>
-                                <button
-                                    type="button"
-                                    class="dropdown-item"
-                                    id="viewSheet-opportunities-upsell"
-                                >
-                                    <i class="pe-7s-note2 me-2 text-info"></i>
-                                    View Sheet
-                                </button>
-                            </li>
-
-                        </ul>
+                        <div class="col-6 border-left">
+                            <div class="text-secondary font-size-xs mb-1">
+                                Hourly Hours
+                            </div>
+                            <div class="fw-bold text-dark">
+                                <span id="opportunities-hourly-hours">0</span>
+                            </div>
+                        </div>
 
                     </div>
 
+                </div>
+            </div>
+        </div>
 
-                    <!-- MOBILE CONTROLS -->
-                    <div class="responsive-mobile-actions dropdown mb-2">
+        <!-- LEGACY CLIENTS -->
+        <div class="col-12 col-md-6">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
 
-                        <button
-                            type="button"
-                            class="btn btn-light"
-                            data-bs-toggle="dropdown"
-                            aria-expanded="false"
-                            aria-label="Upsell options"
-                            title="Upsell options"
-                        >
-                            <i class="fa fa-ellipsis-v"></i>
-                        </button>
+                    <div class="d-flex align-items-start justify-content-between">
 
-                        <ul class="dropdown-menu dropdown-menu-end">
+                        <div>
+                            <div class="text-secondary font-size-sm fw-bold mb-2">
+                                Legacy Clients
+                            </div>
 
-                            <li>
-                                <h6 class="dropdown-header">
-                                    Actions
-                                </h6>
-                            </li>
+                            <h2
+                                class="fw-bold text-primary mb-1"
+                                id="opportunities-legacy-clients"
+                            >
+                                0
+                            </h2>
 
-                            <li>
+                            <div class="text-secondary font-size-xs">
+                                Retained legacy accounts
+                            </div>
+                        </div>
+
+                        <div class="rounded-circle bg-primary-light text-primary p-2 pb-1">
+                            <i class="pe-7s-users" style="font-size: 1.7rem;"></i>
+                        </div>
+
+                    </div>
+
+                    <!-- CLIENT TYPE BREAKDOWN -->
+                    <div class="row g-0 border-top mt-3 pt-3">
+
+                        <div class="col-4">
+                            <div class="text-secondary font-size-xs mb-1">
+                                Fixed
+                            </div>
+                            <div class="fw-bold text-dark">
+                                <span id="opportunities-fixed-clients">0</span>
+                            </div>
+                        </div>
+
+                        <div class="col-4 border-left">
+                            <div class="text-secondary font-size-xs mb-1">
+                                Hourly
+                            </div>
+                            <div class="fw-bold text-dark">
+                                <span id="opportunities-hourly-clients">0</span>
+                            </div>
+                        </div>
+
+                        <div class="col-4 border-left">
+                            <div class="text-secondary font-size-xs mb-1">
+                                Manual
+                            </div>
+                            <div class="fw-bold text-dark">
+                                <span id="opportunities-manual-clients">0</span>
+                            </div>
+                        </div>
+
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="row g-3 mb-4">
+
+        <!-- UPSELL OPPORTUNITIES -->
+        <div class="col-12 col-xl-6">
+            <div class="card skeleton-target card-shadow-sm border-0 mb-4">
+
+                <div class="card-body p-3 p-lg-4">
+
+                    <!-- SECTION HEADER -->
+                    <div class="d-flex flex-row justify-content-between align-items-center gap-3 mb-4">
+
+                        <div>
+                            <h5 class="fw-bold text-dark mb-1">
+                                Upsell Opportunities
+                            </h5>
+                            <p class="text-secondary font-size-sm mb-0">
+                                Approved upsell work and hours performed.
+                            </p>
+                        </div>
+
+                        <div data-required-role="manager" class="ms-auto">
+
+                            <!-- DESKTOP ACTIONS -->
+                            <div class="responsive-desktop-actions d-flex align-items-center">
+
                                 <button
                                     type="button"
-                                    class="dropdown-item"
-                                    data-required-role="manager"
+                                    class="btn btn-gc me-2"
                                     id="add-opportunity-upsell"
                                 >
-                                    <i class="pe-7s-arc me-2 text-primary"></i>
+                                    <i class="fa-solid fa-arrow-up-wide-short me-1"></i>
                                     Add Upsell
                                 </button>
-                            </li>
 
-                            <li>
+                                <div class="dropdown">
+                                    <button
+                                        type="button"
+                                        class="btn btn-light border-0"
+                                        data-bs-toggle="dropdown"
+                                        aria-expanded="false"
+                                        aria-label="Upsell options"
+                                        title="Upsell options"
+                                    >
+                                        <i class="fa fa-ellipsis-v"></i>
+                                    </button>
+
+                                    <ul class="dropdown-menu dropdown-menu-end">
+                                        <li>
+                                            <h6 class="dropdown-header">Actions</h6>
+                                        </li>
+                                        <li>
+                                            <button
+                                                type="button"
+                                                class="dropdown-item"
+                                                id="viewSheet-opportunities-upsell"
+                                            >
+                                                <i class="pe-7s-note2 me-2 text-info"></i>
+                                                View Sheet
+                                            </button>
+                                        </li>
+                                    </ul>
+                                </div>
+
+                            </div>
+
+                            <!-- MOBILE ACTIONS -->
+                            <div class="responsive-mobile-actions dropdown">
+
                                 <button
                                     type="button"
-                                    class="dropdown-item"
-                                    id="viewSheet-opportunities-upsell"
+                                    class="btn btn-light"
+                                    data-bs-toggle="dropdown"
+                                    aria-expanded="false"
+                                    aria-label="Upsell options"
+                                    title="Upsell options"
                                 >
-                                    <i class="pe-7s-note2 me-2 text-info"></i>
-                                    View Sheet
+                                    <i class="fa fa-ellipsis-v"></i>
                                 </button>
-                            </li>
 
-                        </ul>
+                                <ul class="dropdown-menu dropdown-menu-end">
+                                    <li>
+                                        <h6 class="dropdown-header">Actions</h6>
+                                    </li>
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            id="add-opportunity-upsell-mobile"
+                                        >
+                                            <i class="pe-7s-plus me-2 text-primary"></i>
+                                            Add Upsell
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            id="viewSheet-opportunities-upsell-mobile"
+                                        >
+                                            <i class="pe-7s-note2 me-2 text-info"></i>
+                                            View Sheet
+                                        </button>
+                                    </li>
+                                </ul>
+
+                            </div>
+
+                        </div>
 
                     </div>
 
+                    <!-- FEEDBACK -->
+                    <div
+                        id="upsell-feedback"
+                        class="inline-alert-feedback mb-3"
+                        role="status"
+                        aria-live="polite"
+                        hidden
+                    ></div>
+
+                    <!-- UPSELL TABLE -->
+                    <div class="table-responsive d-none d-lg-block">
+                        <table
+                            id="opportunitiesUpsellTable"
+                            class="table table-hovered scrollbar-hover nowrap w-100"
+                        >
+                            <thead>
+                                <tr>
+                                    <th>Client Name</th>
+                                    <th>Upsell Hours</th>
+                                    <th>Orasan Date</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="opportunitiesUpsellBody" class="scrollbar-hover"></tbody>
+                        </table>
+                    </div>
+
+                    <!-- UPSELL MOBILE STACK -->
+                    <div
+                        id="opportunities-upsell-mobile"
+                        class="d-lg-none"
+                    ></div>
+
                 </div>
-
             </div>
-
-
-            <div class="table-responsive">
-                <table
-                    id="opportunitiesUpsellTable"
-                    class="table table-hovered scrollbar-hover nowrap w-100"
-                >
-                    <thead>
-                    <tr>
-                        <th>Client Name</th>
-                        <th>Upsell Hours</th>
-                        <th>Orasan Date</th>
-                    </tr>
-                    </thead>
-
-                    <tbody id="opportunitiesUpsellBody" class="scrollbar-hover"></tbody>
-                </table>
-            </div>
-
         </div>
 
-    </div>
+        <!-- LEGACY CLIENTS -->
+        <div class="col-12 col-xl-6">
+            <div class="card skeleton-target card-shadow-sm border-0 mb-4">
 
-    <!-- Legacy Clients -->
-    <div class="main-card mb-3 card skeleton-target">
+                <div class="card-body p-3 p-lg-4">
 
-        <div class="card-body">
+                    <!-- SECTION HEADER -->
+                    <div class="d-flex flex-row justify-content-between align-items-center gap-3 mb-4">
 
-            <div class="d-flex align-items-center gap-3 mb-3">
+                        <div>
+                            <h5 class="fw-bold text-dark mb-1">
+                                Legacy Clients
+                            </h5>
+                            <p class="text-secondary font-size-sm mb-0">
+                                Clients retained from the legacy client system.
+                            </p>
+                        </div>
 
-                <div>
-                    <h5 class="card-title mb-1">
-                    Legacy Clients
-                    </h5>
+                        <div data-required-role="manager" class="ms-auto dropdown">
 
-                    <div class="text-muted fs-7">
-                    Clients retained from the legacy client system.
-                    </div>
-                </div>
-
-                <div data-required-capability="clients.edit" class="ms-auto d-flex justify-content-end">
-
-                    <button
-                        type="button"
-                        class="btn border-0 p-0"
-                        data-bs-toggle="dropdown"
-                        aria-expanded="false"
-                        aria-label="Legacy Client option"
-                        title="Legacy Client option"
-                    >
-                        <i class="fa fa-ellipsis-v fs-5"></i>
-                    </button>
-
-                    <ul class="dropdown-menu dropdown-menu-end">
-
-                        <li>
-                            <h6 class="dropdown-header">
-                                Action
-                            </h6>
-                        </li>
-
-                        <li>
                             <button
                                 type="button"
-                                class="dropdown-item"
-                                id="viewSheet-opportunities-legacy"
+                                class="btn btn-light border-0"
+                                data-bs-toggle="dropdown"
+                                aria-expanded="false"
+                                aria-label="Legacy client options"
+                                title="Legacy client options"
                             >
-                                <i class="pe-7s-note2 me-2 text-info"></i>
-                                View Sheet
+                                <i class="fa fa-ellipsis-v"></i>
                             </button>
-                        </li>
 
-                    </ul>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li>
+                                    <h6 class="dropdown-header">Actions</h6>
+                                </li>
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="dropdown-item"
+                                        id="viewSheet-opportunities-legacy"
+                                    >
+                                        <i class="pe-7s-note2 me-2 text-info"></i>
+                                        View Sheet
+                                    </button>
+                                </li>
+                            </ul>
+
+                        </div>
+
+                    </div>
+
+                    <!-- LEGACY TABLE -->
+                    <div class="table-responsive d-none d-lg-block">
+                        <table
+                            id="opportunitiesLegacyTable"
+                            class="table table-hovered scrollbar-hover nowrap w-100"
+                        >
+                            <thead>
+                                <tr>
+                                    <th>Client Name</th>
+                                    <th>Type</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="opportunitiesLegacyBody" class="scrollbar-hover"></tbody>
+                        </table>
+                    </div>
+
+                    <!-- LEGACY MOBILE STACK -->
+                    <div
+                        id="opportunities-legacy-mobile"
+                        class="d-lg-none"
+                    ></div>
 
                 </div>
-
             </div>
-
-            <div class="table-responsive">
-                <table
-                    id="opportunitiesLegacyTable"
-                    class="table table-hovered scrollbar-hover nowrap w-100"
-                >
-                    <thead>
-                    <tr>
-                        <th>Client Name</th>
-                        <th>Type</th>
-                    </tr>
-                    </thead>
-
-                    <tbody id="opportunitiesLegacyBody" class="scrollbar-hover"></tbody>
-                </table>
-            </div>
-
         </div>
 
     </div>
 
-    <!-- Hourly -->
-    <div class="main-card card skeleton-target">
+    <!-- HOURLY CLIENTS & PROJECTS -->
+    <div class="card skeleton-target card-shadow-sm border-0">
 
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-            <div class="d-flex align-items-center gap-3 mb-3">
+            <!-- SECTION HEADER -->
+            <div class="d-flex flex-row justify-content-between align-items-center gap-3 mb-3">
 
                 <div>
-                    <h5 class="card-title mb-1">
-                    Hourly Clients &amp; Projects
+                    <h5 class="fw-bold text-dark mb-1">
+                        Hourly Clients &amp; Projects
                     </h5>
 
-                    <div class="text-muted fs-7">
-                    Clients and projects tracked through hourly work.
-                    </div>
+                    <p class="text-secondary font-size-sm mb-0">
+                        <span data-required-role="manager">
+                            Monthly hourly activity across your clients and projects.
+                        </span>
+                        <span data-required-role="admin">
+                            Organization-wide monthly hourly activity and manager comparisons.
+                        </span>
+                    </p>
                 </div>
 
-                <div data-required-capability="clients.edit" class="ms-auto d-flex justify-content-end">
+                <div data-required-role="manager" class="ms-auto">
 
-                    <!-- DESKTOP CONTROLS -->
-                    <div class="responsive-desktop-actions d-flex">
+                    <!-- DESKTOP ACTIONS -->
+                    <div class="responsive-desktop-actions d-flex align-items-center">
 
                         <button
                             type="button"
                             class="btn btn-gc me-2"
-                            data-required-role="manager"
                             id="add-opportunity-hourly"
                         >
-                            <i class="fa fa-bar-chart me-1"></i>
+                            <i class="fa fa-chart-bar me-1"></i>
                             Add Monthly Total
                         </button>
-                        
-                        <button
-                            type="button"
-                            class="btn border-0 p-0"
-                            data-bs-toggle="dropdown"
-                            aria-expanded="false"
-                            aria-label="Hourly option"
-                            title="Hourly option"
-                        >
-                            <i class="fa fa-ellipsis-v fs-5"></i>
-                        </button>
 
-                        <ul class="dropdown-menu dropdown-menu-end">
+                        <div class="dropdown">
+                            <button
+                                type="button"
+                                class="btn btn-light border-0"
+                                data-bs-toggle="dropdown"
+                                aria-expanded="false"
+                                aria-label="Hourly options"
+                                title="Hourly options"
+                            >
+                                <i class="fa fa-ellipsis-v"></i>
+                            </button>
 
-                            <li>
-                                <h6 class="dropdown-header">
-                                    Action
-                                </h6>
-                            </li>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li>
+                                    <h6 class="dropdown-header">Actions</h6>
+                                </li>
 
-                            <li>
-                                <button
-                                    type="button"
-                                    class="dropdown-item"
-                                    id="viewSheet-opportunities-hourly"
-                                >
-                                    <i class="pe-7s-note2 me-2 text-info"></i>
-                                    View Sheet
-                                </button>
-                            </li>
-
-                        </ul>
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="dropdown-item"
+                                        id="viewSheet-opportunities-hourly"
+                                    >
+                                        <i class="pe-7s-note2 me-2 text-info"></i>
+                                        View Sheet
+                                    </button>
+                                </li>
+                            </ul>
+                        </div>
 
                     </div>
 
-
-                    <!-- MOBILE CONTROLS -->
-                    <div class="responsive-mobile-actions dropdown mb-2">
+                    <!-- MOBILE ACTIONS -->
+                    <div class="responsive-mobile-actions dropdown">
 
                         <button
                             type="button"
@@ -402,21 +463,17 @@
                         </button>
 
                         <ul class="dropdown-menu dropdown-menu-end">
-
                             <li>
-                                <h6 class="dropdown-header">
-                                    Actions
-                                </h6>
+                                <h6 class="dropdown-header">Actions</h6>
                             </li>
 
                             <li>
                                 <button
                                     type="button"
                                     class="dropdown-item"
-                                    data-required-role="manager"
-                                    id="add-opportunity-hourly"
+                                    id="add-opportunity-hourly-mobile"
                                 >
-                                    <i class="pe-7s-display1 text-primary me-2"></i>
+                                    <i class="pe-7s-display1 me-2 text-primary"></i>
                                     Add Monthly Total
                                 </button>
                             </li>
@@ -425,13 +482,12 @@
                                 <button
                                     type="button"
                                     class="dropdown-item"
-                                    id="viewSheet-opportunities-hourly"
+                                    id="viewSheet-opportunities-hourly-mobile"
                                 >
                                     <i class="pe-7s-note2 me-2 text-info"></i>
                                     View Sheet
                                 </button>
                             </li>
-
                         </ul>
 
                     </div>
@@ -440,41 +496,53 @@
 
             </div>
 
+            <div
+                id="hourly-feedback"
+                class="inline-alert-feedback mb-3"
+                role="status"
+                aria-live="polite"
+                hidden
+            ></div>
 
+            <!-- CHART TOOLBAR -->
             <div class="chart-loading-container">
+
                 <div class="chart-float-panel">
 
-                    <div class="admin-chart-filters d-flex align-items-stretch gap-2 ml-md-auto me-2 mt-2" data-admin-chart="hourly" data-required-role="admin" data-admin-chart-filters="">
-
+                    <div
+                        class="admin-chart-filters d-flex align-items-center justify-content-end gap-2 mb-2"
+                        data-admin-chart="hourly"
+                        data-required-role="admin"
+                        data-admin-chart-filters=""
+                    >
                         <select class="custom-select js-select2 select2-sm select2-muted admin-chart-selection">
                             <optgroup label="Overview">
-                            <option value="overall">Overall</option>
-                            <option value="comparison">Comparison</option>
+                                <option value="overall">Overall</option>
+                                <option value="comparison">Comparison</option>
                             </optgroup>
 
-                            <optgroup label="Manager" class="admin-manager-options">
-                            </optgroup>
+                            <optgroup label="Manager" class="admin-manager-options"></optgroup>
                         </select>
-
                     </div>
 
                 </div>
 
+                <!-- LOADING OVERLAY -->
                 <div
                     id="chart-hourly-loading"
                     class="chart-loading-overlay"
                 >
                     <div class="chart-loading-content">
 
-                    <div class="bar-loader">
-                        <span></span>
-                        <span></span>
-                        <span></span>
-                    </div>
+                        <div class="bar-loader">
+                            <span></span>
+                            <span></span>
+                            <span></span>
+                        </div>
 
-                    <div class="chart-loading-text">
-                        Updating chart...
-                    </div>
+                        <div class="chart-loading-text">
+                            Updating chart...
+                        </div>
 
                     </div>
                 </div>
@@ -483,35 +551,42 @@
 
             </div>
 
+            <!-- TRACKED HOURS KPI -->
+            <div class="border-top mt-3 pt-3">
 
-            <div class="mt-3">
+                <div class="d-flex flex-row justify-content-between align-items-center">
 
-                <div class="card widget-content bg-light">
-                    <div class="widget-content-wrapper">
-                        <div class="widget-content-left">
-                            <div class="widget-heading text-dark">
+                    <div class="d-flex align-items-center">
+
+                        <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+                            <i class="pe-7s-clock" style="font-size: 1.5rem;"></i>
+                        </div>
+
+                        <div>
+                            <div class="fw-bold text-dark">
                                 Tracked Hours
                             </div>
-                            <div class="widget-subheading text-muted">
+
+                            <div class="text-secondary font-size-xs">
                                 Total hourly hours
                             </div>
                         </div>
 
-                        <div class="widget-content-right">
-                            <div
-                                class="widget-numbers text-primary"
-                                id="opportunities-total-hourly-hours"
-                            >
-                                <span>0</span>
-                            </div>
-                        </div>
                     </div>
+
+                    <div
+                        class="fw-bold text-primary"
+                        id="opportunities-total-hourly-hours"
+                        style="font-size: 1.6rem;"
+                    >
+                        <span>0</span>
+                    </div>
+
                 </div>
 
             </div>
 
         </div>
-
     </div>
 
-</div>
+</section>

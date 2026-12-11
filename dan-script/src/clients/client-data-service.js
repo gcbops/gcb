@@ -42,7 +42,6 @@ const ClientDataService = (() => {
     debug = false,
   ) {
     const log = (...args) => debug && console.log(...args);
-
     const cacheKey = getCacheKey(category);
 
     log("[renderClientDataByStatus] start", {
@@ -51,8 +50,6 @@ const ClientDataService = (() => {
       category,
       cacheKey,
     });
-
-    DataTableModule.showLoader(CLIENT_DATA_TABLE_ID);
 
     try {
       const [sessionId, signature] = await getAuthArgs();
@@ -67,11 +64,21 @@ const ClientDataService = (() => {
         debug,
       );
     } catch (error) {
+      DataTableModule.clearLoaderDelay(
+        CLIENT_DATA_TABLE_ID,
+        "#activity-today-mobile",
+      );
+
       if (handleInvalidSessionError(error)) {
         return;
       }
 
-      AppUtils.showError(error?.message || "Failed to load client data.");
+      const message = error?.message || "Failed to load client data.";
+      
+      TableModule.showRegularTableError(CLIENT_DATA_TABLE_ID, message);
+      AppUtils.errorDataMobileLoader(message, "#activity-today-mobile");
+
+      AppUtils.showError(message);
     }
   }
 
@@ -79,25 +86,45 @@ const ClientDataService = (() => {
     log("[renderClientDataByStatus] callback data:", data);
 
     if (!Array.isArray(data)) {
-      log("[renderClientDataByStatus] invalid data", data);
+      DataTableModule.clearLoaderDelay(
+        CLIENT_DATA_TABLE_ID,
+        "#activity-today-mobile",
+      );
 
-      DataTableModule.hideLoader(CLIENT_DATA_TABLE_ID);
       DataTableModule.showError(CLIENT_DATA_TABLE_ID);
 
-      AppUtils.showError("⚠️ Invalid client data.");
+      AppUtils.errorDataMobileLoader(
+        "Invalid client data.",
+        "#activity-today-mobile",
+      );
+
+      AppUtils.showError("Invalid client data.");
       return;
     }
 
     if (!data.length) {
-      DataTableModule.hideLoader(CLIENT_DATA_TABLE_ID);
+      DataTableModule.clearLoaderDelay(
+        CLIENT_DATA_TABLE_ID,
+        "#activity-today-mobile",
+      );
+      
       DataTableModule.showEmpty(CLIENT_DATA_TABLE_ID);
+
+      AppUtils.emptyDataMobileLoader(
+        "No activities found.",
+        "#activity-today-mobile",
+      );
 
       ActivityToday.startRefresh("#table");
       return;
     }
 
-    // Render the Activity Today records.
     ActivityToday.renderClientData(data, title);
+
+    DataTableModule.clearLoaderDelay(
+      CLIENT_DATA_TABLE_ID,
+      "#activity-today-mobile",
+    );
   }
 
   function getCacheKey(category) {
@@ -113,6 +140,13 @@ const ClientDataService = (() => {
       debug && console.log("[renderActivePaidOwedClients]", ...args);
 
     const tableId = ACTIVE_CLIENTS_TABLE_ID;
+
+    TableModule.showRegularTableLoader(tableId, "Loading active clients...");
+
+    AppUtils.showDataMobileLoader(
+      "Loading active clients...",
+      "#active-clients-mobile",
+    );
 
     try {
       const [sessionId, signature] = await getAuthArgs();
@@ -171,12 +205,12 @@ const ClientDataService = (() => {
   function initPaidOwedDataTable(sessionId, signature, debug = false, callback) {
     const tableId = ACTIVE_CLIENTS_TABLE_ID;
 
-    const table = DataTableModule.init(
-      "Active Clients",
+    const table = DataTableModule.init({
+      title: "Active Clients",
       tableId,
       debug,
-      {
-        processing: false,
+      options: {
+        processing: true,
         serverSide: false,
         searching: true,
         order: [[1, "asc"]],
@@ -216,7 +250,10 @@ const ClientDataService = (() => {
               });
             },
 
-            onError: fail,
+            onError: (error) => {
+              console.error("[ActiveClients] AJAX failed:", error);
+              fail(error);
+            },
           });
         },
 
@@ -405,14 +442,31 @@ const ClientDataService = (() => {
             data: [],
           }),
         },
+
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No active clients found",
+          message: "There are no active clients to display.",
+        },
+
+        initialState: {
+          icon: "pe-7s-users",
+          title: "Active clients",
+          message:
+            "Your active client records will appear here once available.",
+        },
       },
 
       // DataTableModule calls this through initComplete.
       callback,
-    );
+    });
 
     if (!table) {
       paidOwedTableInitializing = false;
+
+      TableModule.hideRegularTableLoader(tableId);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
       return;
     }
 
@@ -703,16 +757,12 @@ const ClientDataService = (() => {
 
     const safeName = AppUtils.escapeHtml(String(row?.client || "").trim());
 
-    const managerName = showManager
-      ? AppUtils.escapeHtml(String(row?.managerName || "").trim())
+    const managerId = showManager
+      ? AppUtils.escapeHtml(String(row?.managerId || "").trim())
       : "";
 
-    const managerBadge = managerName
-      ? `
-            <span class="badge bg-light text-muted border ms-2 fw-normal">
-                ${managerName}
-            </span>
-        `
+    const managerName = showManager
+      ? AppUtils.escapeHtml(String(row?.managerName || "").trim())
       : "";
 
     const statusHtml = isIdle
@@ -732,9 +782,10 @@ const ClientDataService = (() => {
             tabindex="0"
             data-client-details
             data-client-name="${safeName}"
+            data-manager-id="${managerId}"
+            data-manager-name="${managerName}"
         >
             <span>${safeName}</span>
-            ${managerBadge}
         </td>
 
         <td class="align-middle datatable--chart-cell">
@@ -773,6 +824,10 @@ const ClientDataService = (() => {
 
     const safeName = AppUtils.escapeHtml(String(row?.client || "").trim());
 
+    const managerId = showManager
+      ? AppUtils.escapeHtml(String(row?.managerId || "").trim())
+      : "";
+
     const managerName = showManager
       ? AppUtils.escapeHtml(String(row?.managerName || "").trim())
       : "";
@@ -789,7 +844,7 @@ const ClientDataService = (() => {
       ? `<span class="badge bg-danger">Idle</span>`
       : `<span class="badge bg-success">Online</span>`;
 
-    card.className = "admin-mobile-client-card";
+    card.className = "table-details-mobile-stack-card";
     card.dataset.clientStatus = statusValue;
 
     card.innerHTML = `
@@ -803,6 +858,8 @@ const ClientDataService = (() => {
                     tabindex="0"
                     data-client-details
                     data-client-name="${safeName}"
+                    data-manager-id="${managerId}"
+                    data-manager-name="${managerName}"
                 >
                     ${safeName}
                 </div>
@@ -833,32 +890,32 @@ const ClientDataService = (() => {
             </div>
         </div>
 
-        <div class="admin-mobile-manager-metrics">
+        <div class="table-details-mobile-stack-metrics">
 
             <div>
                 <div class="text-muted fs-8">Total Owed</div>
-                <div class="font-weight-bold">
+                <div class="fw-bold">
                     ${formatAmount(row?.totalOwed)}
                 </div>
             </div>
 
             <div>
                 <div class="text-muted fs-8">Current Month Owed</div>
-                <div class="font-weight-bold">
+                <div class="fw-bold">
                     ${formatAmount(row?.currentMonthOwed)}
                 </div>
             </div>
 
             <div>
                 <div class="text-muted fs-8">Total Paid</div>
-                <div class="font-weight-bold">
+                <div class="fw-bold">
                     ${formatAmount(row?.totalPaid)}
                 </div>
             </div>
 
             <div>
                 <div class="text-muted fs-8">Today</div>
-                <div class="font-weight-bold">
+                <div class="fw-bold">
                     ${statusValue === "idle" ? "Idle" : "Online"}
                 </div>
             </div>
@@ -1132,6 +1189,13 @@ const ClientDataService = (() => {
 
     log("[renderAdminActivePaidOwedClients] loading");
 
+    TableModule.showRegularTableLoader(tableId, "Loading active clients...");
+
+    AppUtils.showDataMobileLoader(
+      "Loading active clients...",
+      "#active-clients-mobile",
+    );
+
     try {
       const [sessionId, signature] = await getAuthArgs();
 
@@ -1212,12 +1276,12 @@ const ClientDataService = (() => {
   ) {
     const tableId = ACTIVE_CLIENTS_TABLE_ID;
 
-    const table = DataTableModule.init(
-      "Admin Active Clients",
+    const table = DataTableModule.init({
+      title: "Admin Active Clients",
       tableId,
       debug,
-      {
-        processing: false,
+      options: {
+        processing: true,
         serverSide: false,
         searching: true,
         order: [[1, "asc"]],
@@ -1433,11 +1497,29 @@ const ClientDataService = (() => {
             data: [],
           }),
         },
+
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No active clients found",
+          message: "No manager active client records are currently available.",
+        },
+
+        initialState: {
+          icon: "pe-7s-users",
+          title: "Organization active clients",
+          message:
+            "Manager and active client records will appear here once available.",
+        },
       },
       callback,
-    );
+    });
 
-    if (!table) {return;}
+    if (!table) {
+      TableModule.hideRegularTableLoader(tableId);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+      return;
+    }
 
     table.off("draw.dt.adminPaidOwed");
 
@@ -1461,7 +1543,7 @@ const ClientDataService = (() => {
 
     const details = document.createElement("div");
     details.id = detailsId;
-    details.className = "admin-manager-mobile-details d-none";
+    details.className = "admin-manager-mobile-details p-3 d-none";
 
     clients.forEach((client) => {
       details.appendChild(
@@ -1483,7 +1565,7 @@ const ClientDataService = (() => {
 
       <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
         <div class="min-w-0">
-          <div class="font-weight-bold">${managerName}</div>
+          <div class="fw-bold">${managerName}</div>
           <small class="text-muted">
             ${Number(manager.clientCount ?? clients.length) || 0} active clients
           </small>
@@ -1493,7 +1575,7 @@ const ClientDataService = (() => {
           type="button"
           class="btn btn-sm btn-light admin-mobile-toggle"
           data-admin-client-toggle
-          data-admin-mobile-manager-toggle="${detailsId}"
+          data-table-details-mobile-stack-toggle="${detailsId}"
           aria-expanded="false"
           title="View clients"
         >
@@ -1501,20 +1583,20 @@ const ClientDataService = (() => {
         </button>
       </div>
 
-      <div class="admin-mobile-manager-metrics">
+      <div class="table-details-mobile-stack-metrics">
         <div>
           <div class="text-muted fs-8">Total Owed</div>
-          <div class="font-weight-bold">${formatAmount(manager.totalOwed)}</div>
+          <div class="fw-bold">${formatAmount(manager.totalOwed)}</div>
         </div>
 
         <div>
           <div class="text-muted fs-8">Current Month Owed</div>
-          <div class="font-weight-bold">${formatAmount(manager.currentMonthOwed)}</div>
+          <div class="fw-bold">${formatAmount(manager.currentMonthOwed)}</div>
         </div>
 
         <div>
           <div class="text-muted fs-8">Total Paid</div>
-          <div class="font-weight-bold">${formatAmount(manager.totalPaid)}</div>
+          <div class="fw-bold">${formatAmount(manager.totalPaid)}</div>
         </div>
       </div>
 
@@ -1592,12 +1674,12 @@ const ClientDataService = (() => {
       );
 
     $(document)
-      .off("click.adminPaidOwedMobile", "[data-admin-mobile-manager-toggle]")
+      .off("click.adminPaidOwedMobile", "[data-table-details-mobile-stack-toggle]")
       .on(
         "click.adminPaidOwedMobile",
-        "[data-admin-mobile-manager-toggle]",
+        "[data-table-details-mobile-stack-toggle]",
         function () {
-          const detailsId = $(this).attr("data-admin-mobile-manager-toggle");
+          const detailsId = $(this).attr("data-table-details-mobile-stack-toggle");
 
           const details = document.getElementById(detailsId);
           if (!details) {return;}
@@ -1663,6 +1745,19 @@ const ClientDataService = (() => {
   }
 
   function handleAdminPaidOwedData(data, isFresh = false) {
+    if (!Array.isArray(data)) {
+      const message = "Invalid admin active clients response.";
+
+      TableModule.hideRegularTableLoader(ACTIVE_CLIENTS_TABLE_ID);
+      AppUtils.hideDataMobileLoader("#active-clients-mobile");
+
+      TableModule.showRegularTableError(ACTIVE_CLIENTS_TABLE_ID, message);
+      AppUtils.errorDataMobileLoader(message, "#active-clients-mobile");
+
+      console.error("[AdminActiveClients] Invalid response:", data);
+      return;
+    }
+    
     const managers = normalizeAdminPaidOwedManagers(data);
 
     let chartIndex = 0;

@@ -63,35 +63,31 @@ const ReportGenerator = (() => {
 
     try {
       const [sessionId, signature] = await getAuthArgs();
-      AppUtils.gScriptRun({
-        gscriptFunc: "checkExistingReport",
-        args: [sessionId, signature, type, reportName],
 
-        onError: (err) => {
-          setGenerateState(type, false, loading);
-          AppUtils.showError(err);
-        },
+      const existing = await checkExistingReportWithCache(
+        type,
+        reportName,
+        sessionId,
+        signature,
+      );
 
-        onSuccess: async (result) => {
-          if (!result.exists) {
-            loading.setText("Generating Report");
-            requestReportGeneration(cfg, type, btn, params, loading);
-            return;
-          }
+      if (!existing?.exists) {
+        loading.setText("Generating Report");
+        requestReportGeneration(cfg, type, btn, params, loading);
+        return;
+      }
 
-          const choice = await confirmExistingReport(result.report);
+      const choice = await confirmExistingReport(existing.report);
 
-          if (choice?.cancelled || choice?.downloaded) {
-            setGenerateState(type, false, loading);
-            return;
-          }
+      if (choice?.cancelled || choice?.downloaded) {
+        setGenerateState(type, false, loading);
+        return;
+      }
 
-          if (choice?.regenerate) {
-            loading.setText("Generating Report");
-            requestReportGeneration(cfg, type, btn, params, loading);
-          }
-        },
-      });
+      if (choice?.regenerate) {
+        loading.setText("Generating Report");
+        requestReportGeneration(cfg, type, btn, params, loading);
+      }
     } catch (error) {
       setGenerateState(type, false, loading);
 
@@ -264,13 +260,15 @@ const ReportGenerator = (() => {
       const ns = ".queuedReportExists";
       let settled = false;
 
-      const finish = (result) => {
+      const finish = async (result) => {
         if (settled) {
           return;
         }
 
         settled = true;
-        AppUtils.closeModal("#app-modal");
+
+        await AppUtils.closeModal("#app-modal");
+
         resolve(result);
       };
 
@@ -364,6 +362,65 @@ const ReportGenerator = (() => {
       });
     });
   }
+
+  function getCachedExistingReport(type, reportName) {
+    const cacheKey =
+      type === "monthly" ? "monthlyReportsPageData" : "yearlyReportsPageData";
+
+    const cachedData = AppUtils.cacheGet(cacheKey);
+
+    if (!Array.isArray(cachedData?.reportLogs)) {
+      return null;
+    }
+
+    const normalizedName = String(reportName).trim().toLowerCase();
+
+    const report = cachedData.reportLogs.find(
+      (item) =>
+        String(item?.name || "")
+          .trim()
+          .toLowerCase() === normalizedName,
+    );
+
+    // Only use a cached record if it has a usable report link.
+    if (!report || !getSafeReportUrl(report.link)) {
+      return null;
+    }
+
+    return report;
+  }
+
+  async function checkExistingReportWithCache(
+    type,
+    reportName,
+    sessionId,
+    signature,
+  ) {
+    try {
+      const cachedReport = getCachedExistingReport(type, reportName);
+
+      if (cachedReport) {
+        return {
+          exists: true,
+          report: cachedReport,
+          source: "cache",
+        };
+      }
+    } catch (error) {
+      console.warn(
+        "[Reports] Existing report cache lookup failed. Using server:",
+        error,
+      );
+    }
+
+    // Cache miss: use the existing authoritative server check.
+    return callGScriptAsync("checkExistingReport", [
+      sessionId,
+      signature,
+      type,
+      reportName,
+    ]);
+  }
   
   async function generateReportRequest(payload, { requestId, updateProgress }) {
     const type = String(payload?.type || "").toLowerCase();
@@ -394,12 +451,12 @@ const ReportGenerator = (() => {
 
     const [sessionId, signature] = await getAuthArgs();
 
-    const existing = await callGScriptAsync("checkExistingReport", [
-      sessionId,
-      signature,
+    const existing = await checkExistingReportWithCache(
       type,
       reportName,
-    ]);
+      sessionId,
+      signature,
+    );
 
     if (existing?.exists) {
       const choice = await confirmExistingReport(existing.report);

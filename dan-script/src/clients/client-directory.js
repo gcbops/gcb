@@ -14,6 +14,8 @@ const ClientDirectory = (() => {
 
   const TABLE_ID = "#clientsTable";
   const TABLE_TITLE = "Clients";
+  const ADMIN_TABLE_ID = "#adminManagersTable";
+
   const CACHE_KEY = "clientDirectoryData";
   const SERVER_FUNCTION = "getClientDirectoryData";
 
@@ -73,6 +75,7 @@ const ClientDirectory = (() => {
     }
 
     loadMemberData(source);
+    bindDirectoryEvents();
   }
 
   function loadMemberData(source = CACHE_KEY) {
@@ -95,13 +98,18 @@ const ClientDirectory = (() => {
     adminManagerDetailsPending.clear();
 
     TableModule.destroyMobileStackControls(TABLE_ID);
-    TableModule.destroyMobileStackControls("#adminManagersTable");
+    TableModule.destroyMobileStackControls(ADMIN_TABLE_ID);
 
     DataTableModule.destroy(TABLE_ID);
-    DataTableModule.destroy("#adminManagersTable");
+    DataTableModule.destroy(ADMIN_TABLE_ID);
 
+    AppUtils.destroyQuickSearch("clientDirectoryQuickSearch");
+    AppUtils.destroyQuickSearch("adminClientDirectoryQuickSearch");
+
+    $(document).off(".clientDirectoryDetails");
     $(document).off(".clientDirectoryAdmin");
     $(document).off(".adminClientDirectory");
+    $(document).off(".adminClientDirectoryDetails");
     $(document).off("[data-admin-client-toggle]");
   }
 
@@ -114,36 +122,41 @@ const ClientDirectory = (() => {
     TableModule.destroyMobileStackControls(TABLE_ID);
     DataTableModule.destroy(TABLE_ID);
 
-    DataTableModule.init(TABLE_TITLE, TABLE_ID, false, {
-      serverSide: true,
-      processing: true,
-      searching: true,
-      searchDelay: 350,
-      orderMulti: false,
-      deferRender: true,
-      scrollCollapse: true,
-      order: [[0, "asc"]],
+    DataTableModule.init({
+      title: TABLE_TITLE,
+      tableId: TABLE_ID,
+      debug: false,
 
-      layout: {
-        topStart: null,
-        topEnd: null,
-        bottomStart: ["info"],
-        bottomEnd: ["search", "paging"],
-      },
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        orderMulti: false,
+        deferRender: true,
+        scrollCollapse: true,
+        order: [[0, "asc"]],
 
-      columns: [
-        {
-          data: "name",
-          render: (value, type) => {
-            const name = String(value || "");
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search", "paging"],
+        },
 
-            if (type !== "display") {
-              return name;
-            }
+        columns: [
+          {
+            data: "name",
+            render: (value, type) => {
+              const name = String(value || "");
 
-            const safeName = AppUtils.escapeHtml(name);
+              if (type !== "display") {
+                return name;
+              }
 
-            return `
+              const safeName = AppUtils.escapeHtml(name);
+
+              return `
             <span
               class="client-action-name client-profile-trigger"
               role="button"
@@ -154,174 +167,184 @@ const ClientDirectory = (() => {
               ${safeName}
             </span>
           `;
+            },
           },
-        },
-        {
-          data: "projects",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display"
-              ? Number(value || 0).toLocaleString("en-PH")
-              : value,
-        },
-        {
-          data: "hours",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display" ? formatHours(value) : value,
-        },
-        {
-          data: "paid",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display" ? formatAmount(value) : value,
-        },
-        {
-          data: "owed",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display" ? formatAmount(value) : value,
-        },
-        {
-          data: "collectionRate",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display" ? formatPercent(value) : value,
-        },
-        {
-          data: "debtExposure",
-          className: "text-center",
-          render: (value, type) =>
-            type === "display" ? formatPercent(value) : value,
-        },
-      ],
+          {
+            data: "projects",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display"
+                ? Number(value || 0).toLocaleString("en-PH")
+                : value,
+          },
+          {
+            data: "hours",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatHours(value) : value,
+          },
+          {
+            data: "paid",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : value,
+          },
+          {
+            data: "owed",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatAmount(value) : value,
+          },
+          {
+            data: "collectionRate",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatPercent(value) : value,
+          },
+          {
+            data: "debtExposure",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatPercent(value) : value,
+          },
+        ],
 
-      ajax: (request, done, settings, context, fail) => {
-        AppUtils.gScriptRun({
-          gscriptFunc: SERVER_FUNCTION,
-          args: [context.sessionId, context.signature, context.request],
-          staleCheck: true,
-          onSuccess: done,
-          onError: fail,
-        });
-      },
-
-      batchCache: {
-        enabled: true,
-        expiry: DIRECTORY_CACHE_EXPIRY,
-        backgroundRefresh: true,
-
-        getKey: async (dtRequest) => {
-          const requestVersion = directoryRequestVersion;
-
-          const [sessionId, signature] = await getAuthArgs();
-
-          if (!initialized || requestVersion !== directoryRequestVersion) {
-            return null;
-          }
-
-          const request = DataTableModule.normalizeRequest(dtRequest);
-
-          const cacheIdentity = DataTableModule.createCacheIdentity(
-            DIRECTORY_CACHE_PREFIX,
-            [sessionId, signature],
-            {
-              start: request.start,
-              length: request.length,
-              search: request.search,
-              orderColumn: request.orderColumn,
-              orderDirection: request.orderDirection,
-            },
-          );
-
-          if (request.draw >= directoryLatestDraw) {
-            directoryLatestDraw = request.draw;
-            directoryLatestCacheIdentity = cacheIdentity;
-          }
-
-          return {
-            key: cacheIdentity,
-            context: {
-              sessionId,
-              signature,
-              request,
-              requestVersion,
-              cacheIdentity,
-            },
-          };
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: SERVER_FUNCTION,
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
         },
 
-        isCurrent: (context) =>
-          !!context &&
-          initialized &&
-          context.requestVersion === directoryRequestVersion &&
-          context.request.draw === directoryLatestDraw &&
-          context.cacheIdentity === directoryLatestCacheIdentity,
+        batchCache: {
+          enabled: true,
+          expiry: DIRECTORY_CACHE_EXPIRY,
+          backgroundRefresh: true,
 
-        shouldBypassCache: () => {
-          const shouldBypass = forceDirectoryRefresh;
-          forceDirectoryRefresh = false;
-          return shouldBypass;
-        },
+          getKey: async (dtRequest) => {
+            const requestVersion = directoryRequestVersion;
 
-        onCacheMiss: () => {
-          const table = DataTableModule.getInstance(TABLE_ID);
-          const hasExistingRows = table && table.rows().any();
+            const [sessionId, signature] = await getAuthArgs();
 
-          if (!hasExistingRows && memberDirectoryInitialLoad) {
-            TableModule.showRegularTableLoader(TABLE_ID, "Loading clients...");
+            if (!initialized || requestVersion !== directoryRequestVersion) {
+              return null;
+            }
 
-            AppUtils.showDataMobileLoader(
-              "Loading clients...",
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              DIRECTORY_CACHE_PREFIX,
+              [sessionId, signature],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+              },
+            );
+
+            if (request.draw >= directoryLatestDraw) {
+              directoryLatestDraw = request.draw;
+              directoryLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            initialized &&
+            context.requestVersion === directoryRequestVersion &&
+            context.request.draw === directoryLatestDraw &&
+            context.cacheIdentity === directoryLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceDirectoryRefresh;
+            forceDirectoryRefresh = false;
+            return shouldBypass;
+          },
+
+          onCacheMiss: () => {
+            const table = DataTableModule.getInstance(TABLE_ID);
+            const hasExistingRows = table && table.rows().any();
+
+            if (!hasExistingRows && memberDirectoryInitialLoad) {
+              DataTableModule.showLoaderDelayed(TABLE_ID, {
+                delay: 3000,
+                message: "Loading clients...",
+                mobileContainerId: "#client-directory-mobile",
+              });
+            }
+          },
+
+          onCachedData: (response) => {
+            memberDirectoryInitialLoad = false;
+
+            applyMemberDirectoryResponse(response);
+          },
+
+          onFreshData: (response) => {
+            memberDirectoryInitialLoad = false;
+
+            applyMemberDirectoryResponse(response);
+          },
+
+          onError: (error, context, request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            DataTableModule.clearLoaderDelay(
+              TABLE_ID,
               "#client-directory-mobile",
             );
-          }
+
+            memberDirectoryInitialLoad = false;
+
+            if (!handleInvalidSessionError(error)) {
+              const message = error?.message || "Failed to load clients.";
+
+              console.error(message, error);
+              TableModule.showRegularTableError(TABLE_ID, message);
+              AppUtils.errorDataMobileLoader(
+                message,
+                "#client-directory-mobile",
+              );
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
         },
 
-        onCachedData: (response) => {
-          TableModule.hideRegularTableLoader(TABLE_ID);
-          AppUtils.hideDataMobileLoader("#client-directory-mobile");
-
-          memberDirectoryInitialLoad = false;
-          setDirectoryInitialLoading(TABLE_ID, false);
-
-          applyMemberDirectoryResponse(response);
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No clients found",
+          message: "No clients match your search.",
         },
 
-        onFreshData: (response) => {
-          TableModule.hideRegularTableLoader(TABLE_ID);
-          AppUtils.hideDataMobileLoader("#client-directory-mobile");
-
-          memberDirectoryInitialLoad = false;
-          setDirectoryInitialLoading(TABLE_ID, false);
-
-          applyMemberDirectoryResponse(response);
+        initialState: {
+          icon: "pe-7s-users",
+          title: "Client directory",
+          message: "Your client records will appear here once available.",
         },
-
-        onError: (error, context, request, isBackground) => {
-          if (isBackground) {return;}
-
-          TableModule.hideRegularTableLoader(TABLE_ID);
-          AppUtils.hideDataMobileLoader("#client-directory-mobile");
-
-          memberDirectoryInitialLoad = false;
-          setDirectoryInitialLoading(TABLE_ID, false);
-
-          if (!handleInvalidSessionError(error)) {
-            const message = error?.message || "Failed to load active clients.";
-
-            console.error(message, error);
-            TableModule.showRegularTableError(TABLE_ID, message);
-            AppUtils.errorDataMobileLoader(message, "#client-directory-mobile");
-          }
-        },
-
-        errorResponse: (request) => ({
-          draw: request.draw,
-          recordsTotal: 0,
-          recordsFiltered: 0,
-          data: [],
-        }),
       },
     });
 
@@ -353,9 +376,14 @@ const ClientDirectory = (() => {
       },
     });
 
-    if (memberDirectoryInitialLoad) {
-      setDirectoryInitialLoading(TABLE_ID, true);
-    }
+    AppUtils.initQuickSearch({
+      tableId: TABLE_ID,
+      mobileContainerId: "#client-directory-mobile",
+      namespace: "clientDirectoryQuickSearch",
+      debug: false,
+      position: "center",
+      duration: 1000,
+    });
   }
 
   function hashDirectoryValue(value) {
@@ -376,7 +404,7 @@ const ClientDirectory = (() => {
 
     renderDirectorySummary(response.summary || {});
 
-    AppUtils.hideDataMobileLoader("#client-directory-mobile");
+    DataTableModule.clearLoaderDelay(TABLE_ID, "#client-directory-mobile");
   }
 
   function clearClientDirectoryPageCache() {
@@ -430,18 +458,6 @@ const ClientDirectory = (() => {
     })}${suffix}`;
   }
 
-  function setDirectoryInitialLoading(tableId, loading) {
-    const wrapperId = `${tableId.replace(/^#/, "")}_wrapper`;
-
-    const $wrapper = $(`#${wrapperId}`);
-
-    if (loading) {
-      $wrapper.addClass("directory-initial-loading");
-    } else {
-      $wrapper.removeClass("directory-initial-loading");
-    }
-  }
-
   function getClientProfilePopoverOptions(client) {
     return {
       profileButton: true,
@@ -491,6 +507,150 @@ const ClientDirectory = (() => {
     return `${((Number(value) || 0) * 100).toFixed(2)}%`;
   }
 
+  function escapeDirectoryHtml(value) {
+    return $("<div>")
+      .text(String(value ?? ""))
+      .html();
+  }
+
+  function renderMemberClientDirectory(clients = []) {
+    const $mobileContainer = $("#client-directory-mobile");
+
+    if (!$mobileContainer.length) {return;}
+
+    const formatNumber = (value) =>
+      (Number(value) || 0).toLocaleString("en-US", {
+        maximumFractionDigits: 2,
+      });
+
+    const formatPercent = (value) => `${formatNumber(value)}%`;
+
+    const escapeHtml = (value) =>
+      $("<div>")
+        .text(String(value ?? ""))
+        .html();
+
+    if (!clients.length) {
+      $mobileContainer.html(`
+      <div class="admin-client-empty">
+        <i class="fa fa-folder-open"></i>
+        <strong>No clients found</strong>
+        <span>There are currently no client records available.</span>
+      </div>
+    `);
+
+      return;
+    }
+
+    const mobileCards = clients.map((client) => {
+      const clientName = String(client.name || "Unnamed Client");
+      const safeClientName = escapeHtml(clientName);
+
+      return `
+      <div class="table-details-mobile-stack-card">
+
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
+            <strong
+              class="client-action-name"
+              data-client-details
+              data-client-name="${safeClientName}"
+            >
+              ${safeClientName}
+            </strong>
+          </div>
+        </div>
+
+        <div class="table-details-mobile-stack-metrics">
+
+          <div>
+            <span>Projects</span>
+            <strong>${formatNumber(client.projects)}</strong>
+          </div>
+
+          <div>
+            <span>Total Hours</span>
+            <strong>${formatNumber(client.hours)}</strong>
+          </div>
+
+          <div>
+            <span>Paid Hours</span>
+            <strong>${formatNumber(client.paid)}</strong>
+          </div>
+
+          <div>
+            <span>Owed Hours</span>
+            <strong>${formatNumber(client.owed)}</strong>
+          </div>
+
+        </div>
+
+        <div class="table-details-mobile-stack-footer">
+          <div>
+            <span>Collection</span>
+            <strong>${formatPercent(client.collectionRate)}</strong>
+          </div>
+
+          <div>
+            <span>Debt Exposure</span>
+            <strong>${formatPercent(client.debtExposure)}</strong>
+          </div>
+        </div>
+
+      </div>
+    `;
+    });
+
+    $mobileContainer.html(mobileCards.join(""));
+  }
+
+  function bindDirectoryEvents() {
+    $(document)
+      .off("click.clientDirectoryDetails", "[data-client-details]")
+      .on(
+        "click.clientDirectoryDetails",
+        "[data-client-details]",
+        handleClientDetailsClick,
+      );
+
+    $(document)
+      .off("keydown.clientDirectoryDetails", "[data-client-details]")
+      .on(
+        "keydown.clientDirectoryDetails",
+        "[data-client-details]",
+        function (event) {
+          if (event.key !== "Enter" && event.key !== " ") {
+            return;
+          }
+
+          event.preventDefault();
+          handleClientDetailsClick(event);
+        },
+      );
+  }
+
+  function handleClientDetailsClick(event) {
+    const trigger = event.target.closest("[data-client-details]");
+
+    if (!trigger) {
+      return;
+    }
+
+    const clientName = trigger.dataset.clientName?.trim();
+
+    if (!clientName) {
+      AppUtils.showFeedback("Client information is missing.", {
+        target: "#client-directory-feedback",
+        type: "warning",
+      });
+      return;
+    }
+
+    ProfilePopoverModule.openClientDetails(clientName);
+  }
+
+  // admin
+
   function loadAdminData() {
     loadAdminManagersTable();
   }
@@ -512,7 +672,9 @@ const ClientDirectory = (() => {
 
     const $mobileContainer = $(".gc-table-mobile");
 
-    if (!$mobileContainer.length) {return;}
+    if (!$mobileContainer.length) {
+      return;
+    }
 
     if (!managers.length) {
       $mobileContainer.html(`
@@ -544,13 +706,13 @@ const ClientDirectory = (() => {
         </div>
       `
         : `
-        <div class="admin-mobile-manager-details">
+        <div class="table-details-mobile-stack-details">
           <div class="admin-mobile-section-heading">
             <strong>Manager Overview</strong>
             <span>${formatNumber(manager.clientCount)} Clients</span>
           </div>
 
-          <div class="admin-mobile-manager-metrics">
+          <div class="table-details-mobile-stack-footer">
             <div>
               <span>Projects</span>
               <strong>${formatNumber(manager.projectCount)}</strong>
@@ -596,10 +758,10 @@ const ClientDirectory = (() => {
       `;
 
       return `
-      <div class="admin-mobile-manager-card">
+      <div class="table-details-mobile-stack-card">
 
-        <div class="admin-mobile-manager-heading">
-          <div class="admin-mobile-manager-identity">
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
             <strong>${managerName}</strong>
             <small>${safeManagerId}</small>
           </div>
@@ -607,7 +769,7 @@ const ClientDirectory = (() => {
           ${
             failed
               ? `
-                <span class="admin-mobile-manager-error">
+                <span class="table-details-mobile-stack-error">
                   <i class="fa fa-exclamation-circle"></i>
                   Unavailable
                 </span>
@@ -628,7 +790,7 @@ const ClientDirectory = (() => {
           }
         </div>
 
-        <div class="admin-mobile-manager-summary">
+        <div class="table-details-mobile-stack-summary">
           <div>
             <span>Clients</span>
             <strong>${formatNumber(manager.clientCount)}</strong>
@@ -665,7 +827,7 @@ const ClientDirectory = (() => {
             ? details
             : `
               <div
-                class="admin-mobile-manager-expanded d-none"
+                class="table-details-mobile-stack-expanded d-none"
                 data-admin-manager-details="${safeManagerId}"
               >
                 ${details}
@@ -681,31 +843,30 @@ const ClientDirectory = (() => {
 
     // Preserve incomplete-manager reporting.
     const errors = Array.isArray(data.errors) ? data.errors : [];
-    const $errorNotice = $("#adminClientDirectoryErrors");
+    
+    if (errors.length) {
+      const message = `${errors.length} of ${Number(data.summary?.totalManagers || managers.length)} managers could not be loaded. Some directory totals may be incomplete. `;
 
-    if ($errorNotice.length) {
-      if (errors.length) {
-        $errorNotice.removeClass("d-none").html(`
-        <i class="fa fa-exclamation-triangle mr-1"></i>
-        ${errors.length} of ${Number(data.summary?.totalManagers || managers.length)}
-        managers could not be loaded. Some directory totals may be incomplete.
-      `);
-      } else {
-        $errorNotice.addClass("d-none").empty();
-      }
+      AppUtils.showFeedback(message, {
+        target: "#client-directory-feedback",
+        type: "error",
+      });
+
+      console.error("[ClientDirectory] Error:", data.errors || message);
     }
   }
 
   function loadAdminManagersTable() {
     adminDirectoryInitialLoad = true;
 
-    DataTableModule.destroy("#adminManagersTable");
+    DataTableModule.destroy(ADMIN_TABLE_ID);
 
-    DataTableModule.init(
-      "Admin Client Directory",
-      "#adminManagersTable",
-      false,
-      {
+    DataTableModule.init({
+      title: "Admin Client Directory",
+      tableId: ADMIN_TABLE_ID,
+      debug: false,
+
+      options: {
         serverSide: true,
         processing: true,
         searching: true,
@@ -885,21 +1046,19 @@ const ClientDirectory = (() => {
           },
 
           onCacheMiss: (context) => {
-            if (!context) {return;}
+            if (!context) {
+              return;
+            }
 
-            const table = DataTableModule.getInstance("#adminManagersTable");
+            const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
             const hasExistingRows = table && table.rows().any();
 
             if (!hasExistingRows && adminDirectoryInitialLoad) {
-              TableModule.showRegularTableLoader(
-                "#adminManagersTable",
-                "Loading managers...",
-              );
-
-              AppUtils.showDataMobileLoader(
-                "Loading clients...",
-                "#client-directory-mobile",
-              );
+              DataTableModule.showLoaderDelayed(ADMIN_TABLE_ID, {
+                delay: 3000,
+                message: "Loading managers...",
+                mobileContainerId: "#client-directory-mobile",
+              });
             }
           },
 
@@ -912,15 +1071,27 @@ const ClientDirectory = (() => {
           },
 
           onError: (error, context, request, isBackground) => {
-            if (isBackground) {return;}
+            if (isBackground) {
+              return;
+            }
 
-            TableModule.hideRegularTableLoader("#adminManagersTable");
+            DataTableModule.clearLoaderDelay(
+              ADMIN_TABLE_ID,
+              "#client-directory-mobile",
+            );
 
             adminDirectoryInitialLoad = false;
-            setDirectoryInitialLoading("#adminManagersTable", false);
 
             if (!handleInvalidSessionError(error)) {
-              AppUtils.showError("Unable to load the admin client directory.");
+              const message =
+                error?.message || "Unable to load the admin client directory.";
+
+              console.error(message, error);
+              TableModule.showRegularTableError(TABLE_ID, message);
+              AppUtils.errorDataMobileLoader(
+                message,
+                "#client-directory-mobile",
+              );
             }
           },
 
@@ -938,121 +1109,49 @@ const ClientDirectory = (() => {
           },
 
           onBackgroundRefreshComplete: (expandedManagerIds, response) => {
-            if (!response || !expandedManagerIds?.length) {return;}
+            if (!response || !expandedManagerIds?.length) {
+              return;
+            }
 
             restoreExpandedAdminManagers(expandedManagerIds);
           },
         },
-      },
-    );
 
-    if (adminDirectoryInitialLoad) {
-      setDirectoryInitialLoading("#adminManagersTable", true);
-    }
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No managers found",
+          message: "No managers match your search.",
+        },
+
+        initialState: {
+          icon: "pe-7s-users",
+          title: "Client directory",
+          message:
+            "Manager and client information will appear here once available.",
+        },
+      },
+    });
+
+    AppUtils.initQuickSearch({
+      tableId: ADMIN_TABLE_ID,
+      mobileContainerId: "#client-directory-mobile",
+      namespace: "adminClientDirectoryQuickSearch",
+      debug: false,
+      position: "center",
+      duration: 1000,
+    });
   }
 
   function applyAdminDirectoryResponse(response) {
-    TableModule.hideRegularTableLoader("#adminManagersTable");
+    DataTableModule.clearLoaderDelay(
+      ADMIN_TABLE_ID,
+      "#client-directory-mobile",
+    );
 
     adminDirectoryInitialLoad = false;
-    setDirectoryInitialLoading("#adminManagersTable", false);
 
     updateAdminDirectorySummary(response.summary || {});
     renderAdminClientDirectory(response);
-  }
-
-  function escapeDirectoryHtml(value) {
-    return $("<div>")
-      .text(String(value ?? ""))
-      .html();
-  }
-
-  function renderMemberClientDirectory(clients = []) {
-    const $mobileContainer = $("#client-directory-mobile");
-
-    if (!$mobileContainer.length) {return;}
-
-    const formatNumber = (value) =>
-      (Number(value) || 0).toLocaleString("en-US", {
-        maximumFractionDigits: 2,
-      });
-
-    const formatPercent = (value) => `${formatNumber(value)}%`;
-
-    const escapeHtml = (value) =>
-      $("<div>")
-        .text(String(value ?? ""))
-        .html();
-
-    if (!clients.length) {
-      $mobileContainer.html(`
-      <div class="admin-client-empty">
-        <i class="fa fa-folder-open"></i>
-        <strong>No clients found</strong>
-        <span>There are currently no client records available.</span>
-      </div>
-    `);
-
-      return;
-    }
-
-    const mobileCards = clients.map((client) => {
-      const clientName = String(client.name || "Unnamed Client");
-      const safeClientName = escapeHtml(clientName);
-
-      return `
-      <div class="admin-mobile-client-card">
-
-        <div class="admin-mobile-manager-heading">
-          <div class="admin-mobile-manager-identity">
-            <strong
-              data-profile-click-popover
-              data-client-name="${safeClientName}"
-            >
-              ${safeClientName}
-            </strong>
-          </div>
-        </div>
-
-        <div class="admin-mobile-manager-metrics">
-
-          <div>
-            <span>Projects</span>
-            <strong>${formatNumber(client.projects)}</strong>
-          </div>
-
-          <div>
-            <span>Total Hours</span>
-            <strong>${formatNumber(client.hours)}</strong>
-          </div>
-
-          <div>
-            <span>Paid Hours</span>
-            <strong>${formatNumber(client.paid)}</strong>
-          </div>
-
-          <div>
-            <span>Owed Hours</span>
-            <strong>${formatNumber(client.owed)}</strong>
-          </div>
-
-          <div>
-            <span>Collection</span>
-            <strong>${formatPercent(client.collectionRate)}</strong>
-          </div>
-
-          <div>
-            <span>Debt Exposure</span>
-            <strong>${formatPercent(client.debtExposure)}</strong>
-          </div>
-
-        </div>
-
-      </div>
-    `;
-    });
-
-    $mobileContainer.html(mobileCards.join(""));
   }
 
   function updateAdminDirectorySummary(summary = {}) {
@@ -1219,7 +1318,7 @@ const ClientDirectory = (() => {
     const expandedIds = new Set();
 
     // Desktop expanded rows.
-    const table = DataTableModule.getInstance("#adminManagersTable");
+    const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
 
     if (table) {
       table.rows().every(function () {
@@ -1232,7 +1331,7 @@ const ClientDirectory = (() => {
     }
 
     // Mobile expanded cards.
-    $(".admin-mobile-manager-expanded:not(.d-none)").each(function () {
+    $(".table-details-mobile-stack-expanded:not(.d-none)").each(function () {
       const managerId = String(
         $(this).attr("data-admin-manager-details") || "",
       );
@@ -1252,7 +1351,7 @@ const ClientDirectory = (() => {
       return;
     }
 
-    const table = DataTableModule.getInstance("#adminManagersTable");
+    const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
 
     for (const managerId of managerIds) {
       try {
@@ -1289,7 +1388,7 @@ const ClientDirectory = (() => {
         }
 
         // Restore mobile expansion.
-        const $card = $(".admin-mobile-manager-card").filter(function () {
+        const $card = $(".table-details-mobile-stack-card").filter(function () {
           return (
             String(
               $(this)
@@ -1300,14 +1399,22 @@ const ClientDirectory = (() => {
         });
 
         if ($card.length) {
-          const $details = $card.find(".admin-mobile-manager-expanded");
+          const $details = $card.find(".table-details-mobile-stack-expanded");
 
           if ($details.length) {
             $details.removeClass("d-none");
 
+            const manager = table
+              ? table
+                  .rows()
+                  .data()
+                  .toArray()
+                  .find((item) => String(item.managerId || "") === managerId)
+              : null;
+
             $details
               .find(".admin-mobile-client-results")
-              .html(renderAdminMobileClientDetails(clients));
+              .html(renderAdminMobileClientDetails(clients, manager));
 
             setAdminManagerToggleState(
               $card.find("[data-admin-client-toggle]"),
@@ -1330,7 +1437,7 @@ const ClientDirectory = (() => {
     const key = String(managerId || "");
 
     // Update an expanded desktop DataTables child row.
-    const table = DataTableModule.getInstance("#adminManagersTable");
+    const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
 
     if (table) {
       table.rows().every(function () {
@@ -1350,14 +1457,22 @@ const ClientDirectory = (() => {
     }
 
     // Update an expanded mobile manager card.
-    const $details = $(".admin-mobile-manager-expanded").filter(function () {
+    const $details = $(".table-details-mobile-stack-expanded").filter(function () {
       return String($(this).attr("data-admin-manager-details") || "") === key;
     });
+
+    const manager = table
+      ? table
+          .rows()
+          .data()
+          .toArray()
+          .find((item) => String(item.managerId || "") === key)
+      : null;
 
     if ($details.length && !$details.hasClass("d-none")) {
       $details
         .find(".admin-mobile-client-results")
-        .html(renderAdminMobileClientDetails(clients));
+        .html(renderAdminMobileClientDetails(clients, manager));
     }
   }
 
@@ -1372,25 +1487,34 @@ const ClientDirectory = (() => {
     const clientRows = clients
       .map(
         (client) => `
-    <tr>
-      <td>
-        <div class="font-weight-semibold">
-          ${escapeDirectoryHtml(client.name)}
-        </div>
-        ${
-          client.role
-            ? `<small>${escapeDirectoryHtml(client.role)}</small>`
-            : ""
-        }
-      </td>
-      <td class="text-right">${formatNumber(client.projects)}</td>
-      <td class="text-right">${formatNumber(client.hours)}</td>
-      <td class="text-right">${formatNumber(client.paid)}</td>
-      <td class="text-right">${formatNumber(client.owed)}</td>
-      <td class="text-right">${formatPercent(client.collectionRate)}</td>
-      <td class="text-right">${formatPercent(client.debtExposure)}</td>
-    </tr>
-  `,
+          <tr>
+            <td>
+              <div
+                class="font-weight-semibold client-action-name"
+                role="button"
+                tabindex="0"
+                data-admin-client-details
+                data-client-name="${escapeDirectoryHtml(client.name)}"
+                data-manager-id="${escapeDirectoryHtml(manager.managerId)}"
+                data-manager-name="${escapeDirectoryHtml(manager.managerName || "")}"
+              >
+                ${escapeDirectoryHtml(client.name)}
+              </div>
+
+              ${
+                client.role
+                  ? `<small>${escapeDirectoryHtml(client.role)}</small>`
+                  : ""
+              }
+            </td>
+            <td class="text-right">${formatNumber(client.projects)}</td>
+            <td class="text-right">${formatNumber(client.hours)}</td>
+            <td class="text-right">${formatNumber(client.paid)}</td>
+            <td class="text-right">${formatNumber(client.owed)}</td>
+            <td class="text-right">${formatPercent(client.collectionRate)}</td>
+            <td class="text-right">${formatPercent(client.debtExposure)}</td>
+          </tr>
+        `,
       )
       .join("");
 
@@ -1481,7 +1605,7 @@ const ClientDirectory = (() => {
   `;
   }
 
-  function renderAdminMobileClientDetails(clients = []) {
+  function renderAdminMobileClientDetails(clients = [], manager = {}) {
     const formatNumber = (value) =>
       (Number(value) || 0).toLocaleString("en-US", {
         maximumFractionDigits: 2,
@@ -1502,9 +1626,19 @@ const ClientDirectory = (() => {
     return clients
       .map(
         (client) => `
-    <div class="admin-mobile-client-card">
+    <div class="table-details-mobile-stack-card">
       <div class="admin-mobile-client-heading">
-        <strong>${escapeDirectoryHtml(client.name)}</strong>
+        <strong
+          class="client-action-name"
+          role="button"
+          tabindex="0"
+          data-admin-client-details
+          data-client-name="${escapeDirectoryHtml(client.name)}"
+          data-manager-id="${escapeDirectoryHtml(manager.managerId || "")}"
+          data-manager-name="${escapeDirectoryHtml(manager.managerName || "")}"
+        >
+          ${escapeDirectoryHtml(client.name)}
+        </strong>
         ${
           client.role
             ? `<small>${escapeDirectoryHtml(client.role)}</small>`
@@ -1569,10 +1703,55 @@ const ClientDirectory = (() => {
           }
         },
       );
+
+    $(document)
+      .off("click.adminClientDirectoryDetails", "[data-admin-client-details]")
+      .on(
+        "click.adminClientDirectoryDetails",
+        "[data-admin-client-details]",
+        handleAdminClientDetailsClick,
+      );
+
+    $(document)
+      .off("keydown.adminClientDirectoryDetails", "[data-admin-client-details]")
+      .on(
+        "keydown.adminClientDirectoryDetails",
+        "[data-admin-client-details]",
+        function (event) {
+          if (event.key !== "Enter" && event.key !== " ") {
+            return;
+          }
+
+          event.preventDefault();
+          handleAdminClientDetailsClick(event);
+        },
+      );
+  }
+
+  function handleAdminClientDetailsClick(event) {
+    const trigger = event.target.closest("[data-admin-client-details]");
+
+    if (!trigger) {
+      return;
+    }
+
+    const clientName = trigger.dataset.clientName?.trim();
+    const managerId = trigger.dataset.managerId?.trim();
+    const managerName = trigger.dataset.managerName?.trim() || "";
+
+    if (!clientName || !managerId) {
+      AppUtils.showFeedback("Client or manager information is missing.", {
+        target: "#client-directory-feedback",
+        type: "warning",
+      });
+      return;
+    }
+
+    ProfilePopoverModule.openClientDetails(clientName, managerId, managerName);
   }
 
   async function toggleAdminDesktopManager($button, managerId) {
-    const table = DataTableModule.getInstance("#adminManagersTable");
+    const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
 
     if (!table) {return;}
 
@@ -1591,10 +1770,10 @@ const ClientDirectory = (() => {
       .child(
         `
     <div class="admin-manager-detail-panel">
-      <div class="text-muted py-3">
-        <i class="fa fa-spinner fa-spin mr-2"></i>
-        Loading client records...
-      </div>
+      <span class="data-details-loading py-3">
+        <div class="bar-loader"> <span></span> <span></span> <span></span> </div>
+        <span>Loading client records<span class="loading-dots"></span></span>
+      </span>
     </div>
   `,
       )
@@ -1634,8 +1813,8 @@ const ClientDirectory = (() => {
   }
 
   async function toggleAdminMobileManager($button, managerId) {
-    const $card = $button.closest(".admin-mobile-manager-card");
-    const $details = $card.find(".admin-mobile-manager-expanded");
+    const $card = $button.closest(".table-details-mobile-stack-card");
+    const $details = $card.find(".table-details-mobile-stack-expanded");
 
     if (!$details.length) {return;}
 
@@ -1650,10 +1829,10 @@ const ClientDirectory = (() => {
     const $results = $details.find(".admin-mobile-client-results");
 
     $results.html(`
-    <div class="py-3 text-muted">
-      <i class="fa fa-spinner fa-spin mr-2"></i>
-      Loading client records...
-    </div>
+    <span class="data-details-loading py-3">
+      <div class="bar-loader"> <span></span> <span></span> <span></span> </div>
+      <span>Loading client records<span class="loading-dots"></span></span>
+    </span>
   `);
 
     setAdminManagerToggleState($button, true);
@@ -1665,7 +1844,17 @@ const ClientDirectory = (() => {
         return;
       }
 
-      $results.html(renderAdminMobileClientDetails(clients));
+      const table = DataTableModule.getInstance(ADMIN_TABLE_ID);
+
+      const manager = table
+        ? table
+            .rows()
+            .data()
+            .toArray()
+            .find((item) => String(item.managerId || "") === String(managerId))
+        : null;
+
+      $results.html(renderAdminMobileClientDetails(clients, manager));
     } catch (error) {
       if (!initialized || $details.hasClass("d-none")) {return;}
 

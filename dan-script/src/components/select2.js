@@ -60,8 +60,20 @@ const Select2Module = (() => {
   function getSelect2VariantClasses($el) {
     const variantClasses = [];
 
+    if ($el.hasClass("select2-xs")) {
+      variantClasses.push("select2-xs");
+    }
+
     if ($el.hasClass("select2-sm")) {
       variantClasses.push("select2-sm");
+    }
+
+    if ($el.hasClass("select2-md")) {
+      variantClasses.push("select2-md");
+    }
+
+    if ($el.hasClass("select2-lg")) {
+      variantClasses.push("select2-lg");
     }
 
     if ($el.hasClass("select2-muted")) {
@@ -76,7 +88,77 @@ const Select2Module = (() => {
       variantClasses.push("select2-dim");
     }
 
+    if ($el.hasClass("select2-w-auto")) {
+      variantClasses.push("select2-w-auto");
+    }
+
+    if ($el.hasClass("select2-w-100")) {
+      variantClasses.push("select2-w-100");
+    }
+
+    if ($el.hasClass("select2-nowrap")) {
+      variantClasses.push("select2-nowrap");
+    }
+
+    if ($el.hasClass("select2-compact-multiple")) {
+      variantClasses.push("select2-compact-multiple");
+    }
+
     return variantClasses.join(" ");
+  }
+
+  function initCompactMultiple($el, $container) {
+    if (!$el.hasClass("select2-compact-multiple")) {
+      return;
+    }
+
+    const $selection = $container.find(".select2-selection--multiple");
+
+    if (!$selection.length) {
+      return;
+    }
+
+    $container.addClass("select2-compact-multiple");
+
+    // Remove any indicator left by the previous implementation.
+    $selection.find(".select2-compact-more").remove();
+
+    // Create a separate summary element outside Select2's rendered list.
+    let $summary = $selection.find(".select2-compact-summary");
+
+    if (!$summary.length) {
+      $summary = $('<span class="select2-compact-summary"></span>');
+      $selection.append($summary);
+    }
+
+    function updateSummary() {
+      const selectedCount = $el.find("option:selected").filter(function () {
+        return this.value !== "";
+      }).length;
+
+      const remaining = Math.max(0, selectedCount - 1);
+
+      $summary
+        .text(remaining > 0 ? `+${remaining} more` : "")
+        .attr("title", remaining > 0 ? `${selectedCount} items selected` : "")
+        .toggle(remaining > 0);
+
+      $selection.toggleClass("has-compact-summary", remaining > 0);
+    }
+
+    $el
+      .off(".select2CompactMultiple")
+      .on(
+        [
+          "change.select2CompactMultiple",
+          "select2:select.select2CompactMultiple",
+          "select2:unselect.select2CompactMultiple",
+          "select2:clear.select2CompactMultiple",
+        ].join(" "),
+        updateSummary,
+      );
+
+    updateSummary();
   }
 
   function init(parent, options = {}) {
@@ -107,34 +189,58 @@ const Select2Module = (() => {
 
       const isMultiple = $el.is("[multiple]");
 
-      const emptyOptionText = $el
-        .find('option[value=""]')
-        .first()
-        .text()
-        .trim();
+      const $placeholderOption = $el.find("option").first();
+
+      const emptyOptionText =
+        $placeholderOption.val() === "" ? $placeholderOption.text().trim() : "";
 
       const variantClasses = getSelect2VariantClasses($el);
       const isSmall = $el.hasClass("select2-sm");
 
+      const forceFullWidth = $el.hasClass("select2-w-100");
+      const forceAutoWidth = $el.hasClass("select2-w-auto");
+
+      const isExtraSmall = $el.hasClass("select2-xs");
+
+      const disableSearch = $el.hasClass("select2-no-search")
+        ? true
+        : $el.hasClass("select2-search")
+          ? false
+          : isExtraSmall || isSmall;
+
       const selectOptions = {
         placeholder:
           $el.data("placeholder") ||
-          (isMultiple
-            ? "Select options"
-            : emptyOptionText || "Select an option"),
+          $el.attr("placeholder") ||
+          emptyOptionText ||
+          (isMultiple ? "Select options" : "Select an option"),
+
         allowClear: false,
         closeOnSelect: !isMultiple,
+
+        minimumResultsForSearch: disableSearch ? Infinity : 0,
+
         matcher: createPrioritizedMatcher(),
         sorter: sortResults,
 
-        dropdownAutoWidth: isSmall,
-        width: isSmall ? "auto" : "100%",
+        dropdownAutoWidth: forceAutoWidth || (isSmall && !forceFullWidth),
+
+        width: forceFullWidth
+          ? "100%"
+          : forceAutoWidth || isSmall
+            ? "auto"
+            : "100%",
 
         selectionCssClass: variantClasses,
         dropdownCssClass: variantClasses,
 
         templateSelection: function (option) {
-          const $option = $(option.element || option);
+          // Handle Select2 placeholder.
+          if (!option.element) {
+            return option.text || "";
+          }
+
+          const $option = $(option.element);
           const groupLabel = $option.closest("optgroup").attr("label") || "";
           const optionText = ($option.text() || "").trim();
 
@@ -157,6 +263,22 @@ const Select2Module = (() => {
       }
 
       $el.select2(selectOptions);
+
+      const $container = $el.next(".select2-container");
+
+      initCompactMultiple($el, $container);
+
+      if ($el.hasClass("select2-nowrap")) {
+        $container.addClass("select2-nowrap");
+      }
+
+      if (forceAutoWidth) {
+        $container.addClass("select2-w-auto");
+      }
+
+      if (forceFullWidth) {
+        $container.addClass("select2-w-100");
+      }
     });
   }
 

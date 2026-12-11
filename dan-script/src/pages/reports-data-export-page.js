@@ -2,23 +2,46 @@ import { AppUtils } from "../utils/utils.js";
 import { DataTableModule } from "../components/data-table.js";
 import { ReportsOverview } from "../reports/overview.js";
 import { ReportActions } from "../reports/actions.js";
-import { TableFilterService } from "../tables/table-filter-service.js";
 import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { ReportService } from "../reports/service.js";
 import { RequestManager } from "../requests/request-manager.js";
+import { TableModule } from "../tables/tables.js";
 
 const reportsDataExportPage = (() => {
   let bound = false;
   let datePicker = null;
 
-  const DATE_RANGE_CACHE_KEY = "billingRecordsExportDateRange";
-
   const BILLING_TABLE_ID = "#billing-records-export-table";
-  const BILLING_TABLE_BODY_ID = "billing-records-export-table-body";
   const BILLING_TABLE_TITLE = "Billing Records Export";
+
+  const BILLING_MOBILE_CONTAINER_ID = "#billing-records-export-table-mobile";
+
+  const INITIAL_STATE = {
+    icon: "pe-7s-folder",
+    title: "Billing Records",
+    message: "Billing records for the selected date range will appear here.",
+  };
+
+  const EMPTY_STATE = {
+    icon: "pe-7s-folder",
+    title: "No billing records found",
+    message:
+      "No billing records are available for the selected date range.",
+    footer: "Try selecting a different date range.",
+  };
+
+  let billingRecordsRequestVersion = 0;
+  let billingRecordsCount = 0;
+  let billingRecordsLoaded = false;
+  let billingRecordsFilterSubmitting = false;
+
+  let billingDateRange = {
+    startDate: null,
+    endDate: null,
+  };
 
   const init = () => {
     if (bound) {
@@ -29,6 +52,7 @@ const reportsDataExportPage = (() => {
 
     initDateRangePicker();
     bindActions();
+
     loadData();
     loadBillingCSVExportCount();
   };
@@ -40,14 +64,32 @@ const reportsDataExportPage = (() => {
 
     bound = false;
 
+    // Invalidate pending billing requests.
+    billingRecordsRequestVersion++;
+
+    billingRecordsLoaded = false;
+    billingRecordsCount = 0;
+
+    billingRecordsFilterSubmitting = false;
+
+    billingDateRange = {
+      startDate: null,
+      endDate: null,
+    };
+
     if (datePicker) {
       datePicker.destroy();
       datePicker = null;
     }
 
+    DataTableModule.clearLoaderDelay(BILLING_TABLE_ID, BILLING_MOBILE_CONTAINER_ID);
+
+    TableModule.destroyMobileStackControls(BILLING_TABLE_ID);
     DataTableModule.destroy(BILLING_TABLE_ID);
 
-    TableFilterService.destroy("reportHistoryTypeFilter");
+    $(BILLING_MOBILE_CONTAINER_ID).empty();
+
+    ReportsOverview.destroy();
 
     $(document).off(".reports");
   };
@@ -100,55 +142,46 @@ const reportsDataExportPage = (() => {
       )
 
       .on("click.reports", "#btn-generate-billing-records-csv", () => {
-        const tbody = document.querySelector(
-          "#billing-records-export-table-body",
-        );
-        const text = tbody.textContent.trim();
+        if (!billingRecordsLoaded) {
+          AppUtils.showError(
+            "Please wait until the billing records have finished loading.",
+          );
+          return;
+        }
 
-        if (text.includes("No Billing Records found")) {
+        if (billingRecordsCount === 0) {
           AppUtils.confirmAction(
             "syncBillingRecords",
             "No Billing Records Found",
             "The billing records have not been updated yet for the selected date range. Would you like to update and sync the billing records now?",
             () => {
-              const button = $("#btn-generate-billing-records-csv");
-              syncBillingRecords(button);
+              syncBillingRecords($("#btn-generate-billing-records-csv"));
             },
           );
-        } else {
-          AppUtils.confirmAction(
-            "generateBillingRecordsCsv",
-            "Generate Billing Records?",
-            "This will generate billing records for the selected date range. Do you want to continue?",
-            () => {
-              handleGenerateBillingRecordsCSV();
-            },
-          );
+
+          return;
         }
+
+        AppUtils.confirmAction(
+          "generateBillingRecordsCsv",
+          "Generate Billing Records?",
+          "This will generate billing records for the selected date range. Do you want to continue?",
+          () => {
+            handleGenerateBillingRecordsCSV();
+          },
+        );
       });
   };
 
   const loadData = () => {
     ReportsOverview.loadReportsOverview();
 
-    const cachedRange = AppUtils.cacheGet(DATE_RANGE_CACHE_KEY);
+    DataTableModule.showInitialState(BILLING_TABLE_ID, INITIAL_STATE);
 
-    if (cachedRange?.startDate && cachedRange?.endDate) {
-      updateSelectedRange(cachedRange.startDate, cachedRange.endDate);
-
-      $("#btn-generate-billing-records-csv").prop("disabled", false);
-
-      loadBillingRecords(cachedRange.startDate, cachedRange.endDate);
-
-      return;
-    }
-
-    const today = formatDate(new Date());
-
-    updateSelectedRange(today, today);
-    loadBillingRecords(today, today);
-
-    $("#btn-generate-billing-records-csv").prop("disabled", false);
+    TableModule.showMobileStackInitialState(
+      BILLING_MOBILE_CONTAINER_ID,
+      INITIAL_STATE,
+    );
   };
 
   const initDateRangePicker = () => {
@@ -159,20 +192,10 @@ const reportsDataExportPage = (() => {
       return;
     }
 
-    const today = new Date();
-    const todayString = formatDate(today);
-
-    const cachedRange = AppUtils.cacheGet(DATE_RANGE_CACHE_KEY);
-
-    const startDate = cachedRange?.startDate || todayString;
-
-    const endDate = cachedRange?.endDate || todayString;
-
     datePicker = window.flatpickr($input[0], {
       mode: "range",
       showMonths: window.innerWidth <= 767 ? 1 : 2,
       dateFormat: "M d, Y",
-      defaultDate: [parseLocalDate(startDate), parseLocalDate(endDate)],
       maxDate: "today",
       disableMobile: true,
 
@@ -196,51 +219,48 @@ const reportsDataExportPage = (() => {
       return;
     }
 
+    billingRecordsFilterSubmitting = true;
+    
+    TableModule.showRegularTableLoader(
+      BILLING_TABLE_ID,
+      "Applying billing filters...",
+    );
+
+    TableModule.showMobileStackLoader(
+      BILLING_MOBILE_CONTAINER_ID,
+      "Applying billing filters...",
+    );
+
     const startDate = formatDate(dates[0]);
 
     const endDate = formatDate(dates[1] || dates[0]);
 
-    saveDateRange(startDate, endDate);
-
     updateSelectedRange(startDate, endDate);
-
-    $("#btn-generate-billing-records-csv").prop("disabled", false);
 
     loadBillingRecords(startDate, endDate);
   };
 
-  const loadBillingRecords = async (startDate, endDate) => {
-    DataTableModule.showLoader(BILLING_TABLE_ID);
+  const loadBillingRecords = (startDate, endDate) => {
+    billingRecordsRequestVersion++;
 
-    try {
-      const [sessionId, signature] = await getAuthArgs();
+    billingDateRange = {
+      startDate,
+      endDate,
+    };
 
-      AppUtils.gScriptRun({
-        gscriptFunc: "getBillingRecordsForExport",
+    billingRecordsLoaded = false;
+    billingRecordsCount = 0;
 
-        args: [sessionId, signature, startDate, endDate],
+    $("#btn-generate-billing-records-csv").prop("disabled", true);
 
-        onSuccess: (data) => {
-          renderBillingRecords(data);
-        },
+    const table = DataTableModule.getInstance(BILLING_TABLE_ID);
 
-        onError: (error) => {
-          DataTableModule.showError(
-            BILLING_TABLE_ID,
-            error?.message || "Failed to load Billing Records.",
-          );
-        },
-      });
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      DataTableModule.showError(
-        BILLING_TABLE_ID,
-        error?.message || "Failed to load Billing Records.",
-      );
+    if (table) {
+      table.ajax.reload(null, true);
+      return;
     }
+
+    initBillingRecordsTable();
   };
 
   async function syncBillingRecords(button) {
@@ -260,6 +280,8 @@ const reportsDataExportPage = (() => {
             AppUtils.showError("Unable to sync Billing Records.");
             return;
           }
+
+          $("#btn-generate-billing-records-csv").prop("disabled", true);
 
           $("#billingRecordsFilterSubmit").trigger("click");
 
@@ -288,6 +310,324 @@ const reportsDataExportPage = (() => {
     }
   }
 
+  const handleBillingRecordsError = (error, currentRequest) => {
+    if (!bound || currentRequest !== billingRecordsRequestVersion) {
+      return;
+    }
+
+    DataTableModule.clearLoaderDelay(BILLING_TABLE_ID, BILLING_MOBILE_CONTAINER_ID);
+
+    billingRecordsFilterSubmitting = false;
+    billingRecordsLoaded = false;
+    billingRecordsCount = 0;
+
+    $("#btn-generate-billing-records-csv").prop("disabled", true);
+
+    if (handleInvalidSessionError(error)) {
+      return;
+    }
+
+    const message = error?.message || "Failed to load Billing Records.";
+
+    console.error("[ReportsDataExport] Failed to load billing records:", error);
+
+    TableModule.showRegularTableError(BILLING_TABLE_ID, message);
+    AppUtils.errorDataMobileLoader(message, BILLING_MOBILE_CONTAINER_ID);
+  };
+
+  const initBillingRecordsTable = () => {
+    const instance = DataTableModule.init({
+      title: BILLING_TABLE_TITLE,
+      tableId: BILLING_TABLE_ID,
+
+      options: {
+        serverSide: true,
+        processing: true,
+
+        searching: true,
+        searchDelay: 400,
+
+        pageLength: 10,
+        pageSizes: [10, 25, 50, 100],
+
+        order: [[5, "desc"]],
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info", "pageLength"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        ajax: DataTableModule.createServerSideAjax({
+          getParams: () => ({
+            startDate: billingDateRange.startDate,
+            endDate: billingDateRange.endDate,
+          }),
+
+          fetchData: async (request, params, success, failure) => {
+            const requestVersion = billingRecordsRequestVersion;
+
+            const respondEmpty = () => {
+              success({
+                draw: request.draw,
+                recordsTotal: 0,
+                recordsFiltered: 0,
+                data: [],
+              });
+            };
+
+            try {
+              const [sessionId, signature] = await getAuthArgs();
+
+              // The date range changed, or the page was destroyed.
+              if (!bound || requestVersion !== billingRecordsRequestVersion) {
+                respondEmpty();
+                return;
+              }
+
+              AppUtils.gScriptRun({
+                gscriptFunc: "getBillingRecordsForExportPage",
+
+                args: [
+                  sessionId,
+                  signature,
+                  params.startDate,
+                  params.endDate,
+                  request,
+                ],
+
+                onSuccess: (response) => {
+                  if (
+                    !bound ||
+                    requestVersion !== billingRecordsRequestVersion
+                  ) {
+                    respondEmpty();
+                    return;
+                  }
+
+                  billingRecordsCount = Number(response?.recordsTotal || 0);
+                  billingRecordsLoaded = true;
+
+                  $("#btn-generate-billing-records-csv").prop(
+                    "disabled",
+                    false,
+                  );
+
+                  success(response);
+                },
+
+                onError: (error) => {
+                  if (
+                    !bound ||
+                    requestVersion !== billingRecordsRequestVersion
+                  ) {
+                    respondEmpty();
+                    return;
+                  }
+
+                  failure(error);
+                },
+              });
+            } catch (error) {
+              if (!bound || requestVersion !== billingRecordsRequestVersion) {
+                respondEmpty();
+                return;
+              }
+
+              failure(error);
+            }
+          },
+
+          onError: (error) => {
+            handleBillingRecordsError(error, billingRecordsRequestVersion);
+          },
+        }),
+
+        columns: [
+          {
+            data: null,
+            className: "text-center",
+            orderable: false,
+            searchable: false,
+            render: (_data, _type, _row, meta) => {
+              const start = Number(meta.settings?._iDisplayStart) || 0;
+              const rowIndex = Number(meta.row) || 0;
+
+              return `<b>${start + rowIndex + 1}</b>`;
+            },
+          },
+          {
+            data: "client",
+          },
+          {
+            data: "type",
+          },
+          {
+            data: "project",
+          },
+          {
+            data: "hours",
+            render: (data, type) => {
+              if (type !== "display") {
+                return data;
+              }
+
+              return AppUtils.formatHours(Number(data || 0));
+            },
+          },
+          {
+            data: "date",
+            render: (data, type) => {
+              if (type !== "display") {
+                return data;
+              }
+
+              return formatDisplayDate(data);
+            },
+          },
+          {
+            data: "paymentStatus",
+            className: "text-center",
+            render: (data, type) => {
+              const status = normalizeBillingStatus(data);
+
+              if (type !== "display") {
+                return status;
+              }
+
+              return createBillingStatusBadge(status);
+            },
+          },
+        ],
+
+        batchCache: {
+          enabled: true,
+
+          // Cache each page response for 60 seconds.
+          expiry: 60 * 1000,
+
+          // Do not fetch again when a cached page is available.
+          backgroundRefresh: false,
+
+          getKey: (request) => {
+            const requestVersion = billingRecordsRequestVersion;
+
+            const cacheParams = {
+              version: requestVersion,
+
+              startDate: billingDateRange.startDate,
+              endDate: billingDateRange.endDate,
+
+              start: Number(request.start) || 0,
+              length: Number(request.length) || 10,
+
+              search: String(request.search?.value || "")
+                .trim()
+                .toLowerCase(),
+
+              order: (request.order || []).map((item) => ({
+                column: Number(item.column),
+                dir: item.dir,
+              })),
+            };
+
+            return {
+              key: `gcb_billing_records_${JSON.stringify(cacheParams)}`,
+
+              context: {
+                requestVersion,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            bound && context?.requestVersion === billingRecordsRequestVersion,
+
+          onCachedData: (response) => {
+            updateBillingRecordsState(response);
+          },
+
+          onCacheMiss: () => {
+            if (billingRecordsFilterSubmitting) {
+              return;
+            }
+
+            const table = DataTableModule.getInstance(BILLING_TABLE_ID);
+            const hasRows = table && table.rows().any();
+
+            if (!hasRows) {
+              DataTableModule.showLoaderDelayed(BILLING_TABLE_ID, {
+                delay: 3000,
+                message: "Loading billing records...",
+                mobileContainerId: BILLING_MOBILE_CONTAINER_ID,
+              });
+            }
+          },
+
+          onFreshData: (response) => {
+            updateBillingRecordsState(response);
+          },
+
+          onError: (error, context) => {
+            handleBillingRecordsError(error, context?.requestVersion);
+          },
+        },
+
+        initialState: INITIAL_STATE,
+
+        emptyState: EMPTY_STATE,
+
+        // Keep any other existing DataTable options here.
+      },
+    });
+
+    if (!instance) {
+      return;
+    }
+
+    TableModule.initMobileStackControls({
+      tableId: BILLING_TABLE_ID,
+      containerId: BILLING_MOBILE_CONTAINER_ID,
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+      pageSizes: [5, 10, 20],
+
+      sortColumns: [
+        { column: 1, label: "Client" },
+        { column: 4, label: "Hours" },
+        { column: 5, label: "Date" },
+        { column: 6, label: "Payment Status" },
+      ],
+
+      defaultSortColumn: 5,
+      defaultSortDirection: "desc",
+
+      onRender: renderBillingRecordsMobile,
+
+      initialState: INITIAL_STATE,
+
+      emptyState: EMPTY_STATE,
+    });
+  };
+
+  const updateBillingRecordsState = (response) => {
+    if (!bound) {return;}
+
+    billingRecordsCount = Number(response?.recordsTotal || 0);
+    billingRecordsLoaded = true;
+
+    billingRecordsFilterSubmitting = false;
+
+    DataTableModule.clearLoaderDelay(BILLING_TABLE_ID, BILLING_MOBILE_CONTAINER_ID);
+
+    TableModule.hideMobileStackLoader(BILLING_MOBILE_CONTAINER_ID);
+
+    $("#btn-generate-billing-records-csv").prop("disabled", false);
+  };
+
   function normalizeBillingStatus(value) {
     const status = String(value || "").toUpperCase();
 
@@ -313,88 +653,6 @@ const reportsDataExportPage = (() => {
 
     return status;
   }
-
-  const renderBillingRecords = (records) => {
-    const tbody = document.getElementById(BILLING_TABLE_BODY_ID);
-
-    if (!tbody) {
-      return;
-    }
-
-    DataTableModule.hideLoader(BILLING_TABLE_ID);
-
-    DataTableModule.destroy(BILLING_TABLE_ID);
-
-    tbody.innerHTML = "";
-
-    if (!Array.isArray(records) || !records.length) {
-      DataTableModule.showEmpty(
-        BILLING_TABLE_ID,
-        "No Billing Records found for the selected date range.",
-      );
-      return;
-    }
-
-    records.forEach((record, index) => {
-      const tr = document.createElement("tr");
-
-      const status = normalizeBillingStatus(record?.paymentStatus);
-
-      const badgeClass =
-        {
-          PAID: "bg-success",
-          UNPAID: "bg-danger",
-          INVOICED: "bg-warning",
-          OUTSTANDING: "bg-alternate",
-          DISPUTED: "bg-dark",
-        }[status] || "bg-secondary";
-
-      tr.innerHTML = `
-      <td class="text-center">
-        <b>${index + 1}</b>
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(record?.client || "")}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(record?.type || "")}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(record?.project || "")}
-      </td>
-
-      <td class="text-end">
-        ${AppUtils.formatHours(Number(record?.hours || 0))}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(formatDisplayDate(record?.date))}
-      </td>
-
-      <td class="text-center">
-        <span class="badge ${badgeClass}">
-          ${AppUtils.escapeHtml(status)}
-        </span>
-      </td>
-    `;
-
-      tbody.appendChild(tr);
-    });
-
-    DataTableModule.init(BILLING_TABLE_TITLE, BILLING_TABLE_ID, false, {
-      paging: false,
-      scrollY: "420px",
-      layout: {
-        topStart: null,
-        topEnd: null,
-        bottomStart: ["info"],
-        bottomEnd: ["search"],
-      },
-    });
-  };
 
   const handleGenerateBillingRecordsCSV = async () => {
     const dates = datePicker?.selectedDates || [];
@@ -512,11 +770,21 @@ const reportsDataExportPage = (() => {
     );
   };
 
-  const saveDateRange = (startDate, endDate) => {
-    AppUtils.cacheSet(DATE_RANGE_CACHE_KEY, {
-      startDate,
-      endDate,
-    });
+  const createBillingStatusBadge = (status) => {
+    const badgeClass =
+      {
+        PAID: "bg-success",
+        UNPAID: "bg-danger",
+        INVOICED: "bg-warning",
+        OUTSTANDING: "bg-alternate",
+        DISPUTED: "bg-dark",
+      }[status] || "bg-secondary";
+
+    return `
+    <span class="badge ${badgeClass}">
+      ${AppUtils.escapeHtml(status)}
+    </span>
+  `;
   };
 
   const formatDate = (date) => {
@@ -565,6 +833,75 @@ const reportsDataExportPage = (() => {
     });
   };
 
+  const renderBillingRecordsMobile = (rows = []) => {
+    const $container = $(BILLING_MOBILE_CONTAINER_ID);
+
+    if (!$container.length) {
+      return;
+    }
+
+    $container.empty();
+
+    rows.forEach((record) => {
+      if (!record) {
+        return;
+      }
+
+      const status = normalizeBillingStatus(record.paymentStatus);
+
+      const $card = $(`
+      <div class="table-details-mobile-stack-card">
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
+            <strong class="text-dark"></strong>
+            <span class="text-muted small mt-1"></span>
+          </div>
+          <div class="table-details-mobile-stack-status"></div>
+        </div>
+
+        <div class="table-details-mobile-stack-body"></div>
+      </div>
+    `);
+
+      const $identity = $card.find(".table-details-mobile-stack-identity");
+
+      $identity.find("strong").text(record.client || "—");
+      $identity.find("span").text(formatDisplayDate(record.date) || "—");
+
+      $card
+        .find(".table-details-mobile-stack-status")
+        .append(createBillingStatusBadge(status));
+
+      const details = [
+        ["Type", record.type],
+        ["Project", record.project],
+        ["Hours", AppUtils.formatHours(Number(record.hours || 0))],
+      ];
+
+      const $body = $card.find(".table-details-mobile-stack-body");
+
+      details.forEach(([label, value]) => {
+        const $item = $("<div>").addClass(
+          "d-flex justify-content-between align-items-start py-2",
+        );
+
+        $("<span>")
+          .addClass("text-muted small me-3")
+          .text(label)
+          .appendTo($item);
+
+        $("<span>")
+          .addClass("text-dark small text-end")
+          .text(value || "—")
+          .appendTo($item);
+
+        $body.append($item);
+      });
+
+      $container.append($card);
+    });
+  };
+
   return {
     init,
     destroy,
@@ -572,3 +909,4 @@ const reportsDataExportPage = (() => {
 })();
 
 export { reportsDataExportPage };
+

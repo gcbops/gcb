@@ -1,98 +1,58 @@
-<ul class="body-tabs body-tabs-layout tabs-animated body-tabs-animated nav skeleton-target" role="tablist">
-    <li class="nav-item" role="presentation">
-        <a role="tab" class="nav-link active" id="main-tab" data-bs-toggle="tab" href="#main-tab-content"
-            aria-selected="true">
-            <span>General</span></a>
-    </li>
-    <li class="nav-item" data-required-role="manager" role="presentation">
-        <a role="tab" class="nav-link" id="integration-tab" data-bs-toggle="tab" href="#integration-tab-content" aria-selected="false"
-            tabindex="-1">
-            <span>Integrations</span>
-        </a>
-    </li>
-    <li class="nav-item" data-required-role="admin" role="presentation">
-        <a
-            role="tab"
-            class="nav-link"
-            id="backups-tab"
-            data-bs-toggle="tab"
-            href="#backups-tab-content"
-            aria-selected="false"
-            tabindex="-1"
+<section id="settings-page">
+    <ul class="body-tabs body-tabs-layout tabs-animated body-tabs-animated nav skeleton-target" role="tablist">
+        <li class="nav-item" role="presentation">
+            <a role="tab" class="nav-link active" id="main-tab" data-bs-toggle="tab" href="#main-tab-content"
+                aria-selected="true">
+                <span>General</span></a>
+        </li>
+        <li class="nav-item" data-required-role="manager" role="presentation">
+            <a role="tab" class="nav-link" id="integration-tab" data-bs-toggle="tab" href="#integration-tab-content" aria-selected="false"
+                tabindex="-1">
+                <span>Integrations</span>
+            </a>
+        </li>
+        <li class="nav-item" data-required-role="admin" role="presentation">
+            <a
+                role="tab"
+                class="nav-link"
+                id="backups-tab"
+                data-bs-toggle="tab"
+                href="#backups-tab-content"
+                aria-selected="false"
+                tabindex="-1"
+            >
+                <span>Backups</span>
+            </a>
+        </li>
+        <li class="nav-item" data-required-role="admin" role="presentation">
+            <a
+                role="tab"
+                class="nav-link"
+                id="logs-tab"
+                data-bs-toggle="tab"
+                href="#logs-tab-content"
+                aria-selected="false"
+                tabindex="-1"
+            >
+                <span>Logs</span>
+            </a>
+        </li>
+    </ul>
+
+    <div class="tab-content skeleton-target">
+        <div 
+            class="tab-pane tabs-animation fade active show" 
+            id="main-tab-content" 
+            role="tabpanel" 
+            aria-labelledby="main-tab"
         >
-            <span>Backups</span>
-        </a>
-    </li>
-    <li class="nav-item" data-required-role="admin" role="presentation">
-        <a
-            role="tab"
-            class="nav-link"
-            id="logs-tab"
-            data-bs-toggle="tab"
-            href="#logs-tab-content"
-            aria-selected="false"
-            tabindex="-1"
-        >
-            <span>Logs</span>
-        </a>
-    </li>
-</ul>
 
-<div class="tab-content skeleton-target">
-    <div 
-        class="tab-pane tabs-animation fade active show" 
-        id="main-tab-content" 
-        role="tabpanel" 
-        aria-labelledby="main-tab"
-    >
+            <div class="card no-shadow border-0 bg-white mb-4 loaded">
+                <div class="card-body p-0">
+                    <div class="d-flex flex-column split-rows-container">
 
-        <div class="card no-shadow border-0 bg-white mb-4 loaded">
-            <div class="card-body p-0">
-                <div class="d-flex flex-column split-rows-container">
-
-                    <!-- Application Local Storage Cache -->
-                    <div class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all">
-                        <div class="d-flex align-items-center me-3">
-
-                            <div
-                                class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
-                                style="width: 42px; height: 42px; min-width: 42px"
-                            >
-                                <i
-                                    class="fa fa-refresh font-size-md"
-                                    id="icon-btnClearCache"
-                                ></i>
-                            </div>
-
-                            <div>
-                                <div class="font-weight-bold text-dark font-size-sm mb-0">
-                                    Application Local Storage Cache
-                                </div>
-
-                                <div class="text-muted font-size-xs">
-                                    Removes saved application data and cached resources from your browser's local storage, then re-syncs your current configuration and preferences.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="action-control-zone">
-                            <button
-                                class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
-                                id="btnClearCache"
-                            >
-                                <i class="fa fa-trash-can me-1"></i>
-                                Run Clean
-                            </button>
-                        </div>
-                    </div>
-
-
-                    <!-- Client Registry Synchronization -->
-                    <div data-required-role="manager" class="pipeline-group border-bottom">
-
-                        <div
-                            class="pipeline-row d-flex align-items-center justify-content-between p-3 transition-all"
-                        >
+                        <!-- Application Local Storage Cache -->
+                        <div class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all">
                             <div class="d-flex align-items-center me-3">
 
                                 <div
@@ -100,18 +60,207 @@
                                     style="width: 42px; height: 42px; min-width: 42px"
                                 >
                                     <i
-                                        class="fa fa-users font-size-md"
-                                        id="icon-btnSyncClient"
+                                        class="fa fa-refresh font-size-md"
+                                        id="icon-btnClearCache"
                                     ></i>
                                 </div>
 
                                 <div>
-                                    <div class="font-weight-bold text-dark font-size-sm mb-0">
-                                        Client Registry Synchronization
+                                    <div class="fw-bold text-dark font-size-sm mb-0">
+                                        Application Local Storage Cache
                                     </div>
 
                                     <div class="text-muted font-size-xs">
-                                        Syncs all client registry data with the server, including the main client list, external client sheets, and project lists, ensuring everything stays up to date.
+                                        Removes saved application data and cached resources from your browser's local storage, then re-syncs your current configuration and preferences.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="action-control-zone">
+                                <button
+                                    class="btn btn-outline-secondary btn-sm fw-bold px-3 btn-action-trigger"
+                                    id="btnClearCache"
+                                >
+                                    <i class="fa fa-trash-can me-1"></i>
+                                    Run Clean
+                                </button>
+                            </div>
+                        </div>
+
+
+                        <!-- Client Registry Synchronization -->
+                        <div data-required-role="manager" class="pipeline-group border-bottom">
+
+                            <div
+                                class="pipeline-row d-flex align-items-center justify-content-between p-3 transition-all"
+                            >
+                                <div class="d-flex align-items-center me-3">
+
+                                    <div
+                                        class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
+                                        style="width: 42px; height: 42px; min-width: 42px"
+                                    >
+                                        <i
+                                            class="fa fa-users font-size-md"
+                                            id="icon-btnSyncClient"
+                                        ></i>
+                                    </div>
+
+                                    <div>
+                                        <div class="fw-bold text-dark font-size-sm mb-0">
+                                            Client Registry Synchronization
+                                        </div>
+
+                                        <div class="text-muted font-size-xs">
+                                            Syncs all client registry data with the server, including the main client list, external client sheets, and project lists, ensuring everything stays up to date.
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="action-control-zone">
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm btn-link text-secondary fw-bold px-3"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#RegistryOptions"
+                                        aria-expanded="false"
+                                        aria-controls="RegistryOptions"
+                                    >
+                                        <i class="fa fa-chevron-down me-1"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+
+                            <!-- Client Registry Sub Options -->
+                            <div
+                                class="collapse"
+                                id="RegistryOptions"
+                            >
+                                <div class="px-3 pb-3">
+
+                                    <!-- Clients Sheet -->
+                                    <div
+                                        class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light mb-2"
+                                    >
+                                        <div class="d-flex align-items-center me-3">
+
+                                            <div class="text-muted me-3">
+                                                <i class="fa fa-external-link"></i>
+                                            </div>
+
+                                            <div>
+                                                <div class="fw-bold text-dark font-size-sm">
+                                                    Client List Synchronization
+                                                </div>
+
+                                                <div class="text-muted font-size-xs">
+                                                    Syncs the main client list with the latest data, ensuring all client entries are accurate and up to date.
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            class="btn btn-outline-secondary btn-sm fw-bold px-3"
+                                            id="btnSyncClient"
+                                        >
+                                            Sync
+                                        </button>
+                                    </div>
+
+
+                                    <!-- External Clients Sheet -->
+                                    <div
+                                        class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light mb-2"
+                                    >
+                                        <div class="d-flex align-items-center me-3">
+
+                                            <div class="text-muted me-3">
+                                                <i class="fa fa-external-link"></i>
+                                            </div>
+
+                                            <div>
+                                                <div class="fw-bold text-dark font-size-sm">
+                                                    External Clients Synchronization
+                                                </div>
+
+                                                <div class="text-muted font-size-xs">
+                                                    Syncs all registered external client sheets with the server, ensuring each sheet reflects the latest data and structure from the source system.
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            class="btn btn-outline-secondary btn-sm fw-bold px-3"
+                                            id="btnSyncExternalClients"
+                                        >
+                                            Sync
+                                        </button>
+                                    </div>
+
+
+                                    <!-- Projects Sheet -->
+                                    <div
+                                        class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light"
+                                    >
+                                        <div class="d-flex align-items-center me-3">
+
+                                            <div class="text-muted me-3">
+                                                <i class="fa fa-folder-open"></i>
+                                            </div>
+
+                                            <div>
+                                                <div class="fw-bold text-dark font-size-sm">
+                                                    Client Projects Synchronization
+                                                </div>
+
+                                                <div class="text-muted font-size-xs">
+                                                    Syncs the centralized project list with the latest data, ensuring all entries are up to date.
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            class="btn btn-outline-secondary btn-sm fw-bold px-3"
+                                            id="btnSyncProjectLists"
+                                        >
+                                            Sync
+                                        </button>
+                                    </div>
+
+                                </div>
+                            </div>
+
+                        </div>
+
+
+                        <!-- Master Spreadsheet Formula Deployment -->
+                        <div
+                            data-required-role="admin"
+                            class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all"
+                        >
+                            <div class="d-flex align-items-center me-3">
+                                <div
+                                    class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
+                                    style="width: 42px; height: 42px; min-width: 42px"
+                                >
+                                    <i
+                                        class="fa fa-calculator font-size-md"
+                                        id="icon-btnOpenFormulaInjection"
+                                    ></i>
+                                </div>
+
+                                <div>
+                                    <div class="fw-bold text-dark font-size-sm mb-0">
+                                        Formula Injection
+                                    </div>
+
+                                    <div class="text-muted font-size-xs">
+                                        Deploy or update Google Sheets formulas across main sheets,
+                                        external client sheets, or individual sheet tabs.
                                     </div>
                                 </div>
                             </div>
@@ -119,678 +268,531 @@
                             <div class="action-control-zone">
                                 <button
                                     type="button"
-                                    class="btn btn-sm btn-link text-secondary font-weight-bold px-3"
-                                    data-bs-toggle="collapse"
-                                    data-bs-target="#RegistryOptions"
-                                    aria-expanded="false"
-                                    aria-controls="RegistryOptions"
+                                    class="btn btn-outline-secondary btn-sm fw-bold px-3 btn-action-trigger"
+                                    id="btnOpenFormulaInjection"
                                 >
-                                    <i class="fa fa-chevron-down me-1"></i>
+                                    <i class="fas fa-syringe me-1"></i>
+                                    Inject Formula
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Formula List Export -->
+                        <div
+                            data-required-role="admin"
+                            class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all"
+                        >
+                            <div class="d-flex align-items-center me-3">
+                                <div
+                                    class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
+                                    style="width: 42px; height: 42px; min-width: 42px"
+                                >
+                                    <i class="fa fa-file-text font-size-md"></i>
+                                </div>
+
+                                <div>
+                                    <div class="fw-bold text-dark font-size-sm mb-0">
+                                        Export Formula List
+                                    </div>
+
+                                    <div class="text-muted font-size-xs">
+                                        Export formulas and static cell values from a selected template sheet.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="action-control-zone">
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-secondary btn-sm fw-bold px-3 btn-action-trigger"
+                                    id="btnExportFormulaList"
+                                >
+                                    <i class="fa fa-download me-1"></i>
+                                    Export List
                                 </button>
                             </div>
                         </div>
 
 
-                        <!-- Client Registry Sub Options -->
-                        <div
-                            class="collapse"
-                            id="RegistryOptions"
-                        >
-                            <div class="px-3 pb-3">
+                        <!-- Global Cloud Spreadsheet Snapshots -->
+                        <div data-required-role="admin" class="pipeline-row d-flex align-items-center justify-content-between p-3 transition-all">
+                            <div class="d-flex align-items-center me-3">
 
-                                <!-- Clients Sheet -->
                                 <div
-                                    class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light mb-2"
+                                    class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
+                                    style="width: 42px; height: 42px; min-width: 42px"
                                 >
-                                    <div class="d-flex align-items-center me-3">
+                                    <i
+                                        class="fa fa-cloud-upload font-size-md"
+                                        id="icon-btnBackupAllSheets"
+                                    ></i>
+                                </div>
 
-                                        <div class="text-muted me-3">
-                                            <i class="fa fa-external-link"></i>
-                                        </div>
-
-                                        <div>
-                                            <div class="font-weight-bold text-dark font-size-sm">
-                                                Client List Synchronization
-                                            </div>
-
-                                            <div class="text-muted font-size-xs">
-                                                Syncs the main client list with the latest data, ensuring all client entries are accurate and up to date.
-                                            </div>
-                                        </div>
+                                <div>
+                                    <div class="fw-bold text-dark font-size-sm mb-0">
+                                        Main Drive Spreadsheet Backup
                                     </div>
 
-                                    <button
-                                        type="button"
-                                        class="btn btn-outline-secondary btn-sm font-weight-bold px-3"
-                                        id="btnSyncClient"
-                                    >
-                                        Sync
-                                    </button>
-                                </div>
-
-
-                                <!-- External Clients Sheet -->
-                                <div
-                                    class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light mb-2"
-                                >
-                                    <div class="d-flex align-items-center me-3">
-
-                                        <div class="text-muted me-3">
-                                            <i class="fa fa-external-link"></i>
-                                        </div>
-
-                                        <div>
-                                            <div class="font-weight-bold text-dark font-size-sm">
-                                                External Clients Synchronization
-                                            </div>
-
-                                            <div class="text-muted font-size-xs">
-                                                Syncs all registered external client sheets with the server, ensuring each sheet reflects the latest data and structure from the source system.
-                                            </div>
-                                        </div>
+                                    <div class="text-muted font-size-xs">
+                                        Triggers a full snapshot of all registered Google Sheets on the main Drive, preserving the current state of each file as a restorable backup.
                                     </div>
-
-                                    <button
-                                        type="button"
-                                        class="btn btn-outline-secondary btn-sm font-weight-bold px-3"
-                                        id="btnSyncExternalClients"
-                                    >
-                                        Sync
-                                    </button>
                                 </div>
+                            </div>
 
-
-                                <!-- Projects Sheet -->
-                                <div
-                                    class="sub-action-row d-flex align-items-center justify-content-between p-3 rounded bg-light"
+                            <div class="action-control-zone">
+                                <button
+                                    class="btn btn-outline-secondary btn-sm fw-bold px-3 btn-action-trigger"
+                                    id="btnBackupAllSheets"
                                 >
-                                    <div class="d-flex align-items-center me-3">
-
-                                        <div class="text-muted me-3">
-                                            <i class="fa fa-folder-open"></i>
-                                        </div>
-
-                                        <div>
-                                            <div class="font-weight-bold text-dark font-size-sm">
-                                                Client Projects Synchronization
-                                            </div>
-
-                                            <div class="text-muted font-size-xs">
-                                                Syncs the centralized project list with the latest data, ensuring all entries are up to date.
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <button
-                                        type="button"
-                                        class="btn btn-outline-secondary btn-sm font-weight-bold px-3"
-                                        id="btnSyncProjectLists"
-                                    >
-                                        Sync
-                                    </button>
-                                </div>
-
+                                    <i class="fa fa-box-archive me-1"></i>
+                                    Run Backup
+                                </button>
                             </div>
                         </div>
 
                     </div>
-
-
-                    <!-- Master Spreadsheet Formula Deployment -->
-                    <div
-                        data-required-role="admin"
-                        class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all"
-                    >
-                        <div class="d-flex align-items-center me-3">
-                            <div
-                                class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
-                                style="width: 42px; height: 42px; min-width: 42px"
-                            >
-                                <i
-                                    class="fa fa-calculator font-size-md"
-                                    id="icon-btnOpenFormulaInjection"
-                                ></i>
-                            </div>
-
-                            <div>
-                                <div class="font-weight-bold text-dark font-size-sm mb-0">
-                                    Formula Injection
-                                </div>
-
-                                <div class="text-muted font-size-xs">
-                                    Deploy or update Google Sheets formulas across main sheets,
-                                    external client sheets, or individual sheet tabs.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="action-control-zone">
-                            <button
-                                type="button"
-                                class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
-                                id="btnOpenFormulaInjection"
-                            >
-                                <i class="fas fa-syringe me-1"></i>
-                                Inject Formula
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Formula List Export -->
-                    <div
-                        data-required-role="admin"
-                        class="pipeline-row d-flex align-items-center justify-content-between p-3 border-bottom transition-all"
-                    >
-                        <div class="d-flex align-items-center me-3">
-                            <div
-                                class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
-                                style="width: 42px; height: 42px; min-width: 42px"
-                            >
-                                <i class="fa fa-file-text font-size-md"></i>
-                            </div>
-
-                            <div>
-                                <div class="font-weight-bold text-dark font-size-sm mb-0">
-                                    Export Formula List
-                                </div>
-
-                                <div class="text-muted font-size-xs">
-                                    Export formulas and static cell values from a selected template sheet.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="action-control-zone">
-                            <button
-                                type="button"
-                                class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
-                                id="btnExportFormulaList"
-                            >
-                                <i class="fa fa-download me-1"></i>
-                                Export List
-                            </button>
-                        </div>
-                    </div>
-
-
-                    <!-- Global Cloud Spreadsheet Snapshots -->
-                    <div data-required-role="admin" class="pipeline-row d-flex align-items-center justify-content-between p-3 transition-all">
-                        <div class="d-flex align-items-center me-3">
-
-                            <div
-                                class="icon-square-wrapper d-flex align-items-center justify-content-center bg-light text-muted rounded p-2 me-3"
-                                style="width: 42px; height: 42px; min-width: 42px"
-                            >
-                                <i
-                                    class="fa fa-cloud-upload font-size-md"
-                                    id="icon-btnBackupAllSheets"
-                                ></i>
-                            </div>
-
-                            <div>
-                                <div class="font-weight-bold text-dark font-size-sm mb-0">
-                                    Main Drive Spreadsheet Backup
-                                </div>
-
-                                <div class="text-muted font-size-xs">
-                                    Triggers a full snapshot of all registered Google Sheets on the main Drive, preserving the current state of each file as a restorable backup.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="action-control-zone">
-                            <button
-                                class="btn btn-outline-secondary btn-sm font-weight-bold px-3 btn-action-trigger"
-                                id="btnBackupAllSheets"
-                            >
-                                <i class="fa fa-box-archive me-1"></i>
-                                Run Backup
-                            </button>
-                        </div>
-                    </div>
-
                 </div>
             </div>
+
         </div>
+        <div 
+            class="tab-pane tabs-animation fade" 
+            id="integration-tab-content" 
+            role="tabpanel" 
+            aria-labelledby="integrations-tab"
+            data-required-role="manager" 
+        >
 
-    </div>
-    <div 
-        class="tab-pane tabs-animation fade" 
-        id="integration-tab-content" 
-        role="tabpanel" 
-        aria-labelledby="integrations-tab"
-        data-required-role="manager" 
-    >
-
-        <div class="py-4">
-            <!-- List-style integrations -->
-            <div class="integration-list">
-            <!-- GMAIL -->
-            <div
-                class="integration-list-item"
-                data-integration="gmail"
-            >
-                <div class="integration-list-icon">
-                <img
-                    src="https://s13.gifyu.com/images/bnmHx.png"
-                    alt="Gmail"
+            <div class="py-4">
+                <!-- List-style integrations -->
+                <div class="integration-list">
+                <!-- GMAIL -->
+                <div
+                    class="integration-list-item"
+                    data-integration="gmail"
                 >
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">Gmail</div>
-                <div class="integration-list-desc">
-                    Send and manage email notifications.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <i class="pe-7s-angle-right"></i>
-                </div>
-            </div>
-
-            <!-- GOOGLE DRIVE -->
-            <div
-                class="integration-list-item"
-                data-integration="drive"
-            >
-                <div class="integration-list-icon">
-                <img
-                    src="https://s13.gifyu.com/images/bnmHK.png"
-                    alt="Google Drive"
-                >
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">Google Drive</div>
-                <div class="integration-list-desc">
-                    Store and manage generated reports and files.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <i class="pe-7s-angle-right"></i>
-                </div>
-            </div>
-
-            <!-- GOOGLE SHEETS -->
-            <div
-                class="integration-list-item"
-                data-integration="sheets"
-            >
-                <div class="integration-list-icon">
-                <img
-                    src="https://s13.gifyu.com/images/bnmHH.png"
-                    alt="Google Sheets"
-                >
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">Google Sheets</div>
-                <div class="integration-list-desc">
-                    Connect and synchronize spreadsheet data.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <i class="pe-7s-angle-right"></i>
-                </div>
-            </div>
-
-            <!-- GOOGLE CALENDAR -->
-            <div
-                class="integration-list-item"
-                data-integration="calendar"
-            >
-                <div class="integration-list-icon">
-                <img
-                    src="https://s13.gifyu.com/images/bnmHq.png"
-                    alt="Google Calendar"
-                >
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">Google Calendar</div>
-                <div class="integration-list-desc">
-                    Create and manage calendar events.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <i class="pe-7s-angle-right"></i>
-                </div>
-            </div>
-
-            <!-- DISCORD -->
-            <div
-                class="integration-list-item"
-                data-integration="discord"
-            >
-                <div class="integration-list-icon">
-                <img
-                    src="https://s13.gifyu.com/images/bnmHv.png"
-                    alt="Discord"
-                >
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">Discord</div>
-                <div class="integration-list-desc">
-                    Send application notifications to Discord.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <i class="pe-7s-angle-right"></i>
-                </div>
-            </div>
-
-            <!-- ASANA -->
-            <div
-                class="integration-list-item"
-                data-integration="asana"
-            >
-                <div class="integration-list-icon">
+                    <div class="integration-list-icon">
                     <img
-                        src="https://s15.gifyu.com/images/bWDTF.png"
-                        alt="Asana"
+                        src="https://s13.gifyu.com/images/bnmHx.png"
+                        alt="Gmail"
                     >
-                </div>
-                <div class="integration-list-content">
-                    <div class="integration-list-title">Asana</div>
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">Gmail</div>
                     <div class="integration-list-desc">
-                        Connect and manage Asana tasks and project links.
+                        Send and manage email notifications.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                    <i class="pe-7s-angle-right"></i>
                     </div>
                 </div>
-                <div class="integration-list-arrow">
+
+                <!-- GOOGLE DRIVE -->
+                <div
+                    class="integration-list-item"
+                    data-integration="drive"
+                >
+                    <div class="integration-list-icon">
+                    <img
+                        src="https://s13.gifyu.com/images/bnmHK.png"
+                        alt="Google Drive"
+                    >
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">Google Drive</div>
+                    <div class="integration-list-desc">
+                        Store and manage generated reports and files.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
                     <i class="pe-7s-angle-right"></i>
+                    </div>
+                </div>
+
+                <!-- GOOGLE SHEETS -->
+                <div
+                    class="integration-list-item"
+                    data-integration="sheets"
+                >
+                    <div class="integration-list-icon">
+                    <img
+                        src="https://s13.gifyu.com/images/bnmHH.png"
+                        alt="Google Sheets"
+                    >
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">Google Sheets</div>
+                    <div class="integration-list-desc">
+                        Connect and synchronize spreadsheet data.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                    <i class="pe-7s-angle-right"></i>
+                    </div>
+                </div>
+
+                <!-- GOOGLE CALENDAR -->
+                <div
+                    class="integration-list-item"
+                    data-integration="calendar"
+                >
+                    <div class="integration-list-icon">
+                    <img
+                        src="https://s13.gifyu.com/images/bnmHq.png"
+                        alt="Google Calendar"
+                    >
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">Google Calendar</div>
+                    <div class="integration-list-desc">
+                        Create and manage calendar events.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                    <i class="pe-7s-angle-right"></i>
+                    </div>
+                </div>
+
+                <!-- DISCORD -->
+                <div
+                    class="integration-list-item"
+                    data-integration="discord"
+                >
+                    <div class="integration-list-icon">
+                    <img
+                        src="https://s13.gifyu.com/images/bnmHv.png"
+                        alt="Discord"
+                    >
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">Discord</div>
+                    <div class="integration-list-desc">
+                        Send application notifications to Discord.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                    <i class="pe-7s-angle-right"></i>
+                    </div>
+                </div>
+
+                <!-- ASANA -->
+                <div
+                    class="integration-list-item"
+                    data-integration="asana"
+                >
+                    <div class="integration-list-icon">
+                        <img
+                            src="https://s15.gifyu.com/images/bWDTF.png"
+                            alt="Asana"
+                        >
+                    </div>
+                    <div class="integration-list-content">
+                        <div class="integration-list-title">Asana</div>
+                        <div class="integration-list-desc">
+                            Connect and manage Asana tasks and project links.
+                        </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                        <i class="pe-7s-angle-right"></i>
+                    </div>
+                </div>
+
+                <!-- MORE (non-clickable) -->
+                <div class="integration-list-item integration-list-item-coming">
+                    <div class="integration-list-icon">
+                    <div class="integration-logo-placeholder">
+                        <i class="pe-7s-plus"></i>
+                    </div>
+                    </div>
+                    <div class="integration-list-content">
+                    <div class="integration-list-title">More Integrations</div>
+                    <div class="integration-list-desc">
+                        More integrations will be available soon.
+                    </div>
+                    </div>
+                    <div class="integration-list-arrow">
+                    <span class="badge bg-secondary">Coming soon</span>
+                    </div>
+                </div>
                 </div>
             </div>
 
-            <!-- MORE (non-clickable) -->
-            <div class="integration-list-item integration-list-item-coming">
-                <div class="integration-list-icon">
-                <div class="integration-logo-placeholder">
-                    <i class="pe-7s-plus"></i>
+        </div>
+        <div
+            class="tab-pane tabs-animation fade"
+            id="backups-tab-content"
+            role="tabpanel"
+            aria-labelledby="backups-tab"
+            data-required-role="admin"
+        >
+            <div class="card card-shadow-sm border-0 bg-white mb-4">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+                        <div>
+                            <h5 class="mb-1">Admin Backup Management</h5>
+                            <p class="text-muted font-size-sm mb-0">
+                                Create combined backups of enabled managers' operational and external spreadsheets.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-12 col-md-4">
+                            <div class="card card-shadow-sm border-0 bg-light">
+                                <div class="card-body">
+                                    <div class="text-muted font-size-xs">
+                                        Available Backups
+                                    </div>
+                                    <div class="h4 mb-0" id="backup-total-count">—</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12 col-md-4">
+                            <div class="card card-shadow-sm border-0 bg-light">
+                                <div class="card-body">
+                                    <div class="text-muted font-size-xs">
+                                        Latest Backup
+                                    </div>
+                                    <div class="fw-bold" id="backup-latest-date">
+                                        —
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12 col-md-4">
+                            <div class="card card-shadow-sm border-0 bg-light">
+                                <div class="card-body">
+                                    <div class="text-muted font-size-xs">
+                                        Admin Backup Destination
+                                    </div>
+                                    <div class="fw-bold" id="backup-destination-status">
+                                        —
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                        <h6 class="mb-0">Backup History</h6>
+
+                        <div class="ms-auto d-flex justify-content-end">
+
+                            <!-- DESKTOP CONTROLS -->
+                            <div class="responsive-desktop-actions d-flex">
+
+                                <button
+                                    type="button"
+                                    class="btn btn-gc me-2"
+                                    data-required-role="admin"
+                                    data-settings-action="create-manual-backup"
+                                >
+                                    <i class="fa fa-cloud-upload me-1"></i>
+                                    Create Combined Backup
+                                </button>
+                                
+                                <button
+                                    type="button"
+                                    class="btn border-0 p-0"
+                                    data-bs-toggle="dropdown"
+                                    aria-expanded="false"
+                                    aria-label="Backup options"
+                                    title="Backup options"
+                                >
+                                    <i class="fa fa-ellipsis-v fs-5"></i>
+                                </button>
+
+                                <ul class="dropdown-menu dropdown-menu-end">
+
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-settings-action="sync-backup-history"
+                                        >
+                                            <i class="pe-7s-refresh-2 text-warning me-2"></i>
+                                            Refresh
+                                        </button>
+                                    </li>
+
+                                </ul>
+
+                            </div>
+
+
+                            <!-- MOBILE CONTROLS -->
+                            <div class="responsive-mobile-actions dropdown mb-2">
+
+                                <button
+                                    type="button"
+                                    class="btn btn-light"
+                                    data-bs-toggle="dropdown"
+                                    aria-expanded="false"
+                                    aria-label="Backup options"
+                                    title="Backup options"
+                                >
+                                    <i class="fa fa-ellipsis-v"></i>
+                                </button>
+
+                                <ul class="dropdown-menu dropdown-menu-end">
+
+                                    <li>
+                                        <h6 class="dropdown-header">
+                                            Backup Actions
+                                        </h6>
+                                    </li>
+
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-required-role="admin"
+                                            data-settings-action="create-manual-backup"
+                                        >
+                                            <i class="pe-7s-cloud-upload text-primary me-2"></i>
+                                            Create Combined Backup
+                                        </button>
+                                    </li>
+
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-settings-action="sync-backup-history"
+                                        >
+                                            <i class="pe-7s-refresh-2 text-warning me-2"></i>
+                                            Refresh
+                                        </button>
+                                    </li>
+
+                                </ul>
+
+                            </div>
+
+                        </div>
+                    </div>
+
+                    <div id="backup-history-message"
+                        class="text-muted font-size-sm mb-3">
+                        Loading backup history...
+                    </div>
+
+                    <div class="table-responsive">
+                        <table 
+                            class="table table-hovered scrollbar-hover nowrap w-100"
+                            id="backup-history-table"
+                        >
+                            <thead>
+                                <tr>
+                                    <th>Backup Date</th>
+                                    <th>Backup Name</th>
+                                    <th>ZIP Contents</th>
+                                    <th class="text-center">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="backup-history-body"></tbody>
+                        </table>
+                    </div>
                 </div>
-                </div>
-                <div class="integration-list-content">
-                <div class="integration-list-title">More Integrations</div>
-                <div class="integration-list-desc">
-                    More integrations will be available soon.
-                </div>
-                </div>
-                <div class="integration-list-arrow">
-                <span class="badge bg-secondary">Coming soon</span>
-                </div>
-            </div>
             </div>
         </div>
-
-    </div>
-    <div
-        class="tab-pane tabs-animation fade"
-        id="backups-tab-content"
-        role="tabpanel"
-        aria-labelledby="backups-tab"
-        data-required-role="admin"
-    >
-        <div class="card card-shadow-sm border-0 bg-white mb-4">
-            <div class="card-body">
+        <div
+            class="tab-pane tabs-animation fade"
+            id="logs-tab-content"
+            role="tabpanel"
+            aria-labelledby="logs-tab"
+            data-required-role="admin"
+            >
+            <div class="card card-shadow-sm border-0 bg-white mb-4">
+                <div class="card-body">
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
                     <div>
-                        <h5 class="mb-1">Admin Backup Management</h5>
+                        <h5 class="mb-1">Operation Logs</h5>
                         <p class="text-muted font-size-sm mb-0">
-                            Create combined backups of enabled managers' operational and external spreadsheets.
+                            Review failed operations, partial failures, and activity history.
                         </p>
                     </div>
-                </div>
-
-                <div class="row g-3 mb-4">
-                    <div class="col-12 col-md-4">
-                        <div class="card card-shadow-sm border-0 bg-light">
-                            <div class="card-body">
-                                <div class="text-muted font-size-xs">
-                                    Available Backups
-                                </div>
-                                <div class="h4 mb-0" id="backup-total-count">—</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-md-4">
-                        <div class="card card-shadow-sm border-0 bg-light">
-                            <div class="card-body">
-                                <div class="text-muted font-size-xs">
-                                    Latest Backup
-                                </div>
-                                <div class="font-weight-bold" id="backup-latest-date">
-                                    —
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-md-4">
-                        <div class="card card-shadow-sm border-0 bg-light">
-                            <div class="card-body">
-                                <div class="text-muted font-size-xs">
-                                    Admin Backup Destination
-                                </div>
-                                <div class="font-weight-bold" id="backup-destination-status">
-                                    —
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-                    <h6 class="mb-0">Backup History</h6>
-
                     <div class="ms-auto d-flex justify-content-end">
 
-                        <!-- DESKTOP CONTROLS -->
-                        <div class="responsive-desktop-actions d-flex">
+                        <button
+                            type="button"
+                            class="btn border-0 p-0"
+                            data-bs-toggle="dropdown"
+                            aria-expanded="false"
+                            aria-label="Backup options"
+                            title="Backup options"
+                        >
+                            <i class="fa fa-ellipsis-v fs-5"></i>
+                        </button>
 
-                            <button
-                                type="button"
-                                class="btn btn-gc me-2"
-                                data-required-role="admin"
-                                data-settings-action="create-manual-backup"
-                            >
-                                <i class="fa fa-cloud-upload me-1"></i>
-                                Create Combined Backup
-                            </button>
-                            
-                            <button
-                                type="button"
-                                class="btn border-0 p-0"
-                                data-bs-toggle="dropdown"
-                                aria-expanded="false"
-                                aria-label="Backup options"
-                                title="Backup options"
-                            >
-                                <i class="fa fa-ellipsis-v fs-5"></i>
-                            </button>
+                        <ul class="dropdown-menu dropdown-menu-end">
 
-                            <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button
+                                    type="button"
+                                    class="dropdown-item"
+                                    id="btnRefreshOperationLogs"
+                                >
+                                    <i class="pe-7s-refresh-2 text-warning me-2"></i>
+                                    Refresh
+                                </button>
+                            </li>
 
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="dropdown-item"
-                                        data-settings-action="sync-backup-history"
-                                    >
-                                        <i class="pe-7s-refresh-2 text-warning me-2"></i>
-                                        Refresh
-                                    </button>
-                                </li>
-
-                            </ul>
-
-                        </div>
-
-
-                        <!-- MOBILE CONTROLS -->
-                        <div class="responsive-mobile-actions dropdown mb-2">
-
-                            <button
-                                type="button"
-                                class="btn btn-light"
-                                data-bs-toggle="dropdown"
-                                aria-expanded="false"
-                                aria-label="Backup options"
-                                title="Backup options"
-                            >
-                                <i class="fa fa-ellipsis-v"></i>
-                            </button>
-
-                            <ul class="dropdown-menu dropdown-menu-end">
-
-                                <li>
-                                    <h6 class="dropdown-header">
-                                        Backup Actions
-                                    </h6>
-                                </li>
-
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="dropdown-item"
-                                        data-required-role="admin"
-                                        data-settings-action="create-manual-backup"
-                                    >
-                                        <i class="pe-7s-cloud-upload text-primary me-2"></i>
-                                        Create Combined Backup
-                                    </button>
-                                </li>
-
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="dropdown-item"
-                                        data-settings-action="sync-backup-history"
-                                    >
-                                        <i class="pe-7s-refresh-2 text-warning me-2"></i>
-                                        Refresh
-                                    </button>
-                                </li>
-
-                            </ul>
-
-                        </div>
+                        </ul>
 
                     </div>
                 </div>
 
-                <div id="backup-history-message"
-                    class="text-muted font-size-sm mb-3">
-                    Loading backup history...
+                <div class="row g-3 mb-3 dt-table-filters">
+                    <div class="col-12 col-md-4">
+                        <select id="operation-log-category" class="custom-select js-select2" data-placeholder="All categories">
+                            <option value="ALL">All categories</option>
+                            <option value="BACKUP">Backup</option>
+                            <option value="REPORT">Reports</option>
+                            <option value="EMAIL">Email</option>
+                            <option value="DISCORD">Discord</option>
+                            <option value="HOURS">Hours</option>
+                            <option value="NOTIFICATION">Notification</option>
+                            <option value="CLIENT">Client</option>
+                            <option value="SECURITY">Security</option>
+                            <option value="AUTH">Authentication</option>
+                        </select>
+                    </div>
+
+                    <div class="col-12 col-md-4">
+                        <select id="operation-log-status" class="custom-select js-select2" data-placeholder="All statuses">
+                            <option value="ALL">All statuses</option>
+                            <option value="FAILED">Failed</option>
+                            <option value="PARTIAL">Partial</option>
+                            <option value="SUCCESS">Success</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="operation-log-message" class="text-muted font-size-sm mb-3">
+                    Select Logs to load operation history.
                 </div>
 
                 <div class="table-responsive">
-                    <table 
-                        class="table table-hovered scrollbar-hover nowrap w-100"
-                        id="backup-history-table"
-                    >
-                        <thead>
-                            <tr>
-                                <th>Backup Date</th>
-                                <th>Backup Name</th>
-                                <th>ZIP Contents</th>
-                                <th class="text-center">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="backup-history-body"></tbody>
+                    <table class="table table-hovered scrollbar-hover nowrap w-100" id="operation-logs-table">
+                    <thead>
+                        <tr>
+                        <th>Timestamp</th>
+                        <th>Category</th>
+                        <th>Operation</th>
+                        <th>Status</th>
+                        <th>Target</th>
+                        <th>Details</th>
+                        </tr>
+                    </thead>
+                    <tbody id="operation-logs-body"></tbody>
                     </table>
                 </div>
+                </div>
             </div>
         </div>
     </div>
-    <div
-        class="tab-pane tabs-animation fade"
-        id="logs-tab-content"
-        role="tabpanel"
-        aria-labelledby="logs-tab"
-        data-required-role="admin"
-        >
-        <div class="card card-shadow-sm border-0 bg-white mb-4">
-            <div class="card-body">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-                <div>
-                    <h5 class="mb-1">Operation Logs</h5>
-                    <p class="text-muted font-size-sm mb-0">
-                        Review failed operations, partial failures, and activity history.
-                    </p>
-                </div>
-                <div class="ms-auto d-flex justify-content-end">
-
-                    <button
-                        type="button"
-                        class="btn border-0 p-0"
-                        data-bs-toggle="dropdown"
-                        aria-expanded="false"
-                        aria-label="Backup options"
-                        title="Backup options"
-                    >
-                        <i class="fa fa-ellipsis-v fs-5"></i>
-                    </button>
-
-                    <ul class="dropdown-menu dropdown-menu-end">
-
-                        <li>
-                            <button
-                                type="button"
-                                class="dropdown-item"
-                                id="btnRefreshOperationLogs"
-                            >
-                                <i class="pe-7s-refresh-2 text-warning me-2"></i>
-                                Refresh
-                            </button>
-                        </li>
-
-                    </ul>
-
-                </div>
-            </div>
-
-            <div class="row g-3 mb-3 dt-table-filters">
-                <div class="col-12 col-md-4">
-                    <select id="operation-log-category" class="custom-select js-select2" data-placeholder="All categories">
-                        <option value="ALL">All categories</option>
-                        <option value="BACKUP">Backup</option>
-                        <option value="REPORT">Reports</option>
-                        <option value="EMAIL">Email</option>
-                        <option value="DISCORD">Discord</option>
-                        <option value="HOURS">Hours</option>
-                        <option value="NOTIFICATION">Notification</option>
-                        <option value="CLIENT">Client</option>
-                        <option value="SECURITY">Security</option>
-                        <option value="AUTH">Authentication</option>
-                    </select>
-                </div>
-
-                <div class="col-12 col-md-4">
-                    <select id="operation-log-status" class="custom-select js-select2" data-placeholder="All statuses">
-                        <option value="ALL">All statuses</option>
-                        <option value="FAILED">Failed</option>
-                        <option value="PARTIAL">Partial</option>
-                        <option value="SUCCESS">Success</option>
-                    </select>
-                </div>
-            </div>
-
-            <div id="operation-log-message" class="text-muted font-size-sm mb-3">
-                Select Logs to load operation history.
-            </div>
-
-            <div class="table-responsive">
-                <table class="table table-hovered scrollbar-hover nowrap w-100" id="operation-logs-table">
-                <thead>
-                    <tr>
-                    <th>Timestamp</th>
-                    <th>Category</th>
-                    <th>Operation</th>
-                    <th>Status</th>
-                    <th>Target</th>
-                    <th>Details</th>
-                    </tr>
-                </thead>
-                <tbody id="operation-logs-body"></tbody>
-                </table>
-            </div>
-            </div>
-        </div>
-    </div>
-</div>
+</section>

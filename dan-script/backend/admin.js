@@ -134,6 +134,29 @@ function getAdminDashboardManagers_() {
     );
 }
 
+function getAdminClientWorkspace_(sessionId, signature, managerId) {
+  requireAdminSession_(sessionId, signature);
+
+  const targetId = String(managerId || "").trim();
+
+  if (!targetId) {
+    throw new Error("A manager ID is required.");
+  }
+
+  const manager = getAdminDashboardManagers_().find(
+    (item) => String(item.managerId || "").trim() === targetId,
+  );
+
+  if (!manager || !manager.spreadsheetId) {
+    throw new Error("Manager not found or unavailable.");
+  }
+
+  return {
+    manager,
+    spreadsheet: openSpreadsheetById(manager.spreadsheetId),
+  };
+}
+
 /**
  * Returns a required sheet from the central registry.
  */
@@ -1478,4 +1501,166 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
   }
 
   return result;
+}
+
+/**
+ * Normalizes the Enabled value specifically for organization reports.
+ *
+ * Supports common Google Sheets checkbox and text representations.
+ * Does not change the existing admin registry helper behavior.
+ */
+function isOrganizationReportManagerEnabled_(value) {
+  if (value === true || value === 1) {
+    return true;
+  }
+
+  return ["true", "1", "yes"].includes(
+    String(value || "").trim().toLowerCase(),
+  );
+}
+
+/**
+ * Retrieves and validates every enabled manager for organization-wide
+ * report generation.
+ *
+ * Strict completeness policy:
+ * - Every enabled registry record must contain the required information.
+ * - Every enabled manager's operational spreadsheet must be accessible.
+ * - Duplicate manager IDs and operational spreadsheet IDs are rejected.
+ * - Any validation or spreadsheet access failure blocks report generation.
+ *
+ * This helper is intentionally separate from getAdminDashboardManagers_().
+ */
+function getOrganizationReportManagers_() {
+  const requiredHeaders = [
+    "Manager ID",
+    "Manager Name",
+    "Enabled",
+    "Operational Spreadsheet ID",
+  ];
+
+  const records = getAdminRegistryRecords_(
+    "Managers",
+    requiredHeaders,
+  );
+
+  const enabledRecords = records.filter((record) =>
+    isOrganizationReportManagerEnabled_(record["Enabled"]),
+  );
+
+  if (!enabledRecords.length) {
+    throw new Error(
+      "Organization report generation cannot proceed because there are no enabled managers in the registry.",
+    );
+  }
+
+  const errors = [];
+  const managerIds = new Set();
+  const spreadsheetIds = new Set();
+
+  const validatedManagers = [];
+
+  // First pass: validate every enabled registry record.
+  enabledRecords.forEach((record) => {
+    const rowNumber = record._rowNumber;
+
+    const managerId = String(record["Manager ID"] || "").trim();
+    const managerName = String(record["Manager Name"] || "").trim();
+    const spreadsheetId = String(
+      record["Operational Spreadsheet ID"] || "",
+    ).trim();
+
+    const managerLabel =
+      managerName || managerId || `Registry row ${rowNumber}`;
+
+    const missingFields = [];
+
+    if (!managerId) missingFields.push("Manager ID");
+    if (!managerName) missingFields.push("Manager Name");
+    if (!spreadsheetId) {
+      missingFields.push("Operational Spreadsheet ID");
+    }
+
+    if (missingFields.length) {
+      errors.push(
+        `${managerLabel} (row ${rowNumber}): missing ${missingFields.join(", ")}.`,
+      );
+
+      return;
+    }
+
+    if (managerIds.has(managerId)) {
+      errors.push(
+        `${managerLabel} (row ${rowNumber}): duplicate Manager ID "${managerId}".`,
+      );
+
+      return;
+    }
+
+    if (spreadsheetIds.has(spreadsheetId)) {
+      errors.push(
+        `${managerLabel} (row ${rowNumber}): duplicate Operational Spreadsheet ID.`,
+      );
+
+      return;
+    }
+
+    managerIds.add(managerId);
+    spreadsheetIds.add(spreadsheetId);
+
+    validatedManagers.push({
+      managerId,
+      managerName,
+      spreadsheetId,
+      registryRow: rowNumber,
+    });
+  });
+
+  // Do not attempt spreadsheet processing if registry validation failed.
+  if (errors.length) {
+    throw new Error(
+      "Organization report generation blocked. The manager registry contains incomplete or invalid enabled records:\n\n" +
+        errors.map((error) => `• ${error}`).join("\n"),
+    );
+  }
+
+  // Second pass: verify that every enabled manager spreadsheet is accessible.
+  const managers = [];
+
+  validatedManagers.forEach((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(
+        manager.spreadsheetId,
+      );
+
+      if (!spreadsheet) {
+        throw new Error("Spreadsheet could not be opened.");
+      }
+
+      managers.push({
+        ...manager,
+        spreadsheet,
+      });
+    } catch (error) {
+      errors.push(
+        `${manager.managerName} (${manager.managerId}): unable to open operational spreadsheet. ${error.message || error}`,
+      );
+    }
+  });
+
+  if (errors.length) {
+    throw new Error(
+      "Organization report generation blocked. Not all enabled managers could be accessed:\n\n" +
+        errors.map((error) => `• ${error}`).join("\n"),
+    );
+  }
+
+  // Defensive completeness check.
+  if (managers.length !== enabledRecords.length) {
+    throw new Error(
+      "Organization report generation blocked because the number of accessible managers does not match the number of enabled registry records.",
+    );
+  }
+
+  return managers;
 }

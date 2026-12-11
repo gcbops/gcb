@@ -1,133 +1,734 @@
+
 <section id="client-records-page" class="client-records-page">
-  <header class="client-records-header">
+
+  <!-- PAGE HEADER -->
+  <div class="client-records-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+
     <div>
-      <span class="client-records-eyebrow">WORKFORCE</span>
-      <h2>Client Records</h2>
-      <p>Review client records and manage their status.</p>
-    </div>
-
-    <a
-      id="client-records-open-sheet"
-      class="btn btn-outline-primary"
-      href="#"
-      target="_blank"
-      rel="noopener noreferrer"
-      hidden
-    >
-      <i class="pe-7s-external-link"></i>
-      Open Sheet
-    </a>
-  </header>
-
-  <div class="client-records-summary">
-    <article class="client-records-stat">
-      <span>Total Records</span>
-      <strong id="client-records-total">—</strong>
-    </article>
-
-    <article class="client-records-stat">
-      <span>Invoiced</span>
-      <strong id="client-records-invoiced">—</strong>
-    </article>
-
-    <article class="client-records-stat">
-      <span>Paid</span>
-      <strong id="client-records-paid">—</strong>
-    </article>
-
-    <article class="client-records-stat">
-      <span>Unpaid</span>
-      <strong id="client-records-unpaid">—</strong>
-    </article>
-  </div>
-
-  <div class="client-records-panel">
-    <div class="client-records-filters">
-      <div class="client-records-field">
-        <label for="client-records-client">Client</label>
-        <select id="client-records-client" class="custom-select js-select2" style="width: 100%">
-          <option value="">Select client</option>
-        </select>
+      <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+        CLIENT MANAGEMENT
       </div>
 
-      <div class="client-records-field">
-        <label for="client-records-task">Project / Task</label>
-        <select id="client-records-task" class="custom-select js-select2" style="width: 100%">
-          <option value="">All projects and tasks</option>
-        </select>
-      </div>
+      <h4 class="text-gc fw-bold mb-1">
+        Client Records
+      </h4>
 
-      <div class="client-records-field">
-        <label for="client-records-status-filter">Status</label>
-        <select
-          id="client-records-status-filter"
-          class="custom-select js-select2"
-          multiple
-          style="width: 100%"
-        >
-          <option value="INVOICED">Invoiced</option>
-          <option value="PAID">Paid</option>
-          <option value="UNPAID">Unpaid</option>
-        </select>
-      </div>
-
-      <div class="client-records-field client-records-search-field">
-        <label for="client-records-search">Search</label>
-        <input
-          id="client-records-search"
-          type="search"
-          class="form-control"
-          placeholder="Search type, task, or date..."
-        />
-      </div>
+      <p class="text-secondary font-size-sm mb-0">
+        Review billing records and manage client payment statuses.
+      </p>
     </div>
 
-    <div
-      id="client-records-feedback"
-      class="client-records-feedback"
-      role="status"
-      aria-live="polite"
-      hidden
-    ></div>
+    <div class="d-flex flex-wrap gap-2">
 
-    <div
-      id="client-records-loading"
-      class="client-records-loading"
-      hidden
-    >
-      <span class="spinner-border spinner-border-sm"></span>
-      Loading client records...
-    </div>
-
-    <div
-      id="client-records-empty"
-      class="client-records-empty"
-      hidden
-    >
-      <i class="pe-7s-note2"></i>
-      <strong>No records found</strong>
-      <span>Select a client or adjust your filters.</span>
-    </div>
-
-    <div class="client-records-table-wrap">
-      <table
-        id="client-records-table"
-        class="table client-records-table"
+      <!-- MANAGER SPREADSHEET -->
+      <a
+        id="client-records-open-sheet"
+        class="btn btn-light"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+        hidden
       >
-        <thead>
-          <tr>
-            <th>Type</th>
-            <th>Task</th>
-            <th>Date</th>
-            <th class="client-records-status-heading">Status</th>
-          </tr>
-        </thead>
-        <tbody id="client-records-tbody"></tbody>
-      </table>
+        <i class="fa-solid fa-arrow-up-right-from-square me-2"></i>
+        Open Manager Sheet
+      </a>
+
+      <!-- SELECTED CLIENT SHEET -->
+      <a
+        id="client-records-open-client-sheet"
+        class="btn btn-light"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+        hidden
+      >
+        <i class="fa-solid fa-file-lines me-2"></i>
+        Open Client Sheet
+      </a>
+
     </div>
 
-    <footer class="client-records-footer">
-      <span id="client-records-result-count">Select a client to begin.</span>
-    </footer>
   </div>
+
+  <!-- MAIN RECORDS PANEL -->
+  <div class="client-records-panel card skeleton-target card-shadow-sm border-0 bg-white">
+
+    <div class="card-body p-3 p-lg-4">
+
+      <!-- PANEL HEADER -->
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+
+        <div class="d-flex align-items-center">
+
+          <div class="rounded-circle bg-primary-light text-primary p-2 me-3">
+            <i class="fa-solid fa-table-list fs-5"></i>
+          </div>
+
+          <div>
+            <h5 class="fw-bold text-dark mb-1">
+              Billing Records
+            </h5>
+
+            <p class="font-size-xs text-secondary mb-0">
+              Filter, review, and update individual client records.
+            </p>
+          </div>
+
+        </div>
+
+        <!-- MATCHING RESULTS -->
+        <div class="d-flex align-items-center gap-3">
+
+          <div class="text-end">
+            <div class="font-size-xs text-muted mb-1">
+              MATCHING RECORDS
+            </div>
+            <div
+              id="client-records-matching-count"
+              class="fw-bold text-dark"
+            >—</div>
+          </div>
+
+          <div class="border-start" style="height: 34px;"></div>
+
+          <div class="text-end">
+            <div class="font-size-xs text-muted mb-1">
+              MATCHING HOURS
+            </div>
+            <div
+              id="client-records-matching-hours"
+              class="fw-bold text-dark"
+            >—</div>
+          </div>
+
+        </div>
+
+      </div>
+
+      
+      <!-- FILTER WORKSPACE -->
+      <div class="client-records-filters bg-light rounded p-3 p-lg-4 mb-4">
+
+        <div class="mb-3">
+          <i class="fa-solid fa-sliders text-muted me-2"></i>
+          <span class="font-size-xs text-muted fw-bold text-uppercase tracking-wider">
+            Filter Records
+          </span>
+        </div>
+
+        <div class="row g-3">
+
+          <!-- MANAGER -->
+          <div class="col-12 col-md-1">
+            <label
+              for="client-records-manager"
+              class="font-size-xs text-muted fw-bold mb-2"
+            >
+              Manager
+            </label>
+
+            <select
+              id="client-records-manager"
+              class="custom-select js-select2"
+              data-placeholder="Select Manager"
+            >
+              <option value="">Select manager</option>
+            </select>
+          </div>
+
+          <!-- CLIENT -->
+          <div class="col-12 col-md-3">
+
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+
+              <label
+                for="client-records-client"
+                class="font-size-xs text-muted fw-bold mb-0"
+              >
+                Client
+              </label>
+
+              <div class="d-flex align-items-center">
+
+                <div class="form-check form-check-inline mb-0">
+                  <input
+                    id="client-records-active-filter"
+                    type="checkbox"
+                    class="form-check-input"
+                  >
+                  <label
+                    for="client-records-active-filter"
+                    class="form-check-label font-size-xs text-muted fw-normal"
+                  >
+                    Active
+                  </label>
+                </div>
+
+                <div class="form-check form-check-inline mb-0">
+                  <input
+                    id="client-records-untracked-filter"
+                    type="checkbox"
+                    class="form-check-input"
+                  >
+                  <label
+                    for="client-records-untracked-filter"
+                    class="form-check-label font-size-xs text-muted fw-normal"
+                  >
+                    Untracked
+                  </label>
+                </div>
+
+              </div>
+
+            </div>
+
+            <select
+              id="client-records-client"
+              class="custom-select js-select2 select2-nowrap select2-compact-multiple"
+              data-placeholder="All Clients"
+              multiple
+              disabled
+            >
+            </select>
+
+          </div>
+
+          <!-- PROJECT / TASK -->
+          <div class="col-12 col-md-3">
+            <label
+              for="client-records-task"
+              class="font-size-xs text-muted fw-bold mb-2"
+            >
+              Project / Task
+            </label>
+
+            <select
+              id="client-records-task"
+              class="custom-select js-select2 select2-nowrap select2-compact-multiple"
+              data-placeholder="All projects and tasks"
+              multiple
+            >
+              <option value="">All projects and tasks</option>
+            </select>
+          </div>
+
+          <!-- PAYMENT STATUS -->
+          <div class="col-12 col-md-3">
+            <label
+              for="client-records-status-filter"
+              class="font-size-xs text-muted fw-bold mb-2"
+            >
+              Payment Status
+            </label>
+
+            <select
+              id="client-records-status-filter"
+              class="custom-select js-select2 select2-nowrap select2-compact-multiple"
+              data-placeholder="All statuses"
+              multiple
+            >
+              <option value="UNTRACKED" selected>Untracked</option>
+              <option value="PAID">Paid</option>
+              <option value="UNPAID">Unpaid</option>
+              <option value="OUTSTANDING">Outstanding</option>
+              <option value="DISPUTED">Disputed</option>
+              <option value="INVOICED">Invoiced</option>
+            </select>
+          </div>
+
+          <!-- DATE RANGE -->
+          <div class="col-12 col-md-2">
+            <label
+              for="client-records-date-filter"
+              class="font-size-xs text-muted fw-bold mb-2"
+            >
+              Date Range
+            </label>
+
+            <div class="input-group">
+              <input
+                type="text"
+                id="client-records-date-filter"
+                class="form-control"
+                placeholder="Select date range"
+                autocomplete="off"
+                readonly
+              >
+
+              <button
+                type="button"
+                id="client-records-date-clear"
+                class="btn btn-light"
+                aria-label="Clear date range"
+                title="Clear date range"
+              >
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ACTIVE FILTERS -->
+        <div
+          id="client-records-active-filters"
+          class="border-top mt-3 pt-3 client-records-active-filters"
+          hidden
+        >
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <span class="font-size-xs text-muted fw-bold text-uppercase tracking-wider">
+              <i class="fa-solid fa-filter me-2"></i>
+              Active Filters
+            </span>
+
+            <button
+              type="button"
+              id="client-records-clear-filters"
+              class="btn btn-link btn-sm text-muted p-0 text-decoration-none"
+            >
+              Clear filters
+            </button>
+          </div>
+
+          <div
+            id="client-records-active-filter-chips"
+            class="d-flex flex-wrap align-items-center gap-2 client-records-active-filter-chips"
+          ></div>
+        </div>
+
+      </div>
+
+
+      <!-- RECORDS TOOLBAR -->
+      <div class="row g-2 align-items-end mb-3">
+
+        <!-- BULK UPDATE -->
+        <div class="col-8 col-md-auto">
+          <select
+            id="client-records-bulk-status"
+            class="custom-select js-select2 select2-sm"
+            data-placeholder="Bulk change status"
+            style="min-width: 180px;"
+          >
+            <option value=""></option>
+            <option value="PAID">Paid</option>
+            <option value="UNPAID">Unpaid</option>
+            <option value="OUTSTANDING">Outstanding</option>
+            <option value="DISPUTED">Disputed</option>
+            <option value="INVOICED">Invoiced</option>
+            <option value="UNTRACKED">Untracked</option>
+          </select>
+        </div>
+
+        <div class="col-12 col-md-auto d-flex gap-2">
+          <button
+            type="button"
+            id="client-records-bulk-apply"
+            class="btn btn-md btn-light flex-fill"
+            disabled
+          >
+            Apply
+          </button>
+
+          <button
+            type="button"
+            id="client-records-revert-changes"
+            class="btn btn-md btn-light flex-fill d-none"
+          >
+            Revert Changes
+          </button>
+        </div>
+
+        <!-- SECONDARY ACTIONS -->
+        <div class="col col-md-auto ms-md-auto">
+          <!-- CLIENT SUMMARY BUTTON -->
+          <button
+            type="button"
+            class="btn btn-sm btn-light"
+            data-bs-toggle="collapse"
+            data-bs-target="#client-records-summary-collapse"
+            aria-expanded="false"
+            aria-controls="client-records-summary-collapse"
+          >
+            <i class="fa-solid fa-chart-pie me-1"></i>
+            Client Summary
+            <i class="fa-solid fa-chevron-down ms-2"></i>
+          </button>
+
+          <!-- MANAGER SUMMARY BUTTON -->
+          <button
+            type="button"
+            class="btn btn-sm btn-light"
+            data-bs-toggle="collapse"
+            data-bs-target="#client-records-manager-summary-collapse"
+            aria-expanded="false"
+            aria-controls="client-records-manager-summary-collapse"
+          >
+            <i class="fa-solid fa-chart-line me-1"></i>
+            Manager Summary
+            <i class="fa-solid fa-chevron-down ms-2"></i>
+          </button>
+        </div>
+
+        <div class="col col-md-auto">
+          <button
+            type="button"
+            id="client-records-update-button"
+            class="btn btn-sm btn-gc w-100 d-none"
+          >
+            <i class="pe-7s-diskette me-1"></i>
+            Update Records
+            <span
+              id="client-records-update-count"
+              class="badge bg-white text-dark ms-1"
+            >0</span>
+          </button>
+        </div>
+
+      </div>
+
+      <div id="client-records-summary-accordion" class="mb-4">
+
+        <!-- CLIENT SUMMARY COLLAPSE -->
+        <div
+          id="client-records-summary-collapse"
+          class="collapse mb-4"
+          data-bs-parent="#client-records-summary-accordion"
+        >
+
+          <!-- CLIENT SUMMARY -->
+          <section class="client-records-summary-section mb-4">
+
+            <!-- SECTION HEADER -->
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+              <div>
+                <h5 class="text-gc fw-bold mb-1">Client Summary</h5>
+                <p class="text-muted small mb-0">
+                  Overview of the currently selected clients and their billing records.
+                </p>
+              </div>
+
+              <div class="btn-group btn-group-sm" role="group" aria-label="Client summary view">
+                <button
+                  type="button"
+                  class="btn btn-light border active"
+                  data-client-summary-view="combined"
+                  aria-pressed="true"
+                >
+                  Combined
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-light border"
+                  data-client-summary-view="separate"
+                  aria-pressed="false"
+                >
+                  Separate
+                </button>
+              </div>
+            </div>
+
+            <!-- COMBINED SUMMARY -->
+            <div id="client-records-summary-combined">
+
+              <!-- PRIMARY METRICS -->
+              <div class="row g-3 mb-3">
+
+                <div class="col-6 col-md-4 col-xl">
+                  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                    <div class="card-body p-3 p-lg-4">
+                      <div class="text-muted small mb-2">Total Records</div>
+                      <div id="client-records-total" class="h4 fw-bold text-dark mb-0">—</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-6 col-md-4 col-xl">
+                  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                    <div class="card-body p-3 p-lg-4">
+                      <div class="text-muted small mb-2">Total Hours</div>
+                      <div id="client-records-total-hours" class="h4 fw-bold text-dark mb-0">—</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-6 col-md-4 col-xl">
+                  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                    <div class="card-body p-3 p-lg-4">
+                      <div class="text-muted small mb-2">Paid</div>
+                      <div id="client-records-paid" class="h4 fw-bold text-dark mb-0">—</div>
+                      <div id="client-records-paid-hours" class="text-muted small mt-1">— hours</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-6 col-md-4 col-xl">
+                  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                    <div class="card-body p-3 p-lg-4">
+                      <div class="text-muted small mb-2">Unpaid</div>
+                      <div id="client-records-unpaid" class="h4 fw-bold text-dark mb-0">—</div>
+                      <div id="client-records-unpaid-hours" class="text-muted small mt-1">— hours</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-6 col-md-4 col-xl">
+                  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                    <div class="card-body p-3 p-lg-4">
+                      <div class="text-muted small mb-2">Untracked</div>
+                      <div id="client-records-untracked" class="h4 fw-bold text-dark mb-0">—</div>
+                      <div id="client-records-untracked-hours" class="text-muted small mt-1">— hours</div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              <!-- PAYMENT STATUS BREAKDOWN -->
+              <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                  <div class="mb-3">
+                    <h6 class="fw-bold mb-1">Payment Status Breakdown</h6>
+                    <p class="text-muted small mb-0">
+                      Additional details for records with a tracked payment status.
+                    </p>
+                  </div>
+
+                  <div class="row g-3">
+
+                    <div class="col-6 col-lg-4">
+                      <div class="border-start border-3 ps-3">
+                        <div class="text-muted small mb-1">Outstanding</div>
+                        <div id="client-records-outstanding" class="h5 fw-bold text-dark mb-0">—</div>
+                        <div id="client-records-outstanding-hours" class="text-muted small mt-1">— hours</div>
+                      </div>
+                    </div>
+
+                    <div class="col-6 col-lg-4">
+                      <div class="border-start border-3 ps-3">
+                        <div class="text-muted small mb-1">Disputed</div>
+                        <div id="client-records-disputed" class="h5 fw-bold text-dark mb-0">—</div>
+                        <div id="client-records-disputed-hours" class="text-muted small mt-1">— hours</div>
+                      </div>
+                    </div>
+
+                    <div class="col-6 col-lg-4">
+                      <div class="border-start border-3 ps-3">
+                        <div class="text-muted small mb-1">Invoiced</div>
+                        <div id="client-records-invoiced" class="h5 fw-bold text-dark mb-0">—</div>
+                        <div id="client-records-invoiced-hours" class="text-muted small mt-1">— hours</div>
+                      </div>
+                    </div>
+
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            <!-- SEPARATE CLIENT SUMMARIES -->
+            <div id="client-records-summary-separate" hidden>
+              <div id="client-records-summary-clients" class="row g-3">
+                <!-- Dynamically rendered client summary cards -->
+              </div>
+            </div>
+
+          </section>
+
+        </div>
+
+
+        <!-- MANAGER SUMMARY COLLAPSE -->
+        <div
+          id="client-records-manager-summary-collapse"
+          class="collapse mb-4"
+          data-bs-parent="#client-records-summary-accordion"
+        >
+
+          <!-- MANAGER SUMMARY -->
+          <section class="client-records-manager-summary-section mt-4">
+
+            <!-- SECTION HEADER -->
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+              <div>
+                <h5 class="text-gc fw-bold mb-1">Manager Summary</h5>
+                <p class="text-muted small mb-0">
+                  Overall billing activity across all clients belonging to the selected manager.
+                </p>
+              </div>
+
+              <span class="badge bg-light text-muted border fw-medium px-3 py-2">
+                All clients
+              </span>
+            </div>
+
+            <!-- ALL-TIME SUMMARY -->
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white mb-3">
+              <div class="card-body p-3 p-lg-4">
+
+                <div class="mb-4">
+                  <h6 class="fw-bold mb-1">All-time Overview</h6>
+                  <p class="text-muted small mb-0">
+                    All billing records across the manager's clients, regardless of the active filters.
+                  </p>
+                </div>
+
+                <div class="row g-3">
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Total Records</div>
+                    <div id="manager-summary-total" class="h4 fw-bold text-dark mb-0">—</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Total Hours</div>
+                    <div id="manager-summary-total-hours" class="h4 fw-bold text-dark mb-0">—</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Paid</div>
+                    <div id="manager-summary-paid" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-paid-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Unpaid</div>
+                    <div id="manager-summary-unpaid" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-unpaid-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Untracked</div>
+                    <div id="manager-summary-untracked" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-untracked-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+
+            <!-- DATE RANGE SUMMARY -->
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+              <div class="card-body p-3 p-lg-4">
+
+                <div class="mb-4">
+                  <h6 class="fw-bold mb-1">Selected Date Range</h6>
+                  <p id="manager-summary-date-label" class="text-muted small mb-0">
+                    Select a date range to view manager-wide results.
+                  </p>
+                </div>
+
+                <div class="row g-3">
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Total Records</div>
+                    <div id="manager-summary-range-total" class="h4 fw-bold text-dark mb-0">—</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Total Hours</div>
+                    <div id="manager-summary-range-total-hours" class="h4 fw-bold text-dark mb-0">—</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Paid</div>
+                    <div id="manager-summary-range-paid" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-range-paid-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Unpaid</div>
+                    <div id="manager-summary-range-unpaid" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-range-unpaid-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                  <div class="col-6 col-md-4 col-xl">
+                    <div class="text-muted small mb-2">Untracked</div>
+                    <div id="manager-summary-range-untracked" class="h4 fw-bold text-dark mb-0">—</div>
+                    <div id="manager-summary-range-untracked-hours" class="text-muted small mt-1">— hours</div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+
+          </section>
+
+        </div>
+
+      </div>
+
+      <!-- FEEDBACK -->
+      <div
+        id="client-records-feedback"
+        class="inline-alert-feedback mb-3"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
+
+      <!-- RECORDS SECTION HEADER -->
+      <!-- <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+
+        <div>
+          <h6 class="fw-bold text-dark mb-1">
+            Records
+          </h6>
+          <p class="font-size-xs text-secondary mb-0">
+            Review and manage the matching billing entries below.
+          </p>
+        </div>
+
+      </div> -->
+
+      <!-- DESKTOP TABLE -->
+      <div class="table-responsive d-none d-lg-block client-records-table-wrap">
+
+        <table
+          id="client-records-table"
+          class="table table-hovered scrollbar-hover nowrap w-100 client-records-table"
+        >
+
+          <thead>
+            <tr>
+              <th class="text-center" style="width: 40px;">
+                <input
+                  type="checkbox"
+                  id="client-records-select-all"
+                  class="form-check-input"
+                  aria-label="Select all records on this page"
+                >
+              </th>
+              <th>Type</th>
+              <th>Task</th>
+              <th class="text-center">Hours</th>
+              <th class="text-center">Date</th>
+              <th>
+                <div class="d-flex align-items-center justify-content-center gap-2">
+                  <span>Status</span>
+                  <small id="client-records-selected-count" class="text-muted text-nowrap text-gc" hidden>
+                    0 selected
+                  </small>
+                </div>
+              </th>
+            </tr>
+          </thead>
+
+          <tbody id="client-records-tbody"></tbody>
+
+        </table>
+
+      </div>
+
+      <!-- MOBILE TABLE -->
+      <div
+        id="client-records-table-mobile"
+        class="client-records-table-mobile d-lg-none mt-4"
+      ></div>
+
+    </div>
+
+  </div>
+
 </section>

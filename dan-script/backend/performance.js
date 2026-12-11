@@ -566,3 +566,240 @@ function getAdminPerformanceTotals_(managers, targetYear) {
 
   return totals;
 }
+
+function getAdminPerformanceOverview(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const errors = [];
+  const yearlyMap = new Map();
+
+  let successfulManagerCount = 0;
+
+  const totals = {
+    targetYear: null,
+    currentMonth: null,
+
+    monthlyTarget: 0,
+    dailyTarget: 0,
+    workingDays: 0,
+
+    currentMonthHours: 0,
+    ytdHours: 0,
+    ytdTarget: 0,
+    annualTarget: 0,
+    projectedAnnualHours: 0,
+
+    tasksCompletedThisMonth: 0,
+    tasksCompletedThisYear: 0,
+  };
+
+  const toNumber = (value) => {
+    if (value === "" || value === null || value === undefined) {
+      return 0;
+    }
+
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  };
+
+  managers.forEach((manager) => {
+    try {
+      if (!manager.spreadsheetId) {
+        throw new Error("Manager spreadsheet ID is missing.");
+      }
+
+      const spreadsheet = SpreadsheetApp.openById(manager.spreadsheetId);
+
+      const analyticsSheet = spreadsheet.getSheetByName("Other Analytics");
+
+      if (!analyticsSheet) {
+        throw new Error('Sheet "Other Analytics" was not found.');
+      }
+
+      /*
+       * Yearly performance data.
+       */
+      const lastRow = analyticsSheet.getLastRow();
+
+      if (lastRow >= 5) {
+        const values = analyticsSheet
+          .getRange(5, 1, lastRow - 4, 14)
+          .getValues();
+
+        values.forEach((row) => {
+          if (row[0] === "" || row[0] === null) {
+            return;
+          }
+
+          const yearKey =
+            row[0] instanceof Date
+              ? String(row[0].getFullYear())
+              : String(row[0]).trim();
+
+          if (!yearKey) {
+            return;
+          }
+
+          if (!yearlyMap.has(yearKey)) {
+            yearlyMap.set(yearKey, [row[0], ...Array(13).fill(0)]);
+          }
+
+          const aggregate = yearlyMap.get(yearKey);
+
+          /*
+           * Sum the underlying numeric values.
+           *
+           * Index 6: Collection Rate
+           * Index 7: Debt Exposure
+           * Index 9: Hours vs Last Year
+           *
+           * These are recalculated after aggregation.
+           */
+          for (let i = 1; i < 14; i++) {
+            if ([6, 7, 9].includes(i)) {
+              continue;
+            }
+
+            aggregate[i] += toNumber(row[i]);
+          }
+        });
+      }
+
+      /*
+       * Target inputs and calculated target metrics.
+       */
+      const targetValues = analyticsSheet.getRange("P1:Y5").getValues();
+
+      const calculatedHeaders = targetValues[3];
+      const calculatedData = targetValues[4];
+
+      const getCalculatedValue = (header) => {
+        const index = calculatedHeaders.indexOf(header);
+
+        return index === -1 ? 0 : toNumber(calculatedData[index]);
+      };
+
+      const currentMonthHours = toNumber(
+        analyticsSheet.getRange("U2").getValue(),
+      );
+
+      const ytdHours = toNumber(analyticsSheet.getRange("V2").getValue());
+
+      const annualTarget = toNumber(analyticsSheet.getRange("W2").getValue());
+
+      const projectedAnnualHours = toNumber(
+        analyticsSheet.getRange("X2").getValue(),
+      );
+
+      const tasksCompletedThisMonth = toNumber(
+        analyticsSheet.getRange("R8").getValue(),
+      );
+
+      const tasksCompletedThisYear = toNumber(
+        analyticsSheet.getRange("V8").getValue(),
+      );
+
+      if (totals.targetYear === null) {
+        totals.targetYear = toNumber(analyticsSheet.getRange("P2").getValue());
+      }
+
+      if (totals.currentMonth === null) {
+        totals.currentMonth = analyticsSheet.getRange("Q2").getValue();
+      }
+
+      totals.monthlyTarget += toNumber(
+        analyticsSheet.getRange("R2").getValue(),
+      );
+
+      totals.dailyTarget += toNumber(analyticsSheet.getRange("S2").getValue());
+
+      totals.workingDays += toNumber(analyticsSheet.getRange("T2").getValue());
+
+      totals.currentMonthHours += currentMonthHours;
+      totals.ytdHours += ytdHours;
+
+      totals.ytdTarget += getCalculatedValue("YTD Target");
+      totals.annualTarget += annualTarget;
+
+      totals.projectedAnnualHours += projectedAnnualHours;
+
+      totals.tasksCompletedThisMonth += tasksCompletedThisMonth;
+      totals.tasksCompletedThisYear += tasksCompletedThisYear;
+
+      successfulManagerCount++;
+    } catch (error) {
+      errors.push({
+        managerName: manager.managerName || manager.managerId,
+        message: error.message || String(error),
+      });
+
+      console.error(
+        `[AdminPerformanceOverview] Failed for ${manager.managerName}:`,
+        error,
+      );
+    }
+  });
+
+  /*
+   * Finalize yearly aggregates.
+   */
+  const yearlyData = Array.from(yearlyMap.values()).sort((a, b) => {
+    const yearA = Number(a[0]);
+    const yearB = Number(b[0]);
+
+    return yearA - yearB;
+  });
+
+  const yearlyTotalsByYear = new Map(
+    yearlyData.map((row) => [String(row[0]), row]),
+  );
+
+  yearlyData.forEach((row) => {
+    const totalHours = toNumber(row[1]);
+    const paidHours = toNumber(row[2]);
+    const owedHours = toNumber(row[3]);
+
+    // Collection Rate
+    row[6] = totalHours > 0 ? paidHours / totalHours : 0;
+
+    // Debt Exposure
+    row[7] = totalHours > 0 ? owedHours / totalHours : 0;
+
+    // Hours vs Last Year
+    const year = Number(row[0]);
+    const previousYear = yearlyTotalsByYear.get(String(year - 1));
+
+    const previousYearHours = previousYear ? toNumber(previousYear[1]) : 0;
+
+    row[9] =
+      previousYearHours > 0
+        ? (totalHours - previousYearHours) / previousYearHours
+        : 0;
+  });
+
+  return {
+    yearlyData,
+
+    target: {
+      ...totals,
+
+      ytdProgress:
+        totals.ytdTarget > 0 ? totals.ytdHours / totals.ytdTarget : 0,
+
+      annualProgress:
+        totals.annualTarget > 0 ? totals.ytdHours / totals.annualTarget : 0,
+
+      projectedAnnualProgress:
+        totals.annualTarget > 0
+          ? totals.projectedAnnualHours / totals.annualTarget
+          : 0,
+    },
+
+    managerCount: managers.length,
+    successfulManagerCount,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}

@@ -2,11 +2,21 @@ import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 import { manageUsersPage } from "../pages/manage-users-page.js";
 import { AppUtils } from "../utils/utils.js";
 import { ActivityToday } from "../tables/activity-today.js";
+import { Select2Module } from "./select2.js";
 
 const DataTableModule = (() => {
   const instances = {};
+  const loaderDelayTimers = new Map();
 
-  function init(title, tableId, debug = false, options = {}, callback = null) {
+  function init(config = {}) {
+    const {
+      title = "",
+      tableId = "",
+      debug = false,
+      options = {},
+      callback = null,
+    } = config;
+
     const log = (...args) => debug && console.log(...args);
     const error = (...args) => debug && console.error(...args);
 
@@ -45,6 +55,8 @@ const DataTableModule = (() => {
      * Detect total columns from thead.
      */
     const totalColumns = $table.find("thead tr:first th").length;
+    let initialDataLoaded =
+      !options.initialState || Array.isArray(options.data);
 
     /*
      * Build default DataTable options.
@@ -69,10 +81,7 @@ const DataTableModule = (() => {
       paging: true,
       pageLength: 10,
 
-      lengthMenu: [
-        [10, 25, 50, 100],
-        [10, 25, 50, 100],
-      ],
+      lengthMenu: [10, 25, 50, 100],
 
       // Add data-row (optional) and data-col to cells
       createdRow(row, data, dataIndex) {
@@ -94,6 +103,38 @@ const DataTableModule = (() => {
           .toggleClass("d-none", !hasMultiplePages);
 
         AuthorizationUIModule.applyActionPermissions();
+
+        /*
+         * Initial state while the first request is pending.
+         */
+        if (options.initialState && !initialDataLoaded) {
+          const $tbody = $(api.table().body());
+
+          if (!$tbody.find(".dt-initial-state").length) {
+            showInitialState(tableId, options.initialState);
+          }
+
+          return;
+        }
+
+        /*
+         * Optional reusable empty state.
+         */
+        if (options.emptyState) {
+          const isEmpty = pageInfo.recordsDisplay === 0;
+          const $tbody = $(api.table().body());
+
+          if (isEmpty) {
+            if (!$tbody.find(".dt-empty-state").length) {
+              showEmpty(tableId, {
+                ...options.emptyState,
+                destroyDatatable: false,
+              });
+            }
+          } else {
+            clearEmpty(tableId);
+          }
+        }
       },
 
       initComplete() {
@@ -101,23 +142,57 @@ const DataTableModule = (() => {
 
         const api = this.api();
 
-        const searchingEnabled = tableOptions.searching !== false;
+        const $container = $(api.table().container());
 
-        const $search = $(api.table().container()).find(".dt-search");
+        const controls = [
+          {
+            selector: ".dt-search",
+            enabled: tableOptions.searching !== false,
+            readyClass: "dt-search-ready",
+          },
+          {
+            selector: ".dt-info",
+            enabled: tableOptions.info !== false,
+            readyClass: "dt-info-ready",
+          },
+          {
+            selector: ".dt-length",
+            enabled: tableOptions.lengthChange !== false,
+            readyClass: "dt-length-ready",
+          },
+          {
+            selector: ".dt-paging",
+            enabled: tableOptions.paging !== false,
+            readyClass: "dt-paging-ready",
+          },
+        ];
 
-        if (searchingEnabled && $search.length) {
-          $search.addClass("dt-search-ready");
+        controls.forEach(({ selector, enabled, readyClass }) => {
+          const $control = $container.find(selector);
 
-          log("Search enabled: showing .dt-search", {
-            tableId,
-            searchCount: $search.length,
-          });
-        } else {
-          log("Search disabled or .dt-search not found", {
-            tableId,
-            searchingEnabled,
-            searchCount: $search.length,
-          });
+          if (enabled && $control.length) {
+            $control.addClass(readyClass);
+          }
+        });
+
+        /*
+         * Initialize DataTables length selector with Select2.
+         */
+        if (tableOptions.lengthChange !== false) {
+          const $lengthControl = $container.find(".dt-length").first();
+          const $lengthSelect = $lengthControl.find("select").first();
+
+          if ($lengthSelect.length) {
+            $lengthControl.addClass("dt-length-select2");
+
+            $lengthSelect
+              .removeClass("form-select form-select-sm")
+              .addClass("custom-select js-select2 select2-xs");
+
+            if (typeof Select2Module !== "undefined") {
+              Select2Module.init($lengthSelect);
+            }
+          }
         }
 
         // If the table itself has .table-hovered, also add it to tbody
@@ -149,18 +224,78 @@ const DataTableModule = (() => {
 
     applyDataTableOptions(tableOptions, options);
 
+    // Support pageSizes as a shorthand for DataTables lengthMenu.
+    // Resolve page sizes.
+    if (Array.isArray(options.pageSizes)) {
+      tableOptions.lengthMenu = options.pageSizes;
+    } else if (options.pageLength) {
+      tableOptions.lengthMenu = [
+        ...new Set([options.pageLength, 10, 25, 50, 100]),
+      ];
+    }
+
     /*
      * Reusable batch caching for server-side tables.
      */
-    if (
-      options.batchCache?.enabled &&
-      typeof tableOptions.ajax === "function"
-    ) {
-      tableOptions.ajax = createBatchCachedAjax(
+    const usesBatchCache =
+      options.batchCache?.enabled && typeof tableOptions.ajax === "function";
+
+    if (usesBatchCache) {
+      const cachedAjax = createBatchCachedAjax(
         tableOptions.ajax,
         options.batchCache,
         log,
+        $table[0],
       );
+
+      tableOptions.ajax = (request, done, settings, context, fail) => {
+        const handleInitialState = () => {
+          if (!initialDataLoaded) {
+            initialDataLoaded = true;
+            clearEmpty(tableId);
+          }
+        };
+
+        return cachedAjax(
+          request,
+          (...args) => {
+            handleInitialState();
+            done(...args);
+          },
+          settings,
+          context,
+          (...args) => {
+            handleInitialState();
+            fail?.(...args);
+          },
+        );
+      };
+    }
+
+    if (!usesBatchCache && typeof tableOptions.ajax === "function") {
+      const originalAjax = tableOptions.ajax;
+
+      tableOptions.ajax = (request, done, settings, context, fail) => {
+        const handleInitialState = () => {
+          if (!initialDataLoaded) {
+            initialDataLoaded = true;
+            clearEmpty(tableId);
+          }
+        };
+
+        return originalAjax(
+          request,
+          (...args) => {
+            handleInitialState();
+            done(...args);
+          },
+          settings,
+          context,
+          (...args) => {
+            fail?.(...args);
+          },
+        );
+      };
     }
 
     /*
@@ -256,6 +391,25 @@ const DataTableModule = (() => {
 
     instances[tableId] = instance;
 
+    /*
+     * Render initial state while the first AJAX request is pending.
+     */
+    if (options.initialState && !initialDataLoaded) {
+      showInitialState(tableId, options.initialState);
+    }
+
+    if (usesBatchCache) {
+      const wrapper = instance.table().container();
+
+      $(wrapper).addClass("dt-batch-initial-loading");
+
+      log("[BatchCache][Initial] CLASS ADDED:", {
+        tableId,
+        wrapperClass: wrapper.className,
+        hasClass: $(wrapper).hasClass("dt-batch-initial-loading"),
+      });
+    }
+
     log("DataTable instance stored:", tableId);
 
     /*
@@ -275,10 +429,6 @@ const DataTableModule = (() => {
     log("DataTable initialized:", tableId);
 
     return instance;
-  }
-
-  function getInstance(tableId) {
-    return instances[tableId] || null;
   }
 
   function destroy(tableId) {
@@ -361,39 +511,479 @@ const DataTableModule = (() => {
       console.warn("DataTable cleanup skipped:", normalizedId, err);
     }
   }
-
-  function destroyAll() {
-    Object.keys(instances).forEach((tableId) => {
-      destroy(tableId);
-    });
-
-    ActivityToday.stopRefresh();
-    manageUsersPage.stopRefresh();
-  }
-
-  function withResponsivePriorities(
-    totalColumns,
-    priorityCols,
-    priorityValue = 1,
-    defaultPriority = 3,
+  
+  function createBatchCachedAjax(
+    ajaxFn,
+    config = {},
+    log = () => {},
+    tableElement = null,
   ) {
-    const normalized = priorityCols.map((i) =>
-      i === -1 ? totalColumns - 1 : i,
-    );
-    const prioritySet = new Set(normalized);
-    const columnDefs = [];
+    const {
+      getKey,
+      expiry,
+      backgroundRefresh = true,
 
-    for (let i = 0; i < totalColumns; i++) {
-      const isPriority = prioritySet.has(i);
+      isValidResponse = (response) =>
+        response &&
+        typeof response === "object" &&
+        Array.isArray(response.data),
 
-      columnDefs.push({
-        targets: i,
-        responsivePriority: isPriority ? priorityValue : defaultPriority,
-        ...(isPriority ? {} : { className: "dt-center" }),
+      isCurrent = () => true,
+      shouldBypassCache = () => false,
+
+      onCachedData,
+      onFreshData,
+      onError,
+      errorResponse,
+      onCacheMiss,
+
+      onBackgroundRefreshStart,
+      onBackgroundRefreshComplete,
+    } = config;
+
+    const refreshing = new Set();
+
+    let initialLoadPending = true;
+
+    function getTableWrapper() {
+      if (!tableElement) {
+        console.error("[BatchCache][Initial] Table element not provided.");
+        return null;
+      }
+
+      const wrapper = $(tableElement).closest(
+        ".dt-container, .dataTables_wrapper",
+      )[0];
+
+      log("[BatchCache][Initial] Wrapper lookup:", {
+        tableId: tableElement.id,
+        wrapperFound: !!wrapper,
+        wrapperClass: wrapper?.className || null,
+      });
+
+      return wrapper;
+    }
+
+    function finishInitialLoad(reason = "unknown") {
+      log("[BatchCache][Initial] FINISH requested:", {
+        pending: initialLoadPending,
+        reason,
+      });
+
+      if (!initialLoadPending) {
+        return;
+      }
+
+      const wrapper = getTableWrapper();
+
+      if (!wrapper) {
+        console.error("[BatchCache][Initial] Wrapper not found.");
+        return;
+      }
+
+      $(wrapper).removeClass(
+        "dt-batch-initial-loading dt-batch-filter-loading",
+      );
+
+      initialLoadPending = false;
+
+      log("[BatchCache][Initial] FINISHED:", {
+        tableId: tableElement?.id,
+        wrapperClass: wrapper.className,
+        hasClass: $(wrapper).hasClass("dt-batch-initial-loading"),
       });
     }
 
-    return columnDefs;
+    function safelyCall(fn, ...args) {
+      if (typeof fn !== "function") {
+        return;
+      }
+
+      try {
+        return fn(...args);
+      } catch (error) {
+        log("[BatchCache] Hook failed:", error);
+      }
+    }
+
+    function createResponse(response, request) {
+      return {
+        ...response,
+        draw: request.draw,
+      };
+    }
+
+    function runFetch({
+      request,
+      settings,
+      context,
+      key,
+      callback,
+      isBackground = false,
+      refreshToken = null,
+    }) {
+      let settled = false;
+
+      const releaseRefresh = () => {
+        if (isBackground && key) {
+          refreshing.delete(key);
+        }
+      };
+
+      const done = (response) => {
+        if (settled) {
+          return;
+        }
+
+        if (!isCurrent(context, request)) {
+          if (isBackground) {
+            console.warn("[BatchCache] Background response ignored (stale):", {
+              key,
+              draw: request.draw,
+            });
+          } else {
+            finishInitialLoad("stale-response");
+          }
+
+          settled = true;
+          releaseRefresh();
+          return;
+        }
+
+        if (!isValidResponse(response)) {
+          fail(new Error("Invalid server response."));
+          return;
+        }
+
+        settled = true;
+        releaseRefresh();
+
+        if (isBackground) {
+          log("[BatchCache] Background refresh succeeded:", {
+            key,
+            draw: request.draw,
+            records: response.data.length,
+          });
+        }
+
+        if (!isBackground) {
+          finishInitialLoad("fresh-response");
+        }
+
+        // Cache the fresh response.
+        if (key) {
+          try {
+            AppUtils.cacheSet(key, response, expiry);
+          } catch (error) {
+            log("[BatchCache] Cache write failed:", error);
+          }
+        }
+
+        safelyCall(onFreshData, response, context, request, isBackground);
+
+        if (typeof callback === "function") {
+          callback(createResponse(response, request));
+        }
+
+        if (isBackground) {
+          safelyCall(
+            onBackgroundRefreshComplete,
+            refreshToken,
+            response,
+            context,
+            request,
+          );
+        }
+      };
+
+      const fail = (error) => {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        releaseRefresh();
+
+        if (isBackground) {
+          console.error("[BatchCache] Background refresh failed:", {
+            key,
+            draw: request.draw,
+            error: error?.message || error,
+          });
+        }
+
+        if (!isCurrent(context, request)) {
+          return;
+        }
+
+        if (!isBackground) {
+          finishInitialLoad("fetch-error");
+        }
+
+        safelyCall(onError, error, context, request, isBackground);
+
+        if (!isBackground && typeof callback === "function") {
+          const fallback =
+            typeof errorResponse === "function"
+              ? errorResponse(request, error, context)
+              : {
+                  draw: request.draw,
+                  recordsTotal: 0,
+                  recordsFiltered: 0,
+                  data: [],
+                };
+
+          callback(fallback);
+        }
+
+        if (isBackground) {
+          safelyCall(
+            onBackgroundRefreshComplete,
+            refreshToken,
+            null,
+            context,
+            request,
+          );
+        }
+      };
+
+      try {
+        ajaxFn(request, done, settings, context, fail);
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    return function (request, callback, settings) {
+      let context = null;
+
+      log("[BatchCache][Initial] AJAX INVOKED:", {
+        draw: request.draw,
+        pending: initialLoadPending,
+        settingsWrapper: !!settings?.nTableWrapper,
+        table: settings?.nTable?.id || null,
+      });
+
+      log("[BatchCache] Request:", {
+        draw: request.draw,
+        start: request.start,
+        length: request.length,
+        search: request.search?.value || "",
+      });
+
+      Promise.resolve()
+        .then(() => getKey(request, settings))
+        .then((result) => {
+          if (!result) {
+            console.warn(
+              "[BatchCache] Request skipped: getKey returned no result.",
+            );
+
+            finishInitialLoad("stale-response-2");
+            return;
+          }
+
+          const cacheInfo =
+            typeof result === "string"
+              ? { key: result, context: null }
+              : result;
+
+          const key = cacheInfo.key;
+          context = cacheInfo.context ?? null;
+
+          log("[BatchCache] Cache key:", key);
+
+          if (!isCurrent(context, request)) {
+            console.warn(
+              "[BatchCache] Request ignored (stale before cache lookup):",
+              {
+                key,
+                draw: request.draw,
+              },
+            );
+
+            finishInitialLoad("empty-cache-key");
+            return;
+          }
+
+          if (typeof key !== "string" || !key.trim()) {
+            log("[BatchCache] No valid cache key. Fetching directly.");
+
+            runFetch({
+              request,
+              settings,
+              context,
+              callback,
+            });
+
+            return;
+          }
+
+          let cached = null;
+
+          if (!shouldBypassCache(context, request)) {
+            try {
+              cached = AppUtils.cacheGet(key, expiry);
+            } catch (error) {
+              log("[BatchCache] Cache read failed:", error);
+            }
+          }
+
+          const cacheHit = isValidResponse(cached);
+
+          if (!cacheHit) {
+            log("[BatchCache] Cache miss. Fetching fresh data:", key);
+
+            safelyCall(onCacheMiss, context, request);
+
+            runFetch({
+              request,
+              settings,
+              context,
+              key,
+              callback,
+            });
+
+            return;
+          }
+
+          // 1. Render cached response immediately.
+          log("[BatchCache] Serving cached data:", {
+            key,
+            draw: request.draw,
+            records: cached.data.length,
+          });
+
+          finishInitialLoad("cache-hit");
+
+          safelyCall(onCachedData, cached, context, request);
+
+          callback(createResponse(cached, request));
+
+          // 2. Refresh in the background.
+          if (!backgroundRefresh) {
+            log("[BatchCache] Background refresh disabled:", key);
+            return;
+          }
+
+          if (refreshing.has(key)) {
+            log("[BatchCache] Background refresh already running:", key);
+            return;
+          }
+
+          refreshing.add(key);
+
+          log("[BatchCache] Background refresh started:", {
+            key,
+            draw: request.draw,
+            start: request.start,
+            search: request.search?.value || "",
+          });
+
+          const refreshToken = safelyCall(
+            onBackgroundRefreshStart,
+            context,
+            request,
+          );
+
+          runFetch({
+            request,
+            settings,
+            context,
+            key,
+            callback,
+            isBackground: true,
+            refreshToken,
+          });
+        })
+        .catch((error) => {
+          console.error("[BatchCache] Request failed:", error);
+
+          if (!isCurrent(context, request)) {
+            return;
+          }
+
+          finishInitialLoad("ajax-catch");
+
+          safelyCall(onError, error, context, request, false);
+
+          if (typeof callback === "function") {
+            const fallback =
+              typeof errorResponse === "function"
+                ? errorResponse(request, error, context)
+                : {
+                    draw: request.draw,
+                    recordsTotal: 0,
+                    recordsFiltered: 0,
+                    data: [],
+                  };
+
+            callback(fallback);
+          }
+        });
+    };
+  }
+
+  function createServerSideAjax(config = {}) {
+    const { fetchData, getParams = () => ({}), onError = null } = config;
+
+    if (typeof fetchData !== "function") {
+      throw new Error(
+        "DataTableModule.createServerSideAjax requires fetchData.",
+      );
+    }
+
+    return (request, callback, settings, context, fail) => {
+      const emptyResponse = {
+        draw: request.draw,
+        recordsTotal: 0,
+        recordsFiltered: 0,
+        data: [],
+      };
+
+      const handleError = (error) => {
+        console.error("[DataTable] Server-side request failed:", error);
+
+        if (typeof fail === "function") {
+          fail(error);
+          return;
+        }
+
+        if (typeof onError === "function") {
+          onError(error, request);
+        }
+
+        callback(emptyResponse);
+      };
+
+      try {
+        const params = getParams(request);
+
+        fetchData(
+          request,
+          params,
+          (response) => {
+            if (
+              !response ||
+              !Array.isArray(response.data) ||
+              !Number.isFinite(Number(response.recordsTotal)) ||
+              !Number.isFinite(Number(response.recordsFiltered))
+            ) {
+              handleError(new Error("Invalid DataTables server response."));
+              return;
+            }
+
+            callback({
+              ...response,
+              draw: request.draw,
+            });
+          },
+          handleError,
+        );
+      } catch (error) {
+        handleError(error);
+      }
+    };
   }
 
   function applyDataTableOptions(tableOptions, options = {}) {
@@ -415,7 +1005,11 @@ const DataTableModule = (() => {
     }
 
     if (options.hideLengthMenu) {
-      tableOptions.layout.topStart = null;
+      tableOptions.layout.topStart = removeLayoutFeature(
+        tableOptions.layout.topStart,
+        "pageLength",
+      );
+
       tableOptions.lengthChange = false;
     }
 
@@ -471,7 +1065,10 @@ const DataTableModule = (() => {
       tableOptions.lengthChange = options.lengthChange;
 
       if (!options.lengthChange) {
-        tableOptions.layout.topStart = null;
+        tableOptions.layout.topStart = removeLayoutFeature(
+          tableOptions.layout.topStart,
+          "pageLength",
+        );
       }
     }
 
@@ -533,322 +1130,39 @@ const DataTableModule = (() => {
       tableOptions.deferRender = options.deferRender;
     }
   }
-  
-  function createBatchCachedAjax(ajaxFn, config = {}, log = () => {}) {
-    const {
-      getKey,
-      expiry,
-      backgroundRefresh = true,
 
-      isValidResponse = (response) =>
-        response && typeof response === "object" && Array.isArray(response.data),
+  function withResponsivePriorities(
+    totalColumns,
+    priorityCols,
+    priorityValue = 1,
+    defaultPriority = 3,
+  ) {
+    const normalized = priorityCols.map((i) =>
+      i === -1 ? totalColumns - 1 : i,
+    );
+    const prioritySet = new Set(normalized);
+    const columnDefs = [];
 
-      isCurrent = () => true,
-      shouldBypassCache = () => false,
+    for (let i = 0; i < totalColumns; i++) {
+      const isPriority = prioritySet.has(i);
 
-      onCachedData,
-      onFreshData,
-      onError,
-      errorResponse,
-      onCacheMiss,
-
-      onBackgroundRefreshStart,
-      onBackgroundRefreshComplete,
-    } = config;
-
-    const refreshing = new Set();
-
-    function safelyCall(fn, ...args) {
-      if (typeof fn !== "function") {return;}
-
-      try {
-        return fn(...args);
-      } catch (error) {
-        log("[BatchCache] Hook failed:", error);
-      }
-    }
-
-    function createResponse(response, request) {
-      return {
-        ...response,
-        draw: request.draw,
-      };
-    }
-
-    function runFetch({
-      request,
-      settings,
-      context,
-      key,
-      callback,
-      isBackground = false,
-      refreshToken = null,
-    }) {
-      let settled = false;
-
-      const releaseRefresh = () => {
-        if (isBackground && key) {
-          refreshing.delete(key);
-        }
-      };
-
-      const done = (response) => {
-        if (settled) {return;}
-
-        if (!isCurrent(context, request)) {
-          if (isBackground) {
-            console.warn("[BatchCache] Background response ignored (stale):", {
-              key,
-              draw: request.draw,
-            });
-          }
-
-          settled = true;
-          releaseRefresh();
-          return;
-        }
-
-        if (!isValidResponse(response)) {
-          fail(new Error("Invalid server response."));
-          return;
-        }
-
-        settled = true;
-        releaseRefresh();
-
-        if (isBackground) {
-          log("[BatchCache] Background refresh succeeded:", {
-            key,
-            draw: request.draw,
-            records: response.data.length,
-          });
-        }
-
-        // Cache the fresh response.
-        if (key) {
-          try {
-            AppUtils.cacheSet(key, response, expiry);
-          } catch (error) {
-            log("[BatchCache] Cache write failed:", error);
-          }
-        }
-
-        safelyCall(onFreshData, response, context, request, isBackground);
-
-        if (typeof callback === "function") {
-          callback(createResponse(response, request));
-        }
-
-        if (isBackground) {
-          safelyCall(
-            onBackgroundRefreshComplete,
-            refreshToken,
-            response,
-            context,
-            request,
-          );
-        }
-      };
-
-      const fail = (error) => {
-        if (settled) {return;}
-
-        settled = true;
-        releaseRefresh();
-
-        if (isBackground) {
-          console.error("[BatchCache] Background refresh failed:", {
-            key,
-            draw: request.draw,
-            error: error?.message || error,
-          });
-        }
-
-        if (!isCurrent(context, request)) {return;}
-
-        safelyCall(onError, error, context, request, isBackground);
-
-        if (!isBackground && typeof callback === "function") {
-          const fallback =
-            typeof errorResponse === "function"
-              ? errorResponse(request, error, context)
-              : {
-                  draw: request.draw,
-                  recordsTotal: 0,
-                  recordsFiltered: 0,
-                  data: [],
-                };
-
-          callback(fallback);
-        }
-
-        if (isBackground) {
-          safelyCall(
-            onBackgroundRefreshComplete,
-            refreshToken,
-            null,
-            context,
-            request,
-          );
-        }
-      };
-
-      try {
-        ajaxFn(request, done, settings, context, fail);
-      } catch (error) {
-        fail(error);
-      }
-    }
-
-    return function (request, callback, settings) {
-      let context = null;
-
-      log("[BatchCache] Request:", {
-        draw: request.draw,
-        start: request.start,
-        length: request.length,
-        search: request.search?.value || "",
+      columnDefs.push({
+        targets: i,
+        responsivePriority: isPriority ? priorityValue : defaultPriority,
+        ...(isPriority ? {} : { className: "dt-center" }),
       });
+    }
 
-      Promise.resolve()
-        .then(() => getKey(request, settings))
-        .then((result) => {
-          if (!result) {
-            console.warn(
-              "[BatchCache] Request skipped: getKey returned no result.",
-            );
-            return;
-          }
+    return columnDefs;
+  }
 
-          const cacheInfo =
-            typeof result === "string" ? { key: result, context: null } : result;
+  function destroyAll() {
+    Object.keys(instances).forEach((tableId) => {
+      destroy(tableId);
+    });
 
-          const key = cacheInfo.key;
-          context = cacheInfo.context ?? null;
-
-          log("[BatchCache] Cache key:", key);
-
-          if (!isCurrent(context, request)) {
-            console.warn(
-              "[BatchCache] Request ignored (stale before cache lookup):",
-              {
-                key,
-                draw: request.draw,
-              },
-            );
-            return;
-          }
-
-          if (typeof key !== "string" || !key.trim()) {
-            log("[BatchCache] No valid cache key. Fetching directly.");
-
-            runFetch({
-              request,
-              settings,
-              context,
-              callback,
-            });
-
-            return;
-          }
-
-          let cached = null;
-
-          if (!shouldBypassCache(context, request)) {
-            try {
-              cached = AppUtils.cacheGet(key, expiry);
-            } catch (error) {
-              log("[BatchCache] Cache read failed:", error);
-            }
-          }
-
-          const cacheHit = isValidResponse(cached);
-
-          if (!cacheHit) {
-            log("[BatchCache] Cache miss. Fetching fresh data:", key);
-
-            safelyCall(onCacheMiss, context, request);
-
-            runFetch({
-              request,
-              settings,
-              context,
-              key,
-              callback,
-            });
-
-            return;
-          }
-
-          // 1. Render cached response immediately.
-          log("[BatchCache] Serving cached data:", {
-            key,
-            draw: request.draw,
-            records: cached.data.length,
-          });
-
-          safelyCall(onCachedData, cached, context, request);
-
-          callback(createResponse(cached, request));
-
-          // 2. Refresh in the background.
-          if (!backgroundRefresh) {
-            log("[BatchCache] Background refresh disabled:", key);
-            return;
-          }
-
-          if (refreshing.has(key)) {
-            log("[BatchCache] Background refresh already running:", key);
-            return;
-          }
-
-          refreshing.add(key);
-
-          log("[BatchCache] Background refresh started:", {
-            key,
-            draw: request.draw,
-            start: request.start,
-            search: request.search?.value || "",
-          });
-
-          const refreshToken = safelyCall(
-            onBackgroundRefreshStart,
-            context,
-            request,
-          );
-
-          runFetch({
-            request,
-            settings,
-            context,
-            key,
-            callback,
-            isBackground: true,
-            refreshToken,
-          });
-        })
-        .catch((error) => {
-          console.error("[BatchCache] Request failed:", error);
-
-          if (!isCurrent(context, request)) {return;}
-
-          safelyCall(onError, error, context, request, false);
-
-          if (typeof callback === "function") {
-            const fallback =
-              typeof errorResponse === "function"
-                ? errorResponse(request, error, context)
-                : {
-                    draw: request.draw,
-                    recordsTotal: 0,
-                    recordsFiltered: 0,
-                    data: [],
-                  };
-
-            callback(fallback);
-          }
-        });
-    };
+    ActivityToday.stopRefresh();
+    manageUsersPage.stopRefresh();
   }
 
   function applyColumnAlignments(tableOptions, alignments = {}) {
@@ -998,6 +1312,10 @@ const DataTableModule = (() => {
     return $table.find("thead th").length || 1;
   }
 
+  function getInstance(tableId) {
+    return instances[tableId] || null;
+  }
+
   function normalizeTableId(tableId) {
     if (!tableId) {
       return tableId;
@@ -1037,6 +1355,9 @@ const DataTableModule = (() => {
     if (scrollToTop && $scrollBody.length) {
       $scrollBody.scrollTop(0);
     }
+
+    // Hide DataTables processing indicator while our custom loader is active.
+    $wrapper.addClass("dt-batch-filter-loading");
 
     // Prevent duplicate overlays.
     const $existingOverlay = $container.children(".dt-loading-overlay");
@@ -1082,6 +1403,8 @@ const DataTableModule = (() => {
       .add($table.closest(".table-responsive"))
       .add($wrapper)
       .add($wrapper.find(".dt-scroll-body, .dataTables_scrollBody"));
+
+    $wrapper.removeClass("dt-batch-filter-loading");
 
     $containers.each(function () {
       $(this)
@@ -1159,8 +1482,6 @@ const DataTableModule = (() => {
 
     if (!$table.length) {return;}
 
-    destroy(tableId);
-
     const settings =
       typeof options === "string" ? { title: options } : options || {};
 
@@ -1169,8 +1490,14 @@ const DataTableModule = (() => {
       title = "No records found",
       message = "There are currently no records available to display. Records will appear here once data becomes available.",
       footer = "Your table is ready for new records.",
+      destroyDatatable = true,
     } = settings;
 
+    // Destroy DataTable only when explicitly enabled.
+    if (destroyDatatable) {
+      destroy(tableId);
+    }
+    
     const colCount = getColumnCount(tableId);
 
     $table.find("tbody").html(`
@@ -1214,51 +1541,116 @@ const DataTableModule = (() => {
     $table.removeClass("dt-error-state-table").addClass("dt-empty-state-table");
   }
 
+  function showInitialState(tableId, options = {}) {
+    const $table = $(tableId);
+
+    if (!$table.length) {return;}
+
+    const {
+      icon = "pe-7s-server",
+      title = "Getting started",
+      message = "Data will appear here once it becomes available.",
+      footer = "",
+    } = options;
+
+    const colCount = getColumnCount(tableId);
+
+    $table.find("tbody").html(`
+    <tr class="dt-message-row dt-initial-state-row">
+      <td colspan="${colCount}">
+        <div
+          class="dt-empty-state dt-initial-state"
+        >
+          ${
+            icon
+              ? `<div class="dt-empty-icon">
+                   <i class="${AppUtils.escapeHtml(icon)}"></i>
+                 </div>`
+              : ""
+          }
+
+          ${
+            title
+              ? `<div class="dt-empty-title">
+                   ${AppUtils.escapeHtml(title)}
+                 </div>`
+              : ""
+          }
+
+          ${
+            message
+              ? `<div class="dt-empty-message">
+                   ${AppUtils.escapeHtml(message)}
+                 </div>`
+              : ""
+          }
+
+          ${
+            footer
+              ? `<div class="dt-empty-footer">
+                   <i class="pe-7s-info"></i>
+                   <span>${AppUtils.escapeHtml(footer)}</span>
+                 </div>`
+              : ""
+          }
+        </div>
+      </td>
+    </tr>
+  `);
+
+    $table
+      .removeClass("dt-empty-state-table dt-error-state-table")
+      .addClass("dt-initial-state-table");
+  }
+  
+  function showLoaderDelayed(
+    tableId,
+    { delay = 3000, message = "Loading...", mobileContainerId = null } = {},
+  ) {
+    // Clear any previous timer for this table.
+    clearLoaderDelay(tableId);
+
+    const timer = setTimeout(
+      () => {
+        loaderDelayTimers.delete(tableId);
+
+        showLoader(tableId, message);
+
+        if (mobileContainerId) {
+          AppUtils.showDataMobileLoader(message, mobileContainerId);
+        }
+      },
+      Math.max(0, Number(delay) || 0),
+    );
+
+    loaderDelayTimers.set(tableId, timer);
+  }
+
+  function clearLoaderDelay(tableId, mobileContainerId = null) {
+    const timer = loaderDelayTimers.get(tableId);
+
+    if (timer) {
+      clearTimeout(timer);
+      loaderDelayTimers.delete(tableId);
+    }
+
+    hideLoader(tableId);
+
+    if (mobileContainerId) {
+      AppUtils.hideDataMobileLoader(mobileContainerId);
+    }
+  }
+
   function clearEmpty(tableId) {
     const $table = $(tableId);
 
     if (!$table.length) {return;}
 
-    $table.removeClass("dt-empty-state-table dt-error-state-table");
-  }
+    $table.find("tbody .dt-message-row").remove();
 
-  function renderRows(tableId, data, rowRenderer) {
-    const $table = $(tableId);
-
-    if (!$table.length) {
-      return;
-    }
-
-    hideLoader(tableId);
-
-    if (!Array.isArray(data)) {
-      showError(tableId, "Invalid table data.");
-
-      return;
-    }
-
-    destroy(tableId);
-
-    const tbody = $table.find("tbody")[0];
-
-    if (!tbody) {
-      return;
-    }
-
-    tbody.innerHTML = "";
-
-    if (!data.length) {
-      showEmpty(tableId);
-      return;
-    }
-
-    data.forEach((row, index) => {
-      const renderedRow = rowRenderer(row, index);
-
-      if (renderedRow) {
-        tbody.appendChild(renderedRow);
-      }
-    });
+    $table.removeClass(
+      "dt-empty-state-table dt-error-state-table dt-initial-state-table",
+    );
   }
 
   function createCacheIdentity(prefix, identity, query) {
@@ -1307,10 +1699,13 @@ const DataTableModule = (() => {
     getColumnCount,
     showError,
     showEmpty,
-    renderRows,
-    
+    showInitialState,
+    showLoaderDelayed,
+    clearLoaderDelay,
+
     createCacheIdentity,
-    normalizeRequest
+    createServerSideAjax,
+    normalizeRequest,
   };
 })();
 

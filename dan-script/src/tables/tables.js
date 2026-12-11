@@ -1,4 +1,5 @@
 import { DataTableModule } from "../components/data-table.js";
+import { Select2Module } from "../components/select2.js";
 import { AppUtils } from "../utils/utils.js";
 
 const TableModule = (() => {
@@ -88,11 +89,25 @@ const TableModule = (() => {
       searchable = true,
       sortable = true,
       pagination = true,
+      bottomControls = true,
       pageSizes = [10, 20, 50],
       sortColumns = [],
       defaultSortColumn = null,
       defaultSortDirection = "asc",
       onRender,
+      initialState = {
+        icon: "pe-7s-hourglass",
+        title: "Loading records",
+        message: "Please wait while the records are being retrieved.",
+        footer: "",
+      },
+
+      emptyState = {
+        icon: "pe-7s-server",
+        title: "No records found",
+        message: "There are currently no records available to display.",
+        footer: "Records will appear here once data becomes available.",
+      },
     } = options;
 
     if (!tableId || !containerId || typeof onRender !== "function") {
@@ -103,6 +118,7 @@ const TableModule = (() => {
     const normalizedTableId = DataTableModule.normalizeTableId(tableId);
     const controllerKey = normalizedTableId;
     let isProcessing = false;
+    let initialDataLoaded = false;
 
     // Clean up an existing controller before creating another.
     destroyMobileStackControls(normalizedTableId);
@@ -112,9 +128,13 @@ const TableModule = (() => {
     const $container = $(containerId);
 
     if (!api || !$table.length || !$container.length) {
-      console.warn("[MobileStack] Table or mobile container not found:", {
+      console.warn("[MobileStack] Initialization requirements:", {
         tableId: normalizedTableId,
         containerId,
+        hasApi: !!api,
+        hasTable: !!$table.length,
+        hasMobileContainer: !!$container.length,
+        storedInstances: DataTableModule.getInstance(normalizedTableId),
       });
 
       return null;
@@ -125,9 +145,56 @@ const TableModule = (() => {
         .text(String(value ?? ""))
         .html();
 
+    function renderMobileStackState(state = {}, type = "empty") {
+      const {
+        icon = "pe-7s-server",
+        title = "No records found",
+        message = "",
+        footer = "",
+      } = state || {};
+
+      const safeIcon = escapeHtml(icon);
+      const safeTitle = escapeHtml(title);
+      const safeMessage = escapeHtml(message);
+      const safeFooter = escapeHtml(footer);
+
+      $container.html(`
+    <div class="dt-empty-state ${type === "initial" ? "dt-initial-state" : "dt-mobile-empty-state"}">
+      ${
+        safeIcon
+          ? `
+            <div class="dt-empty-icon">
+              <i class="${safeIcon}"></i>
+            </div>
+          `
+          : ""
+      }
+
+      ${safeTitle ? `<div class="dt-empty-title">${safeTitle}</div>` : ""}
+
+      ${safeMessage ? `<div class="dt-empty-message">${safeMessage}</div>` : ""}
+
+      ${
+        safeFooter
+          ? `
+            <div class="dt-empty-footer">
+              <i class="pe-7s-info"></i>
+              <span>${safeFooter}</span>
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `);
+    }
+
+    const currentPageLength = api.page.len();
+
     const safeSizes = [
       ...new Set(
-        pageSizes.map(Number).filter((size) => Number.isFinite(size) && size > 0),
+        [currentPageLength, ...pageSizes.map(Number)].filter(
+          (size) => Number.isFinite(size) && size > 0,
+        ),
       ),
     ];
 
@@ -148,7 +215,10 @@ const TableModule = (() => {
       .join("");
 
     const controlsHtml = `
-      <div id="${controlsId}" class="mobile-stack-controls d-lg-none">
+      <div
+        id="${controlsId}"
+        class="mobile-stack-controls d-lg-none"
+      >
         ${
           searchable
             ? `
@@ -157,8 +227,8 @@ const TableModule = (() => {
                 <input
                   type="search"
                   class="form-control mobile-stack-search-input"
-                  placeholder="Search clients..."
-                  aria-label="Search clients"
+                  placeholder="Search ..."
+                  aria-label="Search"
                 >
               </div>
             `
@@ -170,7 +240,7 @@ const TableModule = (() => {
             ? `
               <div class="mobile-stack-sort">
                 <select
-                  class="custom-select js-select2 select2-sm mobile-stack-sort-column"
+                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-sort-column"
                   aria-label="Sort by"
                 >
                   ${sortOptions}
@@ -194,7 +264,7 @@ const TableModule = (() => {
             ? `
               <div class="mobile-stack-pagination">
                 <select
-                  class="custom-select js-select2 select2-sm mobile-stack-page-size"
+                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-page-size"
                   aria-label="Records per page"
                 >
                   ${safeSizes
@@ -231,9 +301,23 @@ const TableModule = (() => {
       </div>
     `;
 
+    // Top controls.
     $container.before(controlsHtml);
 
-    const $controls = $(`#${controlsId}`);
+    // Optional bottom controls.
+    if (bottomControls) {
+      const bottomControlsHtml = controlsHtml
+        .replace(`id="${controlsId}"`, `id="${controlsId}-bottom"`)
+        .replace(
+          "mobile-stack-controls d-lg-none",
+          "mobile-stack-controls mobile-stack-controls-bottom d-lg-none d-none",
+        );
+
+      $container.after(bottomControlsHtml);
+    }
+
+    // Both control sets share the same event handlers and state.
+    const $controls = $(`#${controlsId}, #${controlsId}-bottom`);
 
     let searchTimer = null;
     let sortDirection = defaultSortDirection === "desc" ? "desc" : "asc";
@@ -248,7 +332,9 @@ const TableModule = (() => {
     }
 
     if (sortable && sortColumns.length) {
-      $controls.find(".mobile-stack-sort-column").val(String(initialSortColumn));
+      $controls
+        .find(".mobile-stack-sort-column")
+        .val(String(initialSortColumn));
 
       if (currentOrder) {
         sortDirection = currentOrder[1] === "desc" ? "desc" : "asc";
@@ -264,6 +350,13 @@ const TableModule = (() => {
         $controls.find(".mobile-stack-page-size").val(String(safeSizes[0]));
         api.page.len(safeSizes[0]);
       }
+    }
+
+    /*
+     * Initialize mobile stack Select2 controls.
+     */
+    if (typeof Select2Module !== "undefined") {
+      Select2Module.init($controls);
     }
 
     function updateSortDirectionButton() {
@@ -304,7 +397,37 @@ const TableModule = (() => {
 
     function renderCurrentPage() {
       const rows = api.rows({ page: "current" }).data().toArray();
+      const pageInfo = api.page.info();
 
+      /*
+       * Detect whether the first AJAX response has arrived.
+       */
+      const response = api.ajax?.json?.();
+
+      if (response && Array.isArray(response.data)) {
+        initialDataLoaded = true;
+      }
+
+      /*
+       * Initial state: the first server response is still pending.
+       */
+      if (!initialDataLoaded) {
+        renderMobileStackState(initialState, "initial");
+        return;
+      }
+
+      /*
+       * Empty state: the request completed, but no records match.
+       */
+      if (pageInfo.recordsDisplay === 0) {
+        renderMobileStackState(emptyState, "empty");
+        updatePagination();
+        return;
+      }
+
+      /*
+       * Normal mobile cards.
+       */
       onRender(rows);
 
       if (searchable) {
@@ -322,42 +445,59 @@ const TableModule = (() => {
         if (order) {
           sortDirection = order[1] === "desc" ? "desc" : "asc";
 
-          $controls.find(".mobile-stack-sort-column").val(String(order[0]));
+          $controls
+            .find(".mobile-stack-sort-column")
+            .val(String(order[0]))
+            .trigger("change.select2");
 
           updateSortDirectionButton();
         }
       }
 
       updatePagination();
+
+      if (bottomControls) {
+        $controls
+          .filter(".mobile-stack-controls-bottom")
+          .toggleClass("d-none", api.page.info().recordsDisplay <= 5);
+      }
     }
 
     // Search uses the existing DataTables server-side request pipeline.
-    $controls.on("input.mobileStack", ".mobile-stack-search-input", function () {
-      const value = this.value;
+    $controls.on(
+      "input.mobileStack",
+      ".mobile-stack-search-input",
+      function () {
+        const value = this.value;
 
-      clearTimeout(searchTimer);
+        clearTimeout(searchTimer);
 
-      searchTimer = setTimeout(() => {
-        if (!mobileStackControllers.has(controllerKey)) {
+        searchTimer = setTimeout(() => {
+          if (!mobileStackControllers.has(controllerKey)) {
+            return;
+          }
+
+          if (api.search() !== value) {
+            api.search(value).draw();
+          }
+        }, 350);
+      },
+    );
+
+    // Sort using the selected DataTables column.
+    $controls.on(
+      "change.mobileStack",
+      ".mobile-stack-sort-column",
+      function () {
+        const column = Number(this.value);
+
+        if (!Number.isInteger(column)) {
           return;
         }
 
-        if (api.search() !== value) {
-          api.search(value).draw();
-        }
-      }, 350);
-    });
-
-    // Sort using the selected DataTables column.
-    $controls.on("change.mobileStack", ".mobile-stack-sort-column", function () {
-      const column = Number(this.value);
-
-      if (!Number.isInteger(column)) {
-        return;
-      }
-
-      api.order([[column, sortDirection]]).draw();
-    });
+        api.order([[column, sortDirection]]).draw();
+      },
+    );
 
     // Toggle ascending / descending.
     $controls.on(
@@ -368,7 +508,9 @@ const TableModule = (() => {
 
         updateSortDirectionButton();
 
-        const column = Number($controls.find(".mobile-stack-sort-column").val());
+        const column = Number(
+          $controls.find(".mobile-stack-sort-column").val(),
+        );
 
         if (Number.isInteger(column)) {
           api.order([[column, sortDirection]]).draw();
@@ -430,8 +572,16 @@ const TableModule = (() => {
         api.off("processing.dt.mobileStack", processingHandler);
 
         hideMobileStackLoader(containerId);
-        
+
         $controls.off(".mobileStack");
+
+        /*
+         * Destroy Select2 before removing controls.
+         */
+        if (typeof Select2Module !== "undefined") {
+          Select2Module.destroy($controls);
+        }
+
         $controls.remove();
 
         mobileStackControllers.delete(controllerKey);
@@ -442,10 +592,8 @@ const TableModule = (() => {
 
     updateSortDirectionButton();
 
-    // Render immediately if the table already has data.
-    if (api.rows({ page: "current" }).count() > 0) {
-      renderCurrentPage();
-    }
+    // Render cards, initial state, or empty state immediately.
+    renderCurrentPage();
 
     return controller;
   }
@@ -486,6 +634,59 @@ const TableModule = (() => {
     AppUtils.hideScreenLoader("mobile-stack");
   }
 
+  function showMobileStackInitialState(containerId, options = {}) {
+    const $container = $(containerId);
+
+    if (!$container.length) {
+      return;
+    }
+
+    const {
+      icon = "pe-7s-hourglass",
+      title = "Loading records",
+      message = "Please wait while the records are being retrieved.",
+      footer = "",
+    } = options;
+
+    const escapeHtml = (value) =>
+      $("<div>")
+        .text(String(value ?? ""))
+        .html();
+
+    $container.html(`
+    <div class="dt-empty-state dt-initial-state">
+      ${
+        icon
+          ? `
+            <div class="dt-empty-icon">
+              <i class="${escapeHtml(icon)}"></i>
+            </div>
+          `
+          : ""
+      }
+
+      ${title ? `<div class="dt-empty-title">${escapeHtml(title)}</div>` : ""}
+
+      ${
+        message
+          ? `<div class="dt-empty-message">${escapeHtml(message)}</div>`
+          : ""
+      }
+
+      ${
+        footer
+          ? `
+            <div class="dt-empty-footer">
+              <i class="pe-7s-info"></i>
+              <span>${escapeHtml(footer)}</span>
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `);
+  }
+
   function showRegularTableLoader(
     tableId,
     message = "Loading table...",
@@ -505,6 +706,11 @@ const TableModule = (() => {
     if (scrollToTop) {
       $container.scrollTop(0);
     }
+
+    const $wrapper = $table.closest(".dt-container, .dataTables_wrapper");
+
+    // Hide DataTables processing indicator while our custom loader is active.
+    $wrapper.addClass("dt-batch-filter-loading");
 
     // Prevent duplicate overlays.
     const $existingOverlay = $container.children(".dt-loading-overlay");
@@ -551,6 +757,10 @@ const TableModule = (() => {
       .removeClass("dt-table-scroll-locked")
       .children(".dt-loading-overlay")
       .remove();
+
+    const $wrapper = $(tableId).closest(".dt-container, .dataTables_wrapper");
+
+    $wrapper.removeClass("dt-batch-filter-loading");
 
     // Restore the original positioning if this helper changed it.
     if ($container.data("regular-table-original-position") === "static") {
@@ -617,7 +827,9 @@ const TableModule = (() => {
     </tr>
   `);
 
-    $table.removeClass("dt-empty-state-table").addClass("dt-error-state-table");
+    $table
+      .removeClass("dt-empty-state-table dt-initial-state-table")
+      .addClass("dt-error-state-table");
   }
 
   function showRegularTableEmpty(tableId, options = {}) {
@@ -678,15 +890,23 @@ const TableModule = (() => {
     </tr>
   `);
 
-    $table.removeClass("dt-error-state-table").addClass("dt-empty-state-table");
+    $table
+      .removeClass("dt-error-state-table dt-initial-state-table")
+      .addClass("dt-empty-state-table");
   }
 
   function clearRegularTableState(tableId) {
     const $table = $(tableId);
 
-    if (!$table.length) {return;}
+    if (!$table.length) {
+      return;
+    }
 
-    $table.removeClass("dt-empty-state-table dt-error-state-table");
+    $table.find("tbody .dt-message-row").remove();
+
+    $table.removeClass(
+      "dt-empty-state-table dt-error-state-table dt-initial-state-table",
+    );
   }
 
   return {
@@ -698,6 +918,7 @@ const TableModule = (() => {
 
     showMobileStackLoader,
     hideMobileStackLoader,
+    showMobileStackInitialState,
 
     showRegularTableLoader,
     hideRegularTableLoader,

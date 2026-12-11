@@ -144,6 +144,11 @@ const PageLoaderModule = (() => {
       desc: "View, generate, and manage reports.",
       icon: "pe-7s-download icon-gradient " + getGradientBg(15),
     },
+    reportsOrganizationReport: {
+      title: "Report Center",
+      desc: "Admin View, generate, and manage reports.",
+      icon: "pe-7s-download icon-gradient " + getGradientBg(11),
+    },
     reportsMonthlyReport: {
       title: "Monthly Reports",
       desc: "Generate and manage monthly productivity reports.",

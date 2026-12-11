@@ -6,10 +6,15 @@ import { ChartModule } from "../components/charts.js";
 import { RouterModule } from "../routers.js";
 import { DataTableModule } from "../components/data-table.js";
 import { AppUtils } from "../utils/utils.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
+import { TableModule } from "../tables/tables.js";
+import { Select2Module } from "../components/select2.js";
 
 const clientDetailsPage = (() => {
   let bound = false;
   let clientName = "";
+  let managerId = "";
+  let managerName = "";
 
   const isGitHubEmbedded = window.GCB_IS_GITHUB_EMBEDDED === true;
 
@@ -17,6 +22,17 @@ const clientDetailsPage = (() => {
 
   let clientDetailsData = null;
   let selectedHoursYear = null;
+
+  let activityInitialLoad = true;
+  let activityRequestVersion = 0;
+
+  let activityLatestDraw = -1;
+  let activityLatestCacheIdentity = null;
+
+  let forceActivityRefresh = false;
+
+  const ACTIVITY_CACHE_PREFIX = "clientActivity_";
+  const ACTIVITY_CACHE_EXPIRY = 5 * 60 * 1000;
 
   function init() {
     if (bound) {
@@ -37,6 +53,14 @@ const clientDetailsPage = (() => {
       ).trim();
     }
 
+    managerId = String(
+      sessionStorage.getItem("clientDetailsManagerId") || "",
+    ).trim();
+
+    managerName = String(
+      sessionStorage.getItem("clientDetailsManagerName") || "",
+    ).trim();
+
     if (!clientName) {
       console.error("No client selected.");
       returnToWorkingPage();
@@ -46,13 +70,35 @@ const clientDetailsPage = (() => {
     $("#client-details-name").html(`
       <span>${AppUtils.escapeHtml(clientName)}</span>
       <span class="client-details-loading ms-2">
-        <i class="fa-solid fa-spinner fa-spin"></i>
-        <span>Checking client<span class="loading-dots"></span></span>
+        <div class="bar-loader"> <span></span> <span></span> <span></span> </div>
+        <span>Checking client details<span class="loading-dots"></span></span>
       </span>
     `);
 
+    AppUtils.showScreenLoader({
+      id: "mobile-stack",
+      message: "Checking client...",
+      vertical: "center",
+      horizontal: "center",
+      overlay: true,
+      breakpoint: "mobile",
+      offset: 20,
+    });
+
     const pageToken = RouterModule.getPageToken();
     checkClientSheetExists(pageToken);
+  }
+
+  function getClientDetailsCacheKey() {
+    const clientKey = encodeURIComponent(clientName);
+
+    if (AuthorizationUIModule.canAccessRequirement({ role: "admin" })) {
+      const managerKey = encodeURIComponent(managerId);
+
+      return `${CACHE_KEY_PREFIX}${managerKey}_${clientKey}`;
+    }
+
+    return `${CACHE_KEY_PREFIX}${clientKey}`;
   }
 
   function destroy() {
@@ -77,9 +123,19 @@ const clientDetailsPage = (() => {
       ".edit-info",
     );
 
+    $("#client-hours-year").off(".clientDetails");
+
+    document.removeEventListener("click", handleClick);
+
     clientDetailsData = null;
     selectedHoursYear = null;
     clientName = "";
+    managerId = "";
+    managerName = "";
+
+    activityRequestVersion++;
+
+    TableModule.destroyMobileStackControls("#client-activity");
   }
 
   async function checkClientSheetExists(pageToken) {
@@ -91,9 +147,26 @@ const clientDetailsPage = (() => {
         return;
       }
 
+      const isAdmin = AuthorizationUIModule.canAccessRequirement({
+        role: "admin",
+      });
+
+      if (isAdmin && !managerId) {
+        AppUtils.showDashboardToast(
+          "Manager information is missing. Please reopen Client Details from the admin client list.",
+          "warning",
+        );
+
+        returnToWorkingPage();
+        return;
+      }
+
       AppUtils.gScriptRun({
-        gscriptFunc: "clientSheetExists",
-        args: [sessionId, signature, clientName],
+        gscriptFunc: isAdmin ? "adminClientSheetExists" : "clientSheetExists",
+
+        args: isAdmin
+          ? [sessionId, signature, managerId, clientName]
+          : [sessionId, signature, clientName],
 
         onSuccess: (exists) => {
           if (pageToken !== RouterModule.getPageToken()) {
@@ -118,6 +191,7 @@ const clientDetailsPage = (() => {
           }
 
           bindEvents();
+          AppUtils.hideScreenLoader("mobile-stack");
           load();
         },
 
@@ -136,15 +210,31 @@ const clientDetailsPage = (() => {
   }
 
   async function load(reset = false) {
-    const cacheKey = `${CACHE_KEY_PREFIX}${clientName}`;
+    const cacheKey = getClientDetailsCacheKey();
 
     try {
       const [sessionId, signature] = await getAuthArgs();
 
+      const isAdmin = AuthorizationUIModule.canAccessRequirement({
+        role: "admin",
+      });
+
+      if (isAdmin && !managerId) {
+        AppUtils.showDashboardToast(
+          "Manager information is missing. Please reopen Client Details from the admin client list.",
+          "warning",
+        );
+
+        returnToWorkingPage();
+        return;
+      }
+
       AppUtils.cachedGScriptCall(
         cacheKey,
-        "getClientDetails",
-        [sessionId, signature, clientName],
+        isAdmin ? "getAdminClientDetails" : "getClientDetails",
+        isAdmin
+          ? [sessionId, signature, managerId, clientName]
+          : [sessionId, signature, clientName],
         render,
         false,
         reset,
@@ -179,7 +269,20 @@ const clientDetailsPage = (() => {
 
     renderPaidOwedHistory(data.yearlyBilling);
     renderProjects(data.projects);
-    renderActivity(data.activity);
+    initActivityTable();
+
+    const managerElement = document.getElementById("client-details-manager");
+    const managerNameElement = document.getElementById(
+      "client-details-manager-name",
+    );
+
+    if (managerElement && managerNameElement) {
+      const displayManagerName = String(
+        data?.managerName || managerName || "",
+      ).trim();
+
+      managerNameElement.textContent = displayManagerName;
+    }
   }
 
   function renderProfile(profile = {}) {
@@ -276,13 +379,20 @@ const clientDetailsPage = (() => {
       )
       .join("");
 
-    DataTableModule.init("Projects", "#client-projects", false, {
-      hideAllControls: true,
-      scrollY: "450px",
-      columnAlignments: {
-        1: "center",
+    DataTableModule.init({
+      title: "Projects",
+      tableId: "#client-projects",
+      debug: false,
+      options: {
+        hideAllControls: true,
+        scrollY: "450px",
+        columnAlignments: {
+          1: "center",
+        },
       },
     });
+
+    renderProjectsMobile(data);
   }
 
   function renderPaidOwedHistory(data) {
@@ -305,46 +415,283 @@ const clientDetailsPage = (() => {
       )
       .join("");
 
-    DataTableModule.init(
-      "Billing History",
-      "#client-paid-owed-history",
-      false,
-      {
+    DataTableModule.init({
+      title: "Billing History",
+      tableId: "#client-paid-owed-history",
+      debug: false,
+      options: {
         hideAllControls: true,
         scrollY: "450px",
         columnAlignments: {
           0: "left",
         },
       },
-    );
+    });
+
+    renderPaidOwedHistoryMobile(data);
   }
 
-  function renderActivity(data) {
-    const table = document.querySelector("#client-activity tbody");
+  function initActivityTable() {
+    const tableId = "#client-activity";
+    const containerId = "#client-activity-mobile";
 
-    if (!table) {
-      return;
-    }
+    activityInitialLoad = true;
 
-    table.innerHTML = (data || [])
-      .map(
-        (item) => `
-        <tr>
-          <td>${AppUtils.escapeHtml(item.type)}</td>
+    activityRequestVersion++;
+    activityLatestDraw = -1;
+    activityLatestCacheIdentity = null;
 
-          <td>${AppUtils.escapeHtml(item.project)}</td>
+    TableModule.destroyMobileStackControls(tableId);
+    DataTableModule.destroy(tableId);
 
-          <td>${formatHours(item.hours)}</td>
+    const isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
 
-          <td>${AppUtils.escapeHtml(item.date)}</td>
+    const serverFunction = isAdmin
+      ? "getAdminClientActivityData"
+      : "getClientActivityData";
 
-          <td>${AppUtils.escapeHtml(item.paymentStatus)}</td>
-        </tr>
-      `,
-      )
-      .join("");
+    DataTableModule.init({
+      title: "Activity",
+      tableId,
+      debug: false,
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        orderMulti: false,
+        deferRender: true,
+        scrollCollapse: true,
 
-    DataTableModule.init("Activity", "#client-activity", false);
+        order: [[3, "desc"]],
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        columns: [
+          {
+            data: "type",
+            render: (value, type) => {
+              const text = String(value || "");
+
+              return type === "display" ? AppUtils.escapeHtml(text) : text;
+            },
+          },
+          {
+            data: "project",
+            render: (value, type) => {
+              const text = String(value || "");
+
+              return type === "display" ? AppUtils.escapeHtml(text) : text;
+            },
+          },
+          {
+            data: "hours",
+            className: "text-center",
+            render: (value, type) =>
+              type === "display" ? formatHours(value) : value,
+          },
+          {
+            data: "date",
+            className: "text-center",
+            render: (value, type) => {
+              const text = String(value || "");
+
+              return type === "display" ? AppUtils.escapeHtml(text) : text;
+            },
+          },
+          {
+            data: "paymentStatus",
+            render: (data, type) => {
+              if (type !== "display") {
+                return normalizePaymentStatus(data);
+              }
+
+              return renderPaymentStatusBadge(data);
+            },
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          const args = context.isAdmin
+            ? [
+                context.sessionId,
+                context.signature,
+                context.managerId,
+                context.clientName,
+                context.request,
+              ]
+            : [
+                context.sessionId,
+                context.signature,
+                context.clientName,
+                context.request,
+              ];
+
+          AppUtils.gScriptRun({
+            gscriptFunc: serverFunction,
+            args,
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: ACTIVITY_CACHE_EXPIRY,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const requestVersion = activityRequestVersion;
+
+            const [sessionId, signature] = await getAuthArgs();
+
+            if (requestVersion !== activityRequestVersion) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              ACTIVITY_CACHE_PREFIX,
+              [sessionId, signature, isAdmin ? managerId : "", clientName],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+              },
+            );
+
+            if (request.draw >= activityLatestDraw) {
+              activityLatestDraw = request.draw;
+              activityLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+                isAdmin,
+                managerId,
+                clientName,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            context.requestVersion === activityRequestVersion &&
+            context.request.draw === activityLatestDraw &&
+            context.cacheIdentity === activityLatestCacheIdentity &&
+            context.clientName === clientName &&
+            context.managerId === managerId,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceActivityRefresh;
+            forceActivityRefresh = false;
+
+            return shouldBypass;
+          },
+
+          onCacheMiss: () => {
+            const table = DataTableModule.getInstance(tableId);
+            const hasExistingRows = table && table.rows().any();
+
+            if (!hasExistingRows && activityInitialLoad) {
+              TableModule.showRegularTableLoader(
+                tableId,
+                "Loading activity...",
+              );
+
+              AppUtils.showDataMobileLoader("Loading activity...", containerId);
+            }
+          },
+
+          onCachedData: () => {
+            TableModule.hideRegularTableLoader(tableId);
+            AppUtils.hideDataMobileLoader(containerId);
+
+            activityInitialLoad = false;
+          },
+
+          onFreshData: () => {
+            TableModule.hideRegularTableLoader(tableId);
+            AppUtils.hideDataMobileLoader(containerId);
+
+            activityInitialLoad = false;
+          },
+
+          onError: (error, context, request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            TableModule.hideRegularTableLoader(tableId);
+            AppUtils.hideDataMobileLoader(containerId);
+
+            activityInitialLoad = false;
+
+            if (!handleInvalidSessionError(error)) {
+              const message =
+                error?.message || "Failed to load client activity.";
+
+              console.error(message, error);
+
+              TableModule.showRegularTableError(tableId, message);
+
+              AppUtils.errorDataMobileLoader(message, containerId);
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+      },
+    });
+
+    TableModule.initMobileStackControls({
+      tableId,
+      containerId,
+
+      searchable: false,
+      sortable: true,
+      pagination: true,
+
+      pageSizes: [10, 20, 50],
+
+      defaultSortColumn: 3,
+      defaultSortDirection: "desc",
+
+      sortColumns: [
+        { label: "Type", column: 0 },
+        { label: "Project", column: 1 },
+        { label: "Hours", column: 2 },
+        { label: "Date", column: 3 },
+        { label: "Payment Status", column: 4 },
+      ],
+
+      onRender: (rows) => {
+        renderActivityMobile(rows);
+        Select2Module.init($(".mobile-stack-controls"));
+      },
+    });
   }
 
   function renderHoursByMonthChart() {
@@ -399,10 +746,12 @@ const clientDetailsPage = (() => {
     const yearSelect = document.getElementById("client-hours-year");
 
     if (yearSelect) {
-      $(yearSelect).on("change", function () {
-        selectedHoursYear = Number($(this).val()) || null;
-        renderHoursByMonthChart();
-      });
+      $(yearSelect)
+        .off("change.clientDetails")
+        .on("change.clientDetails", function () {
+          selectedHoursYear = Number($(this).val()) || null;
+          renderHoursByMonthChart();
+        });
     }
   }
 
@@ -441,10 +790,31 @@ const clientDetailsPage = (() => {
     try {
       const [sessionId, signature] = await getAuthArgs();
 
-      AppUtils.gScriptRun({
-        gscriptFunc: "getClientSheetUrl",
+      const isAdmin = AuthorizationUIModule.canAccessRequirement({
+        role: "admin",
+      });
 
-        args: [sessionId, signature, clientName],
+      if (isAdmin && !managerId) {
+        AppUtils.showDashboardToast(
+          "Manager information is missing. Please reopen Client Details from the admin client list.",
+          "warning",
+        );
+
+        returnToWorkingPage();
+        return;
+      }
+
+      AppUtils.showDashboardToast(
+        "Redirecting to client sheet.",
+        "info",
+      );
+
+      AppUtils.gScriptRun({
+        gscriptFunc: isAdmin ? "getAdminClientSheetUrl" : "getClientSheetUrl",
+
+        args: isAdmin
+          ? [sessionId, signature, managerId, clientName]
+          : [sessionId, signature, clientName],
 
         onSuccess: (url) => {
           if (url) {
@@ -652,17 +1022,36 @@ const clientDetailsPage = (() => {
     try {
       const [sessionId, signature] = await getAuthArgs();
 
-      AppUtils.gScriptRun({
-        gscriptFunc: "updateClientInformation",
+      const isAdmin = AuthorizationUIModule.canAccessRequirement({
+        role: "admin",
+      });
 
-        args: [sessionId, signature, clientName, field, value],
+      if (isAdmin && !managerId) {
+        AppUtils.showDashboardToast(
+          "Manager information is missing. Please reopen Client Details from the admin client list.",
+          "warning",
+        );
+
+        returnToWorkingPage();
+        return;
+      }
+
+      AppUtils.gScriptRun({
+        gscriptFunc: isAdmin
+          ? "updateAdminClientInformation"
+          : "updateClientInformation",
+
+        args: isAdmin
+          ? [sessionId, signature, managerId, clientName, field, value]
+          : [sessionId, signature, clientName, field, value],
 
         onSuccess: () => {
           restoreEditButton(containerId, value);
 
           AppUtils.showDashboardToast("Client information updated.", "success");
+          const cacheKey = getClientDetailsCacheKey();
 
-          AppUtils.cacheClear(`${CACHE_KEY_PREFIX}${clientName}`);
+          AppUtils.cacheClear(cacheKey);
         },
 
         onError: (error) => {
@@ -750,18 +1139,30 @@ const clientDetailsPage = (() => {
 
       showDefaultActions: false,
 
-      showBackButton: true,
+      showBackButton: false,
       showProceedButton: false,
 
       showCloseButton: false,
 
       customActions: [
         {
+          label: "Back",
+          icon: "",
+          className: "btn-secondary",
+          onClick: () => {
+            AppUtils.closeModal("#app-modal");
+            AppUtils.hideScreenLoader("mobile-stack");
+
+            RouterModule.returnLastPage();
+          },
+        },
+        {
           label: "Go to Clients Page",
           icon: "pe-7s-users",
           className: "btn-gc",
           onClick: () => {
             AppUtils.closeModal("#app-modal");
+            AppUtils.hideScreenLoader("mobile-stack");
 
             RouterModule.go("clientDirectory");
           },
@@ -770,11 +1171,172 @@ const clientDetailsPage = (() => {
     });
   }
 
+  function renderPaidOwedHistoryMobile(data = []) {
+    renderMobileStack(
+      "#client-paid-owed-history-mobile",
+      data,
+      (item) => `
+      <div class="table-details-mobile-stack-card">
+
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
+            <strong>${AppUtils.escapeHtml(String(item.year ?? "—"))}</strong>
+          </div>
+        </div>
+
+        <div class="table-details-mobile-stack-metrics">
+          ${mobileCardField("Paid Hours", formatHours(item.hoursPaid))}
+          ${mobileCardField("Owed Hours", formatHours(item.hoursOwed))}
+          ${mobileCardField("Net Hours", formatHours(item.netHours))}
+        </div>
+
+      </div>
+    `,
+      "No billing history found.",
+    );
+  }
+
+  function renderMobileStack(containerId, data, renderCard, emptyMessage) {
+    const $container = $(containerId);
+
+    if (!$container.length) {return;}
+
+    if (!Array.isArray(data) || !data.length) {
+      $container.html(`
+      <div class="admin-client-empty">
+        <i class="fa fa-folder-open"></i>
+        <strong>${AppUtils.escapeHtml(emptyMessage || "No records found.")}</strong>
+        <span>There are currently no records available.</span>
+      </div>
+    `);
+
+      return;
+    }
+
+    $container.html(data.map(renderCard).join(""));
+  }
+
+  function mobileCardField(label, value) {
+    return `
+    <div>
+      <span>${AppUtils.escapeHtml(label)}</span>
+      <strong>${AppUtils.escapeHtml(String(value ?? "—"))}</strong>
+    </div>
+  `;
+  }
+
+  function renderProjectsMobile(data = []) {
+    renderMobileStack(
+      "#client-projects-mobile",
+      data,
+      (project) => `
+      <div class="table-details-mobile-stack-card">
+
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
+            <strong>${AppUtils.escapeHtml(String(project.name ?? "Unnamed Project"))}</strong>
+          </div>
+        </div>
+
+        <div class="table-details-mobile-stack-metrics">
+          ${mobileCardField("Total Hours", formatHours(project.totalHours))}
+          ${mobileCardField("Active This Year", project.activeYear || "—")}
+          ${mobileCardField("Active This Month", project.activeMonth || "—")}
+          ${mobileCardField("Start Date", project.startDate || "—")}
+        </div>
+
+      </div>
+    `,
+      "No projects found.",
+    );
+  }
+
+  function renderActivityMobile(data = []) {
+    renderMobileStack(
+      "#client-activity-mobile",
+      data,
+      (item) => `
+      <div class="table-details-mobile-stack-card">
+
+        <div class="table-details-mobile-stack-heading">
+          <div class="table-details-mobile-stack-identity">
+            <strong>
+              ${AppUtils.escapeHtml(item.project || item.type || "Activity")}
+            </strong>
+          </div>
+        </div>
+
+        <div class="table-details-mobile-stack-metrics">
+          ${mobileCardField("Type", item.type)}
+          ${mobileCardField("Hours", formatHours(item.hours))}
+          ${mobileCardField("Date", item.date)}
+          <div>
+            <span>Payment Status</span>
+            ${renderPaymentStatusBadge(item.paymentStatus)}
+          </div>
+        </div>
+
+      </div>
+    `,
+      "No activity records found.",
+    );
+  }
+
+  function refreshClientActivity() {
+    forceActivityRefresh = true;
+
+    const table = DataTableModule.getInstance("#client-activity");
+
+    if (table) {
+      table.ajax.reload(null, false);
+    }
+  }
+
+  function normalizePaymentStatus(status = "") {
+    const value = String(status)
+      .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F]/gu, "")
+      .trim()
+      .toUpperCase();
+
+    const normalized = value.replace(/[^A-Z\s]/g, "").trim();
+
+    const statusMap = {
+      INVOICED: "INVOICED",
+      PAID: "PAID",
+      OUTSTANDING: "OUTSTANDING",
+      DISPUTED: "DISPUTED",
+      UNPAID: "UNPAID",
+    };
+
+    return statusMap[normalized] || normalized || "UNKNOWN";
+  }
+
+  function renderPaymentStatusBadge(status = "") {
+    const normalized = normalizePaymentStatus(status);
+
+    const badgeClasses = {
+      PAID: "badge badge-success",
+      INVOICED: "badge badge-primary",
+      OUTSTANDING: "badge badge-warning",
+      DISPUTED: "badge badge-danger",
+      UNPAID: "badge badge-secondary",
+    };
+
+    const badgeClass = badgeClasses[normalized] || "badge badge-light";
+
+    return `
+    <span class="${badgeClass}">
+      ${AppUtils.escapeHtml(normalized)}
+    </span>
+  `;
+  }
+
   return {
     init,
     destroy,
     load,
     checkClientSheetExists,
+    refreshClientActivity
   };
 })();
 

@@ -4,6 +4,7 @@ import { ReportActions } from "../reports/actions.js";
 import { DataTableModule } from "../components/data-table.js";
 import { GcbAuthModule } from "../auth/auth.js";
 import { ReportService } from "../reports/service.js";
+import { TableModule } from "../tables/tables.js";
 
 const reportsAnnualReportPage = (() => {
   let bound = false;
@@ -28,7 +29,16 @@ const reportsAnnualReportPage = (() => {
 
     $(document).off(".reportsAnnual");
 
+    DataTableModule.clearLoaderDelay(
+      "#annual-report-history",
+      "#annual-report-history-mobile",
+    );
+
+    TableModule.destroyMobileStackControls("#annual-report-history");
+
     DataTableModule.destroy("#annual-report-history");
+
+    $("#annual-report-history-mobile").empty();
   };
 
   const bindActions = () => {

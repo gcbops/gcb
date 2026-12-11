@@ -1,3 +1,19 @@
+const ORGANIZATION_BILLING_CSV_LOG_SHEET = "Organization_Billing_CSV_Log";
+
+const ORGANIZATION_BILLING_CSV_HEADERS = [
+  "Created At",
+  "Export Type",
+  "Start Date",
+  "End Date",
+  "Report URL",
+  "Operation Key",
+  "Operation Status",
+  "Drive File ID",
+  "Record Count",
+  "Progress Stage",
+  "Updated At",
+];
+
 function syncBillingRecords(sessionId, signature, requestId = "") {
   const { workspace, spreadsheet: ss } = getManagerWorkspaceForCapability_(
     sessionId,
@@ -319,7 +335,7 @@ function getBillingAnalytics(sessionId, signature) {
   }
 }
 
-function getBillingPaidHours(sessionId, signature) {
+function getBillingPaidHours(sessionId, signature, request = {}) {
   const { spreadsheet: ss } = getManagerWorkspaceForCapability_(
     sessionId,
     signature,
@@ -329,32 +345,34 @@ function getBillingPaidHours(sessionId, signature) {
   try {
     const sheet = ss.getSheetByName("Billing Records");
 
-    if (!sheet) {
-      return {
-        records: [],
-        summary: {
-          paidHours: 0,
-          paidRate: 0,
-          paidRecords: 0,
-          clientsPaid: 0,
-          projectsPaid: 0,
-        },
-      };
-    }
+    const start = Math.max(0, Number(request.start) || 0);
+    const length = Math.max(1, Number(request.length) || 10);
 
-    const lastRow = sheet.getLastRow();
+    const selectedYear =
+      request.year && request.year !== "all" ? Number(request.year) : null;
 
-    if (lastRow < 2) {
-      return {
-        records: [],
-        summary: {
-          paidHours: 0,
-          paidRate: 0,
-          paidRecords: 0,
-          clientsPaid: 0,
-          projectsPaid: 0,
-        },
-      };
+    const selectedMonth =
+      request.month && request.month !== "all" ? Number(request.month) : null;
+
+    const search = String(request.search || "")
+      .trim()
+      .toLowerCase();
+
+    const emptyResponse = {
+      records: [],
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      summary: {
+        paidHours: 0,
+        paidRate: 0,
+        paidRecords: 0,
+        clientsPaid: 0,
+        projectsPaid: 0,
+      },
+    };
+
+    if (!sheet || sheet.getLastRow() < 2) {
+      return emptyResponse;
     }
 
     /*
@@ -369,37 +387,63 @@ function getBillingPaidHours(sessionId, signature) {
      * G Source Sheet
      * H Source Row
      */
-    const values = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
 
     let totalHours = 0;
     let paidHours = 0;
-
     let paidRecords = 0;
 
     const clientsPaid = new Set();
     const projectsPaid = new Set();
 
     const paidRecordsData = [];
+    const availableYears = new Set();
 
     values.forEach((row) => {
       const client = String(row[0] || "").trim();
-      const type = String(row[1] || "").trim();
-      const project = String(row[2] || "").trim();
-
-      const hours = Number(row[3]) || 0;
-      const date = row[4];
-
-      const paymentStatus = String(row[5] || "").trim();
 
       if (!client) {
         return;
       }
 
-      totalHours += hours;
+      const type = String(row[1] || "").trim();
+      const project = String(row[2] || "").trim();
+      const hours = Number(row[3]) || 0;
+      const dateValue = row[4];
+      const paymentStatus = String(row[5] || "").trim();
+
+      let date = null;
+
+      if (dateValue instanceof Date && !isNaN(dateValue.getTime())) {
+        date = dateValue;
+      } else if (dateValue) {
+        const parsed = new Date(dateValue);
+
+        if (!isNaN(parsed.getTime())) {
+          date = parsed;
+        }
+      }
+
+      if (!date) {
+        return;
+      }
+
+      availableYears.add(date.getFullYear());
+
+      if (selectedYear !== null && date.getFullYear() !== selectedYear) {
+        return;
+      }
+
+      if (selectedMonth !== null && date.getMonth() !== selectedMonth) {
+        return;
+      }
 
       /*
-       * Match PAID without accidentally matching UNPAID.
+       * Total hours includes paid and unpaid records
+       * for the selected date range.
        */
+      totalHours += hours;
+
       const normalizedStatus = paymentStatus.toUpperCase();
 
       const isPaid = /(^|[^A-Z])PAID([^A-Z]|$)/.test(normalizedStatus);
@@ -417,42 +461,60 @@ function getBillingPaidHours(sessionId, signature) {
         projectsPaid.add(project);
       }
 
-      paidRecordsData.push([
-        client,
-        type,
-        project,
-        hours,
-        date instanceof Date
-          ? Utilities.formatDate(
-              date,
-              ss.getSpreadsheetTimeZone(),
-              "yyyy-MM-dd",
-            )
-          : "",
-        paymentStatus,
-        String(row[6] || ""),
-        Number(row[7]) || 0,
-      ]);
+      const formattedDate = Utilities.formatDate(
+        date,
+        ss.getSpreadsheetTimeZone(),
+        "yyyy-MM-dd",
+      );
+
+      paidRecordsData.push({
+        record: [
+          client,
+          type,
+          project,
+          hours,
+          formattedDate,
+          paymentStatus,
+          String(row[6] || ""),
+          Number(row[7]) || 0,
+        ],
+        date: date.getTime(),
+      });
     });
 
-    const paidRate = totalHours > 0 ? paidHours / totalHours : 0;
+    /*
+     * Search applies to paid records after date filtering.
+     */
+    const filteredRecords = search
+      ? paidRecordsData.filter(({ record }) =>
+          record.slice(0, 6).some((value) =>
+            String(value ?? "")
+              .toLowerCase()
+              .includes(search),
+          ),
+        )
+      : paidRecordsData;
 
     /*
      * Newest records first.
      */
-    paidRecordsData.sort((a, b) => {
-      const dateA = new Date(a[4]);
-      const dateB = new Date(b[4]);
+    filteredRecords.sort((a, b) => b.date - a.date);
 
-      return dateB - dateA;
-    });
+    const pagedRecords = filteredRecords
+      .slice(start, start + length)
+      .map(({ record }) => record);
 
     return {
-      records: paidRecordsData,
+      records: pagedRecords,
+
+      recordsTotal: paidRecordsData.length,
+      recordsFiltered: filteredRecords.length,
+
+      availableYears: [...availableYears].sort((a, b) => b - a),
 
       summary: {
         paidHours,
-        paidRate,
+        paidRate: totalHours > 0 ? paidHours / totalHours : 0,
         paidRecords,
         clientsPaid: clientsPaid.size,
         projectsPaid: projectsPaid.size,
@@ -465,7 +527,7 @@ function getBillingPaidHours(sessionId, signature) {
   }
 }
 
-function getBillingOwedHours(sessionId, signature) {
+function getBillingOwedHours(sessionId, signature, request = {}) {
   const { spreadsheet: ss } = getManagerWorkspaceForCapability_(
     sessionId,
     signature,
@@ -477,6 +539,9 @@ function getBillingOwedHours(sessionId, signature) {
 
     const emptyResponse = {
       records: [],
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      availableYears: [],
       summary: {
         owedHours: 0,
         owedRate: 0,
@@ -486,15 +551,30 @@ function getBillingOwedHours(sessionId, signature) {
       },
     };
 
-    if (!sheet) {
+    if (!sheet || sheet.getLastRow() < 2) {
       return emptyResponse;
     }
 
-    const lastRow = sheet.getLastRow();
+    const start = Math.max(0, Number(request.start) || 0);
+    const length = Math.max(1, Math.min(100, Number(request.length) || 10));
 
-    if (lastRow < 2) {
-      return emptyResponse;
-    }
+    const selectedYear =
+      request.year && request.year !== "all" ? Number(request.year) : null;
+
+    const selectedMonth =
+      request.month && request.month !== "all" ? Number(request.month) : null;
+
+    const search = String(request.search || "")
+      .trim()
+      .toLowerCase();
+
+    const orderColumn = Math.max(
+      0,
+      Math.min(5, Number(request.orderColumn ?? 4)),
+    );
+
+    const orderDirection =
+      String(request.orderDirection || "desc").toLowerCase() === "asc" ? 1 : -1;
 
     /*
      * Billing Records:
@@ -508,41 +588,30 @@ function getBillingOwedHours(sessionId, signature) {
      * G Source Sheet
      * H Source Row
      */
-    const values = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
+
+    const allOwedRecords = [];
+    const availableYears = new Set();
 
     let totalHours = 0;
-    let owedHours = 0;
-    let owedRecords = 0;
-
-    const clientsOwed = new Set();
-    const projectsOwed = new Set();
-
-    const owedRecordsData = [];
 
     values.forEach((row) => {
       const client = String(row[0] || "").trim();
-      const type = String(row[1] || "").trim();
-      const project = String(row[2] || "").trim();
-
-      const hours = Number(row[3]) || 0;
-      const date = row[4];
-
-      const paymentStatus = String(row[5] || "").trim();
 
       if (!client) {
         return;
       }
 
+      const type = String(row[1] || "").trim();
+      const project = String(row[2] || "").trim();
+      const hours = Number(row[3]) || 0;
+      const date = row[4];
+      const paymentStatus = String(row[5] || "").trim();
+
       totalHours += hours;
 
       const normalizedStatus = paymentStatus.toUpperCase();
 
-      /*
-       * Match UNPAID and INVOICED independently.
-       *
-       * This avoids accidentally treating PAID
-       * as an outstanding record.
-       */
       const isUnpaid = /(^|[^A-Z])UNPAID([^A-Z]|$)/.test(normalizedStatus);
 
       const isInvoiced = /(^|[^A-Z])INVOICED([^A-Z]|$)/.test(normalizedStatus);
@@ -551,55 +620,177 @@ function getBillingOwedHours(sessionId, signature) {
         return;
       }
 
-      owedHours += hours;
-      owedRecords++;
+      const recordDate =
+        date instanceof Date && !Number.isNaN(date.getTime()) ? date : null;
 
-      clientsOwed.add(client);
-
-      if (project) {
-        projectsOwed.add(project);
+      if (recordDate) {
+        availableYears.add(recordDate.getFullYear());
       }
 
-      owedRecordsData.push([
-        client,
-        type,
-        project,
-        hours,
-        date instanceof Date
-          ? Utilities.formatDate(
-              date,
-              ss.getSpreadsheetTimeZone(),
-              "yyyy-MM-dd",
-            )
-          : "",
-        paymentStatus,
-        String(row[6] || ""),
-        Number(row[7]) || 0,
-      ]);
+      const dateString = recordDate
+        ? Utilities.formatDate(
+            recordDate,
+            ss.getSpreadsheetTimeZone(),
+            "yyyy-MM-dd",
+          )
+        : "";
+
+      allOwedRecords.push({
+        values: [
+          client,
+          type,
+          project,
+          hours,
+          dateString,
+          paymentStatus,
+          String(row[6] || ""),
+          Number(row[7]) || 0,
+        ],
+        date: recordDate,
+      });
     });
 
-    const owedRate = totalHours > 0 ? owedHours / totalHours : 0;
+    // Apply year/month filters.
+    const dateFilteredRecords = allOwedRecords.filter((record) => {
+      const date = record.date;
 
-    /*
-     * Newest records first.
-     */
-    owedRecordsData.sort((a, b) => {
-      const dateA = new Date(a[4]);
-      const dateB = new Date(b[4]);
+      if (!date) {
+        return false;
+      }
 
-      return dateB - dateA;
+      if (selectedYear !== null && date.getFullYear() !== selectedYear) {
+        return false;
+      }
+
+      if (selectedMonth !== null && date.getMonth() !== selectedMonth) {
+        return false;
+      }
+
+      return true;
     });
+
+    // Calculate summary using year/month filters, excluding text search.
+    let owedHours = 0;
+
+    const clientsOwed = new Set();
+    const projectsOwed = new Set();
+
+    dateFilteredRecords.forEach((record) => {
+      const row = record.values;
+
+      owedHours += Number(row[3]) || 0;
+
+      if (row[0]) {
+        clientsOwed.add(row[0]);
+      }
+
+      if (row[2]) {
+        projectsOwed.add(row[2]);
+      }
+    });
+
+    const dateFilteredInvoicedRecords = invoicedRecordsData.filter((record) => {
+      const [year, month] = record[4].split("-").map(Number);
+
+      if (selectedYear !== null && year !== selectedYear) {
+        return false;
+      }
+
+      if (selectedMonth !== null && month - 1 !== selectedMonth) {
+        return false;
+      }
+
+      return true;
+    });
+
+    const summaryClients = new Set();
+    const summaryProjects = new Set();
+
+    let filteredInvoicedHours = 0;
+
+    dateFilteredInvoicedRecords.forEach((record) => {
+      filteredInvoicedHours += Number(record[3]) || 0;
+
+      if (record[0]) {
+        summaryClients.add(record[0]);
+      }
+
+      if (record[2]) {
+        summaryProjects.add(record[2]);
+      }
+    });
+
+    const dateFilteredUntrackedRecords = untrackedRecordsData.filter(
+      (record) => {
+        const [year, month] = record[4].split("-").map(Number);
+
+        if (selectedYear !== null && year !== selectedYear) {
+          return false;
+        }
+
+        if (selectedMonth !== null && month - 1 !== selectedMonth) {
+          return false;
+        }
+
+        return true;
+      },
+    );
+
+    const summary = {
+      invoicedHours: filteredInvoicedHours,
+      invoicedRecords: dateFilteredInvoicedRecords.length,
+      clientsInvoiced: summaryClients.size,
+      projectsInvoiced: summaryProjects.size,
+      untrackedHours: dateFilteredUntrackedRecords.reduce(
+        (total, record) => total + (Number(record[3]) || 0),
+        0,
+      ),
+      untrackedRecords: dateFilteredUntrackedRecords.length,
+    };
+
+    // Apply DataTables global search.
+    const searchedRecords = search
+      ? dateFilteredRecords.filter((record) =>
+          record.values.slice(0, 6).some((value) =>
+            String(value ?? "")
+              .toLowerCase()
+              .includes(search),
+          ),
+        )
+      : dateFilteredRecords;
+
+    // Sort the filtered records.
+    searchedRecords.sort((a, b) => {
+      const valueA =
+        orderColumn === 3
+          ? Number(a.values[orderColumn]) || 0
+          : orderColumn === 4
+            ? a.date?.getTime() || 0
+            : String(a.values[orderColumn] ?? "").toLowerCase();
+
+      const valueB =
+        orderColumn === 3
+          ? Number(b.values[orderColumn]) || 0
+          : orderColumn === 4
+            ? b.date?.getTime() || 0
+            : String(b.values[orderColumn] ?? "").toLowerCase();
+
+      if (valueA < valueB) return -1 * orderDirection;
+      if (valueA > valueB) return 1 * orderDirection;
+
+      return 0;
+    });
+
+    const records = searchedRecords
+      .slice(start, start + length)
+      .map((record) => record.values);
 
     return {
-      records: owedRecordsData,
-
-      summary: {
-        owedHours,
-        owedRate,
-        owedRecords,
-        clientsOwed: clientsOwed.size,
-        projectsOwed: projectsOwed.size,
-      },
+      records,
+      recordsTotal: allOwedRecords.length,
+      recordsFiltered: searchedRecords.length,
+      availableYears: [...availableYears].sort((a, b) => b - a),
+      summary,
     };
   } catch (err) {
     console.error("getBillingOwedHours:", err);
@@ -608,7 +799,12 @@ function getBillingOwedHours(sessionId, signature) {
   }
 }
 
-function getInvoiceStatus(sessionId, signature) {
+function getBillingInvoiceddHours(
+  sessionId,
+  signature,
+  recordType,
+  request = {},
+) {
   const { spreadsheet: ss } = getManagerWorkspaceForCapability_(
     sessionId,
     signature,
@@ -616,12 +812,11 @@ function getInvoiceStatus(sessionId, signature) {
   );
 
   try {
-    const sheet = ss.getSheetByName("Billing Records");
-
     const emptyResponse = {
-      invoicedRecords: [],
-      untrackedRecords: [],
-
+      records: [],
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      availableYears: [],
       summary: {
         invoicedHours: 0,
         invoicedRecords: 0,
@@ -632,44 +827,71 @@ function getInvoiceStatus(sessionId, signature) {
       },
     };
 
-    if (!sheet) {
+    const validTypes = ["invoiced", "untracked"];
+
+    if (!validTypes.includes(recordType)) {
+      throw new Error("Invalid invoice record type.");
+    }
+
+    const sheet = ss.getSheetByName("Billing Records");
+
+    if (!sheet || sheet.getLastRow() < 2) {
       return emptyResponse;
     }
 
-    const lastRow = sheet.getLastRow();
+    const start = Math.max(0, Number(request.start) || 0);
+    const length = Math.max(1, Math.min(100, Number(request.length) || 10));
 
-    if (lastRow < 2) {
-      return emptyResponse;
-    }
+    const selectedYear =
+      request.year && request.year !== "all" ? Number(request.year) : null;
 
-    const values = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+    const selectedMonth =
+      request.month && request.month !== "all" ? Number(request.month) : null;
+
+    const search = String(request.search || "")
+      .trim()
+      .toLowerCase();
+
+    const orderColumn = Math.max(
+      0,
+      Math.min(
+        recordType === "invoiced" ? 5 : 4,
+        Number(request.orderColumn ?? 4),
+      ),
+    );
+
+    const orderDirection =
+      String(request.orderDirection || "desc").toLowerCase() === "asc" ? 1 : -1;
+
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
 
     const timeZone = ss.getSpreadsheetTimeZone();
+
+    const availableYears = new Set();
+
+    const invoicedRecordsData = [];
+    const untrackedRecordsData = [];
+
+    const clientsInvoiced = new Set();
+    const projectsInvoiced = new Set();
 
     let invoicedHours = 0;
     let invoicedRecords = 0;
     let untrackedHours = 0;
     let untrackedRecords = 0;
 
-    const clientsInvoiced = new Set();
-    const projectsInvoiced = new Set();
-
-    const invoicedRecordsData = [];
-    const untrackedRecordsData = [];
-
-    values.forEach((row) => {
+    values.forEach((row, index) => {
       const client = String(row[0] || "").trim();
-      const type = String(row[1] || "").trim();
-      const project = String(row[2] || "").trim();
-
-      const hours = Number(row[3]) || 0;
-      const date = row[4];
-
-      const paymentStatus = String(row[5] || "").trim();
 
       if (!client) {
         return;
       }
+
+      const type = String(row[1] || "").trim();
+      const project = String(row[2] || "").trim();
+      const hours = Number(row[3]) || 0;
+      const date = row[4];
+      const paymentStatus = String(row[5] || "").trim();
 
       const normalizedStatus = paymentStatus.toUpperCase();
 
@@ -685,89 +907,128 @@ function getInvoiceStatus(sessionId, signature) {
                 ? "PAID"
                 : "";
 
-      /*
-       * Keep the date machine-readable.
-       * The frontend will format it for display.
-       */
       const recordDate =
-        date instanceof Date
-          ? Utilities.formatDate(date, timeZone, "yyyy-MM-dd")
-          : "";
+        date instanceof Date && !Number.isNaN(date.getTime()) ? date : null;
 
-      /*
-       * No billing status yet.
-       */
-      if (!status) {
-        untrackedHours += hours;
-        untrackedRecords++;
-
-        untrackedRecordsData.push([
-          client,
-          type,
-          project,
-          hours,
-          recordDate,
-          "",
-          String(row[6] || ""),
-          Number(row[7]) || 0,
-        ]);
-
+      if (!recordDate) {
         return;
       }
 
-      /*
-       * Only INVOICED records belong
-       * in the invoice table.
-       */
-      if (status !== "INVOICED") {
-        return;
-      }
+      const year = recordDate.getFullYear();
+      const month = recordDate.getMonth();
 
-      invoicedHours += hours;
-      invoicedRecords++;
+      availableYears.add(year);
 
-      clientsInvoiced.add(client);
+      const dateString = Utilities.formatDate(
+        recordDate,
+        timeZone,
+        "yyyy-MM-dd",
+      );
 
-      if (project) {
-        projectsInvoiced.add(project);
-      }
-
-      invoicedRecordsData.push([
+      const record = [
         client,
         type,
         project,
         hours,
-        recordDate,
-        "INVOICED",
+        dateString,
+        status,
         String(row[6] || ""),
         Number(row[7]) || 0,
-      ]);
+      ];
+
+      if (status === "INVOICED") {
+        invoicedHours += hours;
+        invoicedRecords++;
+
+        clientsInvoiced.add(client);
+
+        if (project) {
+          projectsInvoiced.add(project);
+        }
+
+        invoicedRecordsData.push(record);
+
+        return;
+      }
+
+      if (!status) {
+        untrackedHours += hours;
+        untrackedRecords++;
+
+        untrackedRecordsData.push(record);
+      }
     });
 
-    const sortByDate = (a, b) => {
-      return String(b[4] || "").localeCompare(String(a[4] || ""));
+    const allRecords =
+      recordType === "invoiced" ? invoicedRecordsData : untrackedRecordsData;
+
+    const dateFilteredRecords = allRecords.filter((record) => {
+      const [year, month] = record[4].split("-").map(Number);
+
+      if (selectedYear !== null && year !== selectedYear) {
+        return false;
+      }
+
+      if (selectedMonth !== null && month - 1 !== selectedMonth) {
+        return false;
+      }
+
+      return true;
+    });
+
+    const summary = {
+      invoicedHours,
+      invoicedRecords,
+      clientsInvoiced: clientsInvoiced.size,
+      projectsInvoiced: projectsInvoiced.size,
+      untrackedHours,
+      untrackedRecords,
     };
 
-    invoicedRecordsData.sort(sortByDate);
-    untrackedRecordsData.sort(sortByDate);
+    const searchedRecords = search
+      ? dateFilteredRecords.filter((record) =>
+          record.slice(0, recordType === "invoiced" ? 6 : 5).some((value) =>
+            String(value ?? "")
+              .toLowerCase()
+              .includes(search),
+          ),
+        )
+      : dateFilteredRecords;
+
+    searchedRecords.sort((a, b) => {
+      const first = a[orderColumn] ?? "";
+      const second = b[orderColumn] ?? "";
+
+      let comparison = 0;
+
+      if (orderColumn === 3) {
+        comparison = (Number(first) || 0) - (Number(second) || 0);
+      } else {
+        comparison = String(first).localeCompare(String(second), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      }
+
+      return comparison * orderDirection;
+    });
 
     return {
-      invoicedRecords: invoicedRecordsData,
-      untrackedRecords: untrackedRecordsData,
+      records: searchedRecords
+        .slice(start, start + length)
+        .map((record) => record.slice(0, recordType === "invoiced" ? 6 : 5)),
 
-      summary: {
-        invoicedHours,
-        invoicedRecords,
-        clientsInvoiced: clientsInvoiced.size,
-        projectsInvoiced: projectsInvoiced.size,
-        untrackedHours,
-        untrackedRecords,
-      },
+      recordsTotal: allRecords.length,
+      recordsFiltered: searchedRecords.length,
+
+      availableYears: [...availableYears].sort((a, b) => b - a),
+
+      summary,
     };
   } catch (err) {
-    console.error("getInvoiceStatus:", err);
+    console.error("getBillingInvoiceddHours:", err);
 
-    throw new Error(`getInvoiceStatus failed: ${err.message}`);
+    throw new Error(`getBillingInvoiceddHours failed: ${err.message}`);
   }
 }
 
@@ -1004,10 +1265,6 @@ function getBillingRecordsForExportInternal(spreadsheet, startDate, endDate) {
     return [];
   }
 
-  const start = startDate ? new Date(`${startDate}T00:00:00`) : null;
-
-  const end = endDate ? new Date(`${endDate}T23:59:59`) : null;
-
   const timeZone = spreadsheet.getSpreadsheetTimeZone();
 
   return values
@@ -1019,8 +1276,10 @@ function getBillingRecordsForExportInternal(spreadsheet, startDate, endDate) {
         return false;
       }
 
-      if (start && date < start) return false;
-      if (end && date > end) return false;
+      const recordDate = Utilities.formatDate(date, timeZone, "yyyy-MM-dd");
+
+      if (startDate && recordDate < startDate) return false;
+      if (endDate && recordDate > endDate) return false;
 
       return true;
     })
@@ -1034,6 +1293,101 @@ function getBillingRecordsForExportInternal(spreadsheet, startDate, endDate) {
       sourceSheet: row[6] ?? "",
       sourceRow: row[7] ?? "",
     }));
+}
+
+function getBillingRecordsForExportPage(
+  sessionId,
+  signature,
+  startDate,
+  endDate,
+  request,
+) {
+  const { spreadsheet } = getManagerWorkspaceForCapability_(
+    sessionId,
+    signature,
+    "billing.export",
+  );
+
+  const sheet = spreadsheet.getSheetByName("Billing Records");
+
+  if (!sheet) {
+    throw new Error('Sheet "Billing Records" was not found.');
+  }
+
+  const timeZone = spreadsheet.getSpreadsheetTimeZone();
+
+  return processDataTableSheet_(sheet, request, {
+    headerRow: 1,
+
+    // Sheet column numbers are 1-based.
+    columns: {
+      client: 1,
+      type: 2,
+      project: 3,
+      hours: 4,
+      date: 5,
+      paymentStatus: 6,
+      sourceSheet: 7,
+      sourceRow: 8,
+    },
+
+    /*
+     * Read column E first.
+     * Only rows matching the selected date range will have A:H read.
+     */
+    prefilter: {
+      field: "date",
+
+      test: (value) => {
+        if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+          return false;
+        }
+
+        const recordDate = Utilities.formatDate(value, timeZone, "yyyy-MM-dd");
+
+        if (startDate && recordDate < startDate) return false;
+        if (endDate && recordDate > endDate) return false;
+
+        return true;
+      },
+    },
+
+    // Convert dates into the format expected by the existing frontend.
+    formatters: {
+      date: (value) => {
+        if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+          return "";
+        }
+
+        return Utilities.formatDate(value, timeZone, "yyyy-MM-dd");
+      },
+    },
+
+    searchFields: [
+      "client",
+      "type",
+      "project",
+      "hours",
+      "date",
+      "paymentStatus",
+    ],
+
+    orderColumns: {
+      1: "client",
+      2: "type",
+      3: "project",
+      4: "hours",
+      5: "date",
+      6: "paymentStatus",
+    },
+
+    defaultOrder: {
+      field: "date",
+      direction: "desc",
+    },
+
+    maxPageSize: 100,
+  });
 }
 
 function getVerifiedBillingCSVExport_(workspace, fileId) {
@@ -1574,4 +1928,1445 @@ function getBillingRecordsCSVExportCount(sessionId, signature) {
   }
 
   return lastRow - 1;
+}
+
+// admin
+
+function getAdminBillingAnalytics(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+  const monthlyTotals = new Map();
+  const errors = [];
+  let successfulManagerCount = 0;
+
+  managers.forEach((manager) => {
+    try {
+      if (!manager.spreadsheetId) {
+        throw new Error("Operational spreadsheet ID is missing.");
+      }
+
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+      const sheet = ss.getSheetByName("Billing Analytics");
+
+      if (!sheet) {
+        throw new Error('Sheet "Billing Analytics" was not found.');
+      }
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 2) {
+        successfulManagerCount++;
+        return;
+      }
+
+      const values = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
+      const timezone = ss.getSpreadsheetTimeZone();
+
+      values.forEach((row) => {
+        const monthValue = row[0];
+
+        if (monthValue === "" || monthValue == null) {
+          return;
+        }
+
+        let monthKey;
+        let monthLabel;
+
+        if (monthValue instanceof Date) {
+          monthKey = Utilities.formatDate(monthValue, timezone, "yyyy-MM");
+          monthLabel = Utilities.formatDate(monthValue, timezone, "MMM yyyy");
+        } else {
+          const parsedDate = new Date(String(monthValue).trim());
+
+          if (!isNaN(parsedDate.getTime())) {
+            monthKey = Utilities.formatDate(parsedDate, timezone, "yyyy-MM");
+            monthLabel = Utilities.formatDate(parsedDate, timezone, "MMM yyyy");
+          } else {
+            monthKey = String(monthValue).trim().toLowerCase();
+            monthLabel = String(monthValue).trim();
+          }
+        }
+
+        if (!monthlyTotals.has(monthKey)) {
+          monthlyTotals.set(monthKey, {
+            key: monthKey,
+            month: monthLabel,
+            totalHours: 0,
+            paidHours: 0,
+            unpaidHours: 0,
+            invoicedHours: 0,
+            outstandingHours: 0,
+          });
+        }
+
+        const monthly = monthlyTotals.get(monthKey);
+
+        monthly.totalHours += Number(row[1]) || 0;
+        monthly.paidHours += Number(row[2]) || 0;
+        monthly.unpaidHours += Number(row[3]) || 0;
+        monthly.invoicedHours += Number(row[4]) || 0;
+        monthly.outstandingHours += Number(row[5]) || 0;
+      });
+
+      successfulManagerCount++;
+    } catch (error) {
+      console.error(
+        `[getAdminBillingAnalytics] ${manager.managerName || manager.managerId}:`,
+        error,
+      );
+
+      errors.push({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+        message: error.message,
+      });
+    }
+  });
+
+  const data = Array.from(monthlyTotals.values())
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((month) => {
+      const totalHours = month.totalHours;
+
+      return [
+        month.month,
+        totalHours,
+        month.paidHours,
+        month.unpaidHours,
+        month.invoicedHours,
+        month.outstandingHours,
+
+        totalHours ? month.paidHours / totalHours : 0,
+        totalHours ? month.unpaidHours / totalHours : 0,
+        totalHours ? month.invoicedHours / totalHours : 0,
+      ];
+    });
+
+  return {
+    data,
+    errors,
+    managerCount: managers.length,
+    successfulManagerCount,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminBillingRecords(sessionId, signature, request = {}) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const records = [];
+  const errors = [];
+
+  let successfulManagerCount = 0;
+
+  const emptySummary = {
+    totalHours: 0,
+    paidHours: 0,
+    unpaidHours: 0,
+    invoicedHours: 0,
+    outstandingHours: 0,
+    disputedHours: 0,
+    noStatusHours: 0,
+    totalRecords: 0,
+  };
+
+  const summary = { ...emptySummary };
+
+  const normalizeStatus = (value) => {
+    const status = String(value || "")
+      .trim()
+      .toUpperCase();
+
+    if (/(^|[^A-Z])DISPUTED([^A-Z]|$)/.test(status)) {
+      return "DISPUTED";
+    }
+
+    if (/(^|[^A-Z])OUTSTANDING([^A-Z]|$)/.test(status)) {
+      return "OUTSTANDING";
+    }
+
+    if (/(^|[^A-Z])UNPAID([^A-Z]|$)/.test(status)) {
+      return "UNPAID";
+    }
+
+    if (/(^|[^A-Z])INVOICED([^A-Z]|$)/.test(status)) {
+      return "INVOICED";
+    }
+
+    if (/(^|[^A-Z])PAID([^A-Z]|$)/.test(status)) {
+      return "PAID";
+    }
+
+    return "NO_STATUS";
+  };
+
+  managers.forEach((manager) => {
+    try {
+      if (!manager.spreadsheetId) {
+        throw new Error("Operational spreadsheet ID is missing.");
+      }
+
+      const managerName = String(
+        manager.managerName || manager.managerId || "Unknown Manager",
+      );
+
+      const managerId = String(manager.managerId || "");
+
+      const ss = SpreadsheetApp.openById(manager.spreadsheetId);
+
+      const sheet = ss.getSheetByName("Billing Records");
+
+      if (!sheet) {
+        throw new Error('Sheet "Billing Records" was not found.');
+      }
+
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow < 2) {
+        successfulManagerCount++;
+        return;
+      }
+
+      /*
+       * Billing Records:
+       *
+       * A Client
+       * B Type
+       * C Project
+       * D Hours
+       * E Date
+       * F Payment Status
+       * G Source Sheet
+       * H Source Row
+       */
+
+      const values = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+
+      const timeZone = ss.getSpreadsheetTimeZone();
+
+      values.forEach((row, index) => {
+        const client = String(row[0] || "").trim();
+
+        if (!client) {
+          return;
+        }
+
+        const type = String(row[1] || "").trim();
+        const project = String(row[2] || "").trim();
+
+        const hours = Number(row[3]) || 0;
+        const date = row[4];
+
+        const rawStatus = String(row[5] || "").trim();
+        const status = normalizeStatus(rawStatus);
+
+        const recordDate =
+          date instanceof Date && !Number.isNaN(date.getTime())
+            ? Utilities.formatDate(date, timeZone, "yyyy-MM-dd")
+            : "";
+
+        /*
+         * Aggregate hours by normalized billing status.
+         */
+
+        summary.totalHours += hours;
+        summary.totalRecords++;
+
+        switch (status) {
+          case "PAID":
+            summary.paidHours += hours;
+            break;
+
+          case "UNPAID":
+            summary.unpaidHours += hours;
+            break;
+
+          case "INVOICED":
+            summary.invoicedHours += hours;
+            break;
+
+          case "OUTSTANDING":
+            summary.outstandingHours += hours;
+            break;
+
+          case "DISPUTED":
+            summary.disputedHours += hours;
+            break;
+
+          default:
+            summary.noStatusHours += hours;
+            break;
+        }
+
+        /*
+         * Record structure:
+         *
+         * 0 Manager Name
+         * 1 Client
+         * 2 Type
+         * 3 Project
+         * 4 Hours
+         * 5 Date
+         * 6 Billing Status
+         * 7 Manager ID
+         * 8 Source Sheet
+         * 9 Source Row
+         * 10 Original Status
+         */
+
+        records.push([
+          managerName,
+          client,
+          type,
+          project,
+          hours,
+          recordDate,
+          status,
+          managerId,
+          String(row[6] || ""),
+          Number(row[7]) || 0,
+          rawStatus,
+        ]);
+      });
+
+      successfulManagerCount++;
+    } catch (err) {
+      const error = {
+        managerId: String(manager.managerId || ""),
+        managerName: String(
+          manager.managerName || manager.managerId || "Unknown Manager",
+        ),
+        message: err.message || "Unable to load manager billing records.",
+      };
+
+      console.error(`[getAdminBillingRecords] ${error.managerName}:`, err);
+
+      errors.push(error);
+    }
+  });
+
+  /*
+   * DataTables server-side request.
+   */
+
+  const draw = Math.max(0, Number(request.draw) || 0);
+
+  const start = Math.max(0, Number(request.start) || 0);
+
+  // Prevent excessively large page requests.
+  const requestedLength = Number(request.length) || 25;
+  const length = Math.min(Math.max(requestedLength, 1), 100);
+
+  const search = String(request.search || "")
+    .trim()
+    .toLowerCase();
+
+  const filters = request.filters || {};
+
+  const managerFilter = String(filters.manager || "all").trim();
+  const yearFilter = String(filters.year || "all").trim();
+  const monthFilter = String(filters.month ?? "all").trim();
+  const statusFilter = String(filters.status || "all")
+    .trim()
+    .toUpperCase();
+
+  /*
+   * Filter options are based on the complete dataset,
+   * not only the current page.
+   */
+
+  const filterOptions = {
+    managers: [
+      ...new Set(
+        managers
+          .map((manager) =>
+            String(manager.managerName || manager.managerId || "").trim(),
+          )
+          .filter(Boolean),
+      ),
+    ].sort((a, b) => a.localeCompare(b)),
+
+    years: [
+      ...new Set(
+        records
+          .map((record) => {
+            const date = String(record[5] || "");
+            return date.length >= 4 ? date.substring(0, 4) : "";
+          })
+          .filter((year) => /^\d{4}$/.test(year)),
+      ),
+    ].sort((a, b) => Number(b) - Number(a)),
+  };
+
+  /*
+   * Apply the organization-specific filters.
+   */
+
+  let filteredRecords = records.filter((record) => {
+    if (
+      managerFilter &&
+      managerFilter !== "all" &&
+      String(record[0] || "") !== managerFilter
+    ) {
+      return false;
+    }
+
+    const recordDate = String(record[5] || "");
+
+    if (yearFilter && yearFilter !== "all") {
+      if (!recordDate.startsWith(`${yearFilter}-`)) {
+        return false;
+      }
+    }
+
+    if (monthFilter !== "" && monthFilter !== "all") {
+      const monthNumber = Number(monthFilter);
+
+      if (
+        !Number.isInteger(monthNumber) ||
+        monthNumber < 0 ||
+        monthNumber > 11
+      ) {
+        return false;
+      }
+
+      const expectedMonth = String(monthNumber + 1).padStart(2, "0");
+
+      if (
+        !recordDate.startsWith(
+          `${yearFilter === "all" ? "" : yearFilter + "-"}${expectedMonth}-`,
+        )
+      ) {
+        return false;
+      }
+    }
+
+    if (
+      statusFilter &&
+      statusFilter !== "ALL" &&
+      String(record[6] || "").toUpperCase() !== statusFilter
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+
+  /*
+   * DataTables global search across visible record fields.
+   */
+
+  if (search) {
+    filteredRecords = filteredRecords.filter((record) => {
+      return record.slice(0, 7).some((value) =>
+        String(value ?? "")
+          .toLowerCase()
+          .includes(search),
+      );
+    });
+  }
+
+  const recordsTotal = records.length;
+  const recordsFiltered = filteredRecords.length;
+
+  /*
+   * Apply DataTables ordering.
+   *
+   * Visible column indexes:
+   * 0 Manager
+   * 1 Client
+   * 2 Type
+   * 3 Project / Task
+   * 4 Hours
+   * 5 Date
+   * 6 Billing Status
+   */
+
+  const orderColumn = Math.min(
+    Math.max(Number(request.orderColumn) || 5, 0),
+    6,
+  );
+
+  const orderDirection =
+    String(request.orderDirection || "desc").toLowerCase() === "asc" ? 1 : -1;
+
+  filteredRecords.sort((a, b) => {
+    const valueA = a[orderColumn];
+    const valueB = b[orderColumn];
+
+    let comparison = 0;
+
+    if (orderColumn === 4) {
+      comparison = (Number(valueA) || 0) - (Number(valueB) || 0);
+    } else {
+      comparison = String(valueA ?? "").localeCompare(
+        String(valueB ?? ""),
+        undefined,
+        {
+          numeric: true,
+          sensitivity: "base",
+        },
+      );
+    }
+
+    return comparison * orderDirection;
+  });
+
+  /*
+   * Return only the requested page and visible columns.
+   */
+
+  const data = filteredRecords
+    .slice(start, start + length)
+    .map((record) => record.slice(0, 7));
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
+
+    summary,
+    filterOptions,
+
+    errors,
+
+    managerCount: managers.length,
+    successfulManagerCount,
+
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function validateOrganizationBillingCSVDate_(value, label) {
+  let normalizedDate = "";
+
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    normalizedDate = Utilities.formatDate(
+      value,
+      Session.getScriptTimeZone(),
+      "yyyy-MM-dd",
+    );
+  } else {
+    normalizedDate = String(value || "").trim();
+  }
+
+  const match = normalizedDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (!match) {
+    throw new Error(`${label} must be a valid date in YYYY-MM-DD format.`);
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new Error(`${label} is not a valid calendar date.`);
+  }
+
+  return normalizedDate;
+}
+
+function getOrganizationBillingCSVLogSheet_() {
+  const spreadsheet = getAdminRegistrySpreadsheet_();
+
+  let sheet = spreadsheet.getSheetByName(ORGANIZATION_BILLING_CSV_LOG_SHEET);
+
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(ORGANIZATION_BILLING_CSV_LOG_SHEET);
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet
+      .getRange(1, 1, 1, ORGANIZATION_BILLING_CSV_HEADERS.length)
+      .setValues([ORGANIZATION_BILLING_CSV_HEADERS]);
+
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+
+    return sheet;
+  }
+
+  const actualHeaders = sheet
+    .getRange(1, 1, 1, ORGANIZATION_BILLING_CSV_HEADERS.length)
+    .getDisplayValues()[0]
+    .map((value) => String(value || "").trim());
+
+  const headersValid = ORGANIZATION_BILLING_CSV_HEADERS.every(
+    (header, index) => actualHeaders[index] === header,
+  );
+
+  if (!headersValid) {
+    throw new Error(
+      `The "${ORGANIZATION_BILLING_CSV_LOG_SHEET}" sheet has an invalid header structure.`,
+    );
+  }
+
+  return sheet;
+}
+
+function findOrganizationBillingCSVOperation_(sheet, operationKey) {
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow < 2) {
+    return null;
+  }
+
+  const values = sheet
+    .getRange(2, 1, lastRow - 1, ORGANIZATION_BILLING_CSV_HEADERS.length)
+    .getValues();
+
+  for (let index = values.length - 1; index >= 0; index--) {
+    if (String(values[index][5] || "").trim() === operationKey) {
+      return {
+        row: index + 2,
+        createdAt: values[index][0],
+        exportType: values[index][1],
+        startDate: values[index][2],
+        endDate: values[index][3],
+        reportUrl: values[index][4],
+        operationKey: values[index][5],
+        status: String(values[index][6] || "")
+          .trim()
+          .toUpperCase(),
+        fileId: String(values[index][7] || "").trim(),
+        recordCount: Number(values[index][8]) || 0,
+        progressStage: values[index][9],
+        updatedAt: values[index][10],
+      };
+    }
+  }
+
+  return null;
+}
+
+function reserveOrganizationBillingCSVOperation_(
+  operationKey,
+  startDate,
+  endDate,
+) {
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(30000);
+
+  try {
+    const sheet = getOrganizationBillingCSVLogSheet_();
+
+    const existing = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+    if (existing?.status === "COMPLETED") {
+      return {
+        reserved: false,
+        operation: existing,
+      };
+    }
+
+    if (existing?.status === "PROCESSING") {
+      return {
+        reserved: false,
+        operation: existing,
+      };
+    }
+
+    const now = new Date();
+
+    if (existing) {
+      sheet.getRange(existing.row, 2).setValue("CSV");
+      sheet.getRange(existing.row, 3).setValue(startDate);
+      sheet.getRange(existing.row, 4).setValue(endDate);
+      sheet.getRange(existing.row, 5).clearContent();
+      sheet.getRange(existing.row, 7).setValue("PROCESSING");
+      sheet.getRange(existing.row, 8).clearContent();
+      sheet.getRange(existing.row, 9).setValue(0);
+      sheet
+        .getRange(existing.row, 10)
+        .setValue("Starting organization CSV export");
+      sheet.getRange(existing.row, 11).setValue(now);
+    } else {
+      sheet.appendRow([
+        now,
+        "CSV",
+        startDate,
+        endDate,
+        "",
+        operationKey,
+        "PROCESSING",
+        "",
+        0,
+        "Starting organization CSV export",
+        now,
+      ]);
+    }
+
+    SpreadsheetApp.flush();
+
+    return {
+      reserved: true,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function updateOrganizationBillingCSVProgress_(operationKey, stage) {
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(30000);
+
+  try {
+    const sheet = getOrganizationBillingCSVLogSheet_();
+
+    const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+    if (!operation) {
+      throw new Error(
+        "The organization billing CSV operation could not be found.",
+      );
+    }
+
+    sheet
+      .getRange(operation.row, 10)
+      .setValue(
+        String(stage || "Processing organization CSV export").slice(0, 500),
+      );
+
+    sheet.getRange(operation.row, 11).setValue(new Date());
+
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function completeOrganizationBillingCSVOperation_(
+  operationKey,
+  file,
+  recordCount,
+) {
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(30000);
+
+  try {
+    const sheet = getOrganizationBillingCSVLogSheet_();
+
+    const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+    if (!operation) {
+      throw new Error(
+        "The organization billing CSV operation could not be found.",
+      );
+    }
+
+    const now = new Date();
+
+    sheet.getRange(operation.row, 5).setValue(file.getUrl());
+    sheet.getRange(operation.row, 7).setValue("COMPLETED");
+    sheet.getRange(operation.row, 8).setValue(file.getId());
+    sheet.getRange(operation.row, 9).setValue(recordCount);
+    sheet.getRange(operation.row, 10).setValue("CSV export completed");
+    sheet.getRange(operation.row, 11).setValue(now);
+
+    SpreadsheetApp.flush();
+
+    return {
+      success: true,
+      status: "COMPLETED",
+      operationStatus: "COMPLETED",
+      reportType: "CSV",
+      reportName: file.getName(),
+      reportUrl: file.getUrl(),
+      url: file.getUrl(),
+      fileId: file.getId(),
+      recordCount,
+      startDate: operation.startDate,
+      endDate: operation.endDate,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function markOrganizationBillingCSVRetryable_(operationKey, error) {
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(30000);
+
+  try {
+    const sheet = getOrganizationBillingCSVLogSheet_();
+
+    const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+    if (!operation || operation.status === "COMPLETED") {
+      return;
+    }
+
+    sheet.getRange(operation.row, 7).setValue("RETRYABLE");
+
+    sheet
+      .getRange(operation.row, 10)
+      .setValue(
+        `Export failed: ${String(error?.message || error).slice(0, 450)}`,
+      );
+
+    sheet.getRange(operation.row, 11).setValue(new Date());
+
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getVerifiedOrganizationBillingCSVExport_(fileId) {
+  const requestedFileId = String(fileId || "").trim();
+
+  if (!requestedFileId) {
+    throw new Error("A valid organization CSV file ID is required.");
+  }
+
+  const sheet = getOrganizationBillingCSVLogSheet_();
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow < 2) {
+    throw new Error("The organization CSV export was not found.");
+  }
+
+  const values = sheet
+    .getRange(2, 1, lastRow - 1, ORGANIZATION_BILLING_CSV_HEADERS.length)
+    .getValues();
+
+  const matchingRow = values.find((row) => {
+    return (
+      String(row[7] || "").trim() === requestedFileId &&
+      String(row[6] || "")
+        .trim()
+        .toUpperCase() === "COMPLETED"
+    );
+  });
+
+  if (!matchingRow) {
+    throw new Error(
+      "The organization CSV export is not a verified completed export.",
+    );
+  }
+
+  const file = DriveApp.getFileById(requestedFileId);
+
+  if (file.isTrashed()) {
+    throw new Error("The organization CSV file is no longer available.");
+  }
+
+  if (file.getMimeType() !== MimeType.CSV) {
+    throw new Error("The requested file is not a CSV export.");
+  }
+
+  const folder = getOrganizationReportFolder_();
+  const parents = file.getParents();
+  let belongsToOrganizationFolder = false;
+
+  while (parents.hasNext()) {
+    if (parents.next().getId() === folder.getId()) {
+      belongsToOrganizationFolder = true;
+      break;
+    }
+  }
+
+  if (!belongsToOrganizationFolder) {
+    throw new Error(
+      "The organization CSV file does not belong to the organization reports folder.",
+    );
+  }
+
+  return {
+    file,
+    startDate: String(matchingRow[2] || ""),
+    endDate: String(matchingRow[3] || ""),
+    recordCount: Number(matchingRow[8]) || 0,
+  };
+}
+
+function checkExistingOrganizationBillingCSVExport(
+  sessionId,
+  signature,
+  startDate,
+  endDate,
+) {
+  requireAdminSession_(sessionId, signature);
+
+  const safeStartDate = validateOrganizationBillingCSVDate_(
+    startDate,
+    "Start date",
+  );
+
+  const safeEndDate = validateOrganizationBillingCSVDate_(endDate, "End date");
+
+  if (safeStartDate > safeEndDate) {
+    throw new Error("The start date cannot be later than the end date.");
+  }
+
+  const expectedName = `Organization_Billing_Records_${safeStartDate}_to_${safeEndDate}.csv`;
+
+  const folder = getOrganizationReportFolder_();
+  const files = folder.getFilesByName(expectedName);
+
+  while (files.hasNext()) {
+    const file = files.next();
+
+    if (file.isTrashed() || file.getMimeType() !== MimeType.CSV) {
+      continue;
+    }
+
+    return {
+      exists: true,
+      report: {
+        name: file.getName(),
+        link: file.getUrl(),
+        fileId: file.getId(),
+        startDate: safeStartDate,
+        endDate: safeEndDate,
+      },
+    };
+  }
+
+  return {
+    exists: false,
+  };
+}
+
+function saveOrganizationBillingRecordsCSV(
+  sessionId,
+  signature,
+  startDate,
+  endDate,
+  requestId,
+) {
+  let operationKey = null;
+  let operationReserved = false;
+
+  try {
+    // -------------------------------------------------------
+    // 1. ADMIN AUTHORIZATION AND INPUT VALIDATION
+    // -------------------------------------------------------
+
+    requireAdminSession_(sessionId, signature);
+
+    const safeStartDate = validateOrganizationBillingCSVDate_(
+      startDate,
+      "Start date",
+    );
+
+    const safeEndDate = validateOrganizationBillingCSVDate_(
+      endDate,
+      "End date",
+    );
+
+    if (safeStartDate > safeEndDate) {
+      throw new Error("The start date cannot be later than the end date.");
+    }
+
+    const stableRequestId = String(requestId || "").trim();
+
+    if (!stableRequestId || stableRequestId.length > 200) {
+      throw new Error("A valid organization CSV request ID is required.");
+    }
+
+    operationKey = `${String(sessionId)}:${stableRequestId}`;
+
+    // -------------------------------------------------------
+    // 2. VALIDATE DESTINATION AND RESERVE OPERATION
+    // -------------------------------------------------------
+
+    const folder = getOrganizationReportFolder_();
+
+    const reservation = reserveOrganizationBillingCSVOperation_(
+      operationKey,
+      safeStartDate,
+      safeEndDate,
+    );
+
+    if (!reservation.reserved) {
+      const existing = reservation.operation;
+
+      if (existing?.status === "COMPLETED") {
+        const verified = getVerifiedOrganizationBillingCSVExport_(
+          existing.fileId,
+        );
+
+        return {
+          success: true,
+          status: "COMPLETED",
+          operationStatus: "COMPLETED",
+          reportType: "CSV",
+          reportName: verified.file.getName(),
+          reportUrl: verified.file.getUrl(),
+          url: verified.file.getUrl(),
+          fileId: verified.file.getId(),
+          recordCount: verified.recordCount,
+          startDate: verified.startDate,
+          endDate: verified.endDate,
+          requestId: stableRequestId,
+          reused: true,
+        };
+      }
+
+      throw new Error(
+        "This organization CSV request is already being processed. Please wait before retrying.",
+      );
+    }
+
+    operationReserved = true;
+
+    const reportProgress = (stage) => {
+      updateOrganizationBillingCSVProgress_(operationKey, stage);
+    };
+
+    // -------------------------------------------------------
+    // 3. LOAD ALL ENABLED MANAGERS
+    // -------------------------------------------------------
+
+    reportProgress("Loading all enabled managers");
+
+    const managers = getOrganizationReportManagers_();
+
+    if (!managers.length) {
+      throw new Error(
+        "No enabled managers were found. The organization CSV cannot be generated.",
+      );
+    }
+
+    // -------------------------------------------------------
+    // 4. READ BILLING RECORDS FROM EVERY MANAGER
+    // -------------------------------------------------------
+
+    const allRecords = [];
+    const includedManagerIds = new Set();
+
+    managers.forEach((manager, index) => {
+      reportProgress(
+        `Reading billing records for ${manager.managerName} (${index + 1}/${managers.length})`,
+      );
+
+      if (!manager.spreadsheet) {
+        throw new Error(
+          `The operational spreadsheet for ${manager.managerName} is unavailable.`,
+        );
+      }
+
+      // The shared export helper throws if Billing Records is missing.
+      // Any manager failure blocks the complete organization export.
+      const records = getBillingRecordsForExportInternal(
+        manager.spreadsheet,
+        safeStartDate,
+        safeEndDate,
+      );
+
+      if (!Array.isArray(records)) {
+        throw new Error(
+          `Billing records could not be read for ${manager.managerName}.`,
+        );
+      }
+
+      includedManagerIds.add(String(manager.managerId));
+
+      records.forEach((record) => {
+        allRecords.push({
+          manager: manager.managerName,
+          client: record.client ?? "",
+          type: record.type ?? "",
+          project: record.project ?? "",
+          hours: record.hours ?? 0,
+          date: record.date ?? "",
+          paymentStatus: record.paymentStatus ?? "",
+        });
+      });
+    });
+
+    // -------------------------------------------------------
+    // 5. VERIFY MANAGER COVERAGE
+    // -------------------------------------------------------
+
+    const expectedManagerIds = managers.map((manager) =>
+      String(manager.managerId || "").trim(),
+    );
+
+    const coverageValid =
+      includedManagerIds.size === managers.length &&
+      expectedManagerIds.every((managerId) =>
+        includedManagerIds.has(managerId),
+      );
+
+    if (!coverageValid) {
+      throw new Error(
+        "Organization CSV coverage validation failed. Not every enabled manager was processed.",
+      );
+    }
+
+    if (!allRecords.length) {
+      throw new Error(
+        "No billing records were found for the selected date range across all enabled managers.",
+      );
+    }
+
+    // -------------------------------------------------------
+    // 6. BUILD CSV CONTENT
+    // -------------------------------------------------------
+
+    reportProgress("Preparing consolidated billing CSV");
+
+    const headers = [
+      "Manager",
+      "Client",
+      "Type",
+      "Project",
+      "Hours",
+      "Date",
+      "Billing Status",
+    ];
+
+    const escapeCsvValue = (value) => {
+      let text = String(value ?? "");
+
+      // Prevent spreadsheet formula execution in text fields.
+      if (/^[\s]*[=+\-@]/.test(text)) {
+        text = `'${text}`;
+      }
+
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+
+    const csvRows = [headers.map(escapeCsvValue).join(",")];
+
+    allRecords.forEach((record) => {
+      csvRows.push(
+        [
+          escapeCsvValue(record.manager),
+          escapeCsvValue(record.client),
+          escapeCsvValue(record.type),
+          escapeCsvValue(record.project),
+          escapeCsvValue(record.hours, false),
+          escapeCsvValue(record.date, false),
+          escapeCsvValue(record.paymentStatus),
+        ].join(","),
+      );
+    });
+
+    const csvContent = "\uFEFF" + csvRows.join("\r\n");
+
+    // -------------------------------------------------------
+    // 7. CREATE AND VERIFY DRIVE FILE
+    // -------------------------------------------------------
+
+    reportProgress("Saving organization billing CSV");
+
+    const fileName = `Organization_Billing_Records_${safeStartDate}_to_${safeEndDate}.csv`;
+
+    const blob = Utilities.newBlob(csvContent, MimeType.CSV, fileName);
+
+    const file = folder.createFile(blob);
+
+    file.setDescription(
+      `Organization billing CSV export\n` +
+        `Operation Key: ${operationKey}\n` +
+        `Date Range: ${safeStartDate} to ${safeEndDate}\n` +
+        `Managers: ${managers.length}\n` +
+        `Records: ${allRecords.length}`,
+    );
+
+    if (
+      file.isTrashed() ||
+      file.getMimeType() !== MimeType.CSV ||
+      file.getSize() <= 0
+    ) {
+      throw new Error(
+        "The organization billing CSV file could not be verified after creation.",
+      );
+    }
+
+    // -------------------------------------------------------
+    // 8. COMPLETE OPERATION LOG
+    // -------------------------------------------------------
+
+    reportProgress("Verifying and completing organization CSV export");
+
+    const result = completeOrganizationBillingCSVOperation_(
+      operationKey,
+      file,
+      allRecords.length,
+    );
+
+    return {
+      ...result,
+      requestId: stableRequestId,
+      startDate: safeStartDate,
+      endDate: safeEndDate,
+      managerCount: managers.length,
+      includedManagers: managers.map((manager) => ({
+        managerId: manager.managerId,
+        managerName: manager.managerName,
+      })),
+    };
+  } catch (error) {
+    if (operationReserved && operationKey) {
+      try {
+        const recovered = recoverOrganizationBillingCSVOperation_(operationKey);
+
+        if (recovered) {
+          return recovered;
+        }
+
+        markOrganizationBillingCSVRetryable_(operationKey, error);
+      } catch (recoveryError) {
+        console.error(
+          "[Organization Billing CSV] Recovery failed:",
+          recoveryError,
+        );
+      }
+    }
+
+    console.error("[Organization Billing CSV] Generation failed:", error);
+
+    const wrappedError = new Error(
+      `Organization billing CSV export failed: ${error?.message || error}`,
+    );
+
+    wrappedError.cause = error;
+
+    throw wrappedError;
+  }
+}
+
+const escapeCsvValue = (value, protectFormula = true) => {
+  let text = String(value ?? "");
+
+  if (protectFormula && /^[\s]*[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+
+  return `"${text.replace(/"/g, '""')}"`;
+};
+
+function recoverOrganizationBillingCSVOperation_(operationKey) {
+  const sheet = getOrganizationBillingCSVLogSheet_();
+
+  const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+  if (!operation) {
+    return null;
+  }
+
+  if (operation.status === "COMPLETED") {
+    const verified = getVerifiedOrganizationBillingCSVExport_(operation.fileId);
+
+    return {
+      success: true,
+      status: "COMPLETED",
+      operationStatus: "COMPLETED",
+      reportType: "CSV",
+      reportName: verified.file.getName(),
+      reportUrl: verified.file.getUrl(),
+      url: verified.file.getUrl(),
+      fileId: verified.file.getId(),
+      recordCount: verified.recordCount,
+      startDate: verified.startDate,
+      endDate: verified.endDate,
+      recovered: true,
+    };
+  }
+
+  const folder = getOrganizationReportFolder_();
+  const files = folder.getFiles();
+
+  while (files.hasNext()) {
+    const file = files.next();
+
+    if (
+      file.isTrashed() ||
+      file.getMimeType() !== MimeType.CSV ||
+      file.getSize() <= 0
+    ) {
+      continue;
+    }
+
+    const description = String(file.getDescription() || "");
+
+    if (!description.includes(`Operation Key: ${operationKey}`)) {
+      continue;
+    }
+
+    const verified = completeOrganizationBillingCSVOperation_(
+      operationKey,
+      file,
+      operation.recordCount,
+    );
+
+    return {
+      ...verified,
+      recovered: true,
+    };
+  }
+
+  return null;
+}
+
+function recoverOrganizationBillingCSVOperation_(operationKey) {
+  const sheet = getOrganizationBillingCSVLogSheet_();
+
+  const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+  if (!operation) {
+    return null;
+  }
+
+  if (operation.status === "COMPLETED") {
+    const verified = getVerifiedOrganizationBillingCSVExport_(operation.fileId);
+
+    return {
+      success: true,
+      status: "COMPLETED",
+      operationStatus: "COMPLETED",
+      reportType: "CSV",
+      reportName: verified.file.getName(),
+      reportUrl: verified.file.getUrl(),
+      url: verified.file.getUrl(),
+      fileId: verified.file.getId(),
+      recordCount: verified.recordCount,
+      startDate: verified.startDate,
+      endDate: verified.endDate,
+      recovered: true,
+    };
+  }
+
+  const folder = getOrganizationReportFolder_();
+  const files = folder.getFiles();
+
+  while (files.hasNext()) {
+    const file = files.next();
+
+    if (
+      file.isTrashed() ||
+      file.getMimeType() !== MimeType.CSV ||
+      file.getSize() <= 0
+    ) {
+      continue;
+    }
+
+    const description = String(file.getDescription() || "");
+
+    if (!description.includes(`Operation Key: ${operationKey}`)) {
+      continue;
+    }
+
+    const recordCountMatch = description.match(/Records:\s*(\d+)/i);
+
+    if (!recordCountMatch) {
+      throw new Error(
+        "The recovered organization CSV file has no valid record-count metadata.",
+      );
+    }
+
+    const recordCount = Number(recordCountMatch[1]);
+
+    const verified = completeOrganizationBillingCSVOperation_(
+      operationKey,
+      file,
+      recordCount,
+    );
+
+    return {
+      ...verified,
+      recovered: true,
+    };
+  }
+
+  return null;
+}
+
+function getOrganizationBillingCSVProgress(sessionId, signature, requestId) {
+  requireAdminSession_(sessionId, signature);
+
+  const safeRequestId = String(requestId || "").trim();
+
+  if (!safeRequestId || safeRequestId.length > 200) {
+    throw new Error("A valid organization CSV request ID is required.");
+  }
+
+  const operationKey = `${String(sessionId)}:${safeRequestId}`;
+
+  const sheet = getOrganizationBillingCSVLogSheet_();
+
+  const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+  if (!operation) {
+    return {
+      success: false,
+      status: "NOT_FOUND",
+      operationStatus: "NOT_FOUND",
+      progress: "Organization CSV operation not found.",
+    };
+  }
+
+  return {
+    success: true,
+    status: operation.status,
+    operationStatus: operation.status,
+    progress: operation.progressStage || "Processing organization CSV export",
+    reportUrl: operation.reportUrl || "",
+    fileId: operation.fileId || "",
+    recordCount: operation.recordCount || 0,
+    startDate: operation.startDate,
+    endDate: operation.endDate,
+  };
+}
+
+function reconcileOrganizationBillingCSVOperation(
+  sessionId,
+  signature,
+  requestId,
+) {
+  requireAdminSession_(sessionId, signature);
+
+  const safeRequestId = String(requestId || "").trim();
+
+  if (!safeRequestId || safeRequestId.length > 200) {
+    throw new Error("A valid organization CSV request ID is required.");
+  }
+
+  const operationKey = `${String(sessionId)}:${safeRequestId}`;
+
+  const recovered = recoverOrganizationBillingCSVOperation_(operationKey);
+
+  if (recovered) {
+    return recovered;
+  }
+
+  const sheet = getOrganizationBillingCSVLogSheet_();
+
+  const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
+
+  if (!operation) {
+    return {
+      success: false,
+      status: "NOT_FOUND",
+      operationStatus: "NOT_FOUND",
+      progress: "Organization CSV operation not found.",
+    };
+  }
+
+  return {
+    success: true,
+    status: operation.status,
+    operationStatus: operation.status,
+    progress:
+      operation.progressStage || "Organization CSV operation is being checked.",
+  };
 }

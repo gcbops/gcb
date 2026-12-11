@@ -7,6 +7,7 @@ import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
+import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 
 const RequestWidget = (() => {
   let unsubscribe = null;
@@ -36,7 +37,13 @@ const RequestWidget = (() => {
 
   const OPERATION_LOG_BATCH_SIZE = 50;
 
+  let isAdmin = false;
+
   function init(googleSub) {
+    isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+    
     RequestManager.initializeForAccount(googleSub);
 
     if (document.getElementById("gcb-request-widget")) {
@@ -164,6 +171,12 @@ const RequestWidget = (() => {
           return;
         }
 
+        const bulkActionSelect = root.querySelector("#gcb-request-bulk-action");
+
+        if (bulkActionSelect) {
+          activeBulkAction = bulkActionSelect.value;
+        }
+
         const category = activeCategory;
 
         const matchesCategory = (request) =>
@@ -227,7 +240,11 @@ const RequestWidget = (() => {
           );
 
           const hasReportGeneration = retryableRequests.some((request) =>
-            ["generate-report", "generate-billing-csv"].includes(request.type),
+            [
+              "generate-report",
+              "generate-organization-report",
+              "generate-billing-csv",
+            ].includes(request.type),
           );
 
           const hasDelivery = retryableRequests.some((request) =>
@@ -418,7 +435,12 @@ const RequestWidget = (() => {
         );
 
         const hasReportGeneration = retryableRequests.some((request) =>
-          ["generate-report", "generate-billing-csv"].includes(request.type),
+          [
+            "generate-report",
+            "generate-organization-report",
+            "generate-billing-csv",
+            "generate-organization-billing-csv",
+          ].includes(request.type),
         );
 
         const hasDelivery = retryableRequests.some((request) =>
@@ -498,8 +520,10 @@ const RequestWidget = (() => {
 
         if (panel === "bulk") {
           isBulkActionsOpen = !isBulkActionsOpen;
+          isViewFilterOpen = false;
         } else if (panel === "filter") {
           isViewFilterOpen = !isViewFilterOpen;
+          isBulkActionsOpen = false;
         }
 
         if (latestState) {
@@ -785,9 +809,15 @@ const RequestWidget = (() => {
           /hour|hours/i.test(type)
         ) {
           category = "hours";
-        } else if (type === "generate-report") {
+        } else if (
+          type === "generate-report" ||
+          type === "generate-organization-report"
+        ) {
           category = "report";
-        } else if (type === "generate-billing-csv") {
+        } else if (
+          type === "generate-billing-csv" ||
+          type == "generate-organization-billing-csv"
+        ) {
           category = "csv";
         } else if (/email/i.test(type)) {
           category = "email";
@@ -873,9 +903,12 @@ const RequestWidget = (() => {
         const reportRequest = latestState?.history.find(
           (request) =>
             request.id === requestId &&
-            ["generate-report", "generate-billing-csv"].includes(
-              request.type,
-            ) &&
+            [
+              "generate-report",
+              "generate-organization-report",
+              "generate-billing-csv",
+              "generate-organization-billing-csv",
+            ].includes(request.type) &&
             request.status === "completed",
         );
 
@@ -949,18 +982,15 @@ const RequestWidget = (() => {
       }
     });
 
-    root.addEventListener("change", (event) => {
-      if (event.target.matches("#gcb-request-bulk-action")) {
-        activeBulkAction = event.target.value;
-        return;
-      }
+    $(root).on("change", "#gcb-request-bulk-action", function () {
+      activeBulkAction = this.value;
+    });
 
-      if (event.target.matches("#gcb-request-status-filter")) {
-        activeStatusFilter = event.target.value;
+    $(root).on("change", "#gcb-request-status-filter", function () {
+      activeStatusFilter = this.value;
 
-        if (latestState) {
-          render(latestState);
-        }
+      if (latestState) {
+        render(latestState);
       }
     });
 
@@ -1752,22 +1782,33 @@ const RequestWidget = (() => {
       ? renderOperationLogs(requestLogs)
       : "";
 
+    const PDF_REQUEST_TYPES = [
+      "generate-report",
+      "generate-organization-report",
+    ];
+
+    const CSV_REQUEST_TYPES = [
+      "generate-billing-csv",
+      "generate-organization-billing-csv",
+    ];
+
+    const REPORT_REQUEST_TYPES = [...PDF_REQUEST_TYPES, ...CSV_REQUEST_TYPES];
+
+    const isCompleted = isHistory && request.status === "completed";
+
     const isCompletedReport =
-      isHistory &&
-      ["generate-report", "generate-billing-csv"].includes(request.type) &&
-      request.status === "completed" &&
+      isCompleted &&
+      REPORT_REQUEST_TYPES.includes(request.type) &&
       Boolean(request.result?.reportUrl || request.result?.url);
 
     const isCompletedCsv =
-      isHistory &&
-      request.type === "generate-billing-csv" &&
-      request.status === "completed" &&
+      isCompleted &&
+      CSV_REQUEST_TYPES.includes(request.type) &&
       Boolean(request.result?.fileId);
 
     const isCompletedPdf =
-      isHistory &&
-      request.type === "generate-report" &&
-      request.status === "completed" &&
+      isCompleted &&
+      PDF_REQUEST_TYPES.includes(request.type) &&
       Boolean(request.result?.reportId);
 
     const isPending = request.status === "pending";
@@ -1953,7 +1994,7 @@ const RequestWidget = (() => {
         }
 
         ${
-          isCompletedCsv || isCompletedPdf
+          (isCompletedCsv || isCompletedPdf) && !isAdmin
             ? `
               <div class="dropdown d-inline-block">
                 <button type="button" class="dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="More report actions">More</button>
@@ -2442,19 +2483,23 @@ const RequestWidget = (() => {
       const bulkActionOptions = [
         {
           value: "pause",
-          label: `Pause pending (${pendingRequests.length})`,
+          label: "Pause pending",
+          count: pendingRequests.length,
         },
         {
           value: "resume",
-          label: `Resume paused (${pausedRequests.length})`,
+          label: "Resume paused",
+          count: pausedRequests.length,
         },
         {
           value: "retry",
-          label: `Retry failed/interrupted (${retryableRequests.length})`,
+          label: "Retry failed/interrupted",
+          count: retryableRequests.length,
         },
         {
           value: "clear-history",
-          label: `Clear history (${historyRequests.length})`,
+          label: "Clear history",
+          count: historyRequests.length,
         },
       ];
 
@@ -2513,15 +2558,16 @@ const RequestWidget = (() => {
                     <div class="gcb-request-toolbar-controls">
                       <select
                         id="gcb-request-bulk-action"
-                        class="gcb-request-select custom-select js-select2"
+                        class="gcb-request-select custom-select js-select2 select2-sm select2-w-100"
                       >
                         ${bulkActionOptions
                           .map(
                             (option) => `
                               <option
                                 value="${option.value}"
+                                data-count="${option.count}"
                                 ${activeBulkAction === option.value ? "selected" : ""}
-                              >${escapeHTML(option.label)}</option>
+                              >${escapeHTML(option.label)} (${option.count})</option>
                             `,
                           )
                           .join("")}
@@ -2553,7 +2599,7 @@ const RequestWidget = (() => {
 
                     <select
                       id="gcb-request-status-filter"
-                      class="gcb-request-select custom-select js-select2"
+                      class="gcb-request-select custom-select js-select2 select2-sm"
                     >
                       ${statusOptions
                         .map(
@@ -2739,28 +2785,50 @@ const RequestWidget = (() => {
       "gcb-request-category-actions",
     );
 
-    if (!categoryActions) {return;}
+    if (!categoryActions) {
+      return;
+    }
 
     const bulkAction = categoryActions.querySelector(
       "#gcb-request-bulk-action",
     );
 
+    if (bulkAction) {
+      Select2Module.init(bulkAction, {
+        templateResult: function (option) {
+          if (!option.id) {
+            return option.text;
+          }
+
+          const count = $(option.element).data("count");
+
+          const $option = $(`
+          <div class="gcb-request-select-option">
+            <span class="gcb-request-select-option-label"></span>
+            <span class="gcb-request-select-option-count"></span>
+          </div>
+        `);
+
+          $option
+            .find(".gcb-request-select-option-label")
+            .text(option.text.replace(/\s*\(\d+\)$/, ""));
+
+          $option.find(".gcb-request-select-option-count").text(count);
+
+          return $option;
+        },
+
+        templateSelection: function (option) {
+          return option.text;
+        },
+      });
+    }
+
     const statusFilter = categoryActions.querySelector(
       "#gcb-request-status-filter",
     );
 
-    // Initialize only when the controls are not already initialized.
-    if (
-      bulkAction &&
-      !bulkAction.classList.contains("select2-hidden-accessible")
-    ) {
-      Select2Module.init(bulkAction);
-    }
-
-    if (
-      statusFilter &&
-      !statusFilter.classList.contains("select2-hidden-accessible")
-    ) {
+    if (statusFilter) {
       Select2Module.init(statusFilter);
     }
   }

@@ -32,6 +32,7 @@ import { manageUsersPage } from "./pages/manage-users-page.js";
 import { AppPopoverModule } from "./components/app-popover.js";
 import { ClientRecordsPage } from "./pages/client-records-page.js";
 import { Select2Module } from "./components/select2.js";
+import { reportsOrganizationPage } from "./pages/reports-organization-page.js";
 
 const RouterModule = (() => {
   let currentPage = "home";
@@ -91,6 +92,7 @@ const RouterModule = (() => {
     reportsDataExport: reportsDataExportPage,
     reportsMonthlyReport: reportsMonthlyReportPage,
     reportsAnnualReport: reportsAnnualReportPage,
+    reportsOrganizationReport: reportsOrganizationPage,
 
     settingsConfiguration: settingsConfigurationPage,
     integrationsConfiguration: integrationsConfigurationPage,

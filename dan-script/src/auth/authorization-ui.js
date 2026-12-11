@@ -38,12 +38,15 @@ const AuthorizationUIModule = (() => {
     },
     billingPaidHours: {
       capability: "billing.view",
+      role: "manager",
     },
     billingOwedHours: {
       capability: "billing.view",
+      role: "manager",
     },
     billingInvoiceStatus: {
       capability: "billing.view",
+      role: "manager",
     },
 
     // Performance
@@ -52,20 +55,28 @@ const AuthorizationUIModule = (() => {
     },
     performanceTarget: {
       capability: "hours.view",
+      role: "manager",
     },
     performanceProductivity: {
       capability: "hours.view",
+      role: "manager",
     },
 
     // Reports
     reportsMonthlyReport: {
       capability: "reports.view",
+      role: "manager",
     },
     reportsAnnualReport: {
       capability: "reports.view",
+      role: "manager",
     },
     reportsDataExport: {
       capability: "reports.view",
+      role: "manager",
+    },
+    reportsOrganizationReport: {
+      role: "admin",
     },
 
     // Settings

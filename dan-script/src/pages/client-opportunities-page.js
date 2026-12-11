@@ -7,6 +7,7 @@ import {
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { AuthorizationUIModule } from "../auth/authorization-ui.js";
+import { TableModule } from "../tables/tables.js";
 
 const clientOpportunitiesPage = (() => {
   let bound = false;
@@ -14,7 +15,6 @@ const clientOpportunitiesPage = (() => {
   const PAGE_ID = "#client-opportunities-page";
 
   const UPSELL_TABLE_ID = "#opportunitiesUpsellTable";
-  const UPSELL_BODY_ID = "opportunitiesUpsellBody";
 
   const UPSELL_RECORDS_CACHE_KEY = "upsellRecords";
   const UPSELL_SUMMARY_CACHE_KEY = "upsellSummary";
@@ -25,8 +25,30 @@ const clientOpportunitiesPage = (() => {
 
   const HOURLY_MODAL_NS = ".clientOpportunitiesHourly";
 
-  const LEGACY_CLIENTS_CACHE_KEY = "legacyClients";
   const LEGACY_TABLE_ID = "#opportunitiesLegacyTable";
+
+  const UPSELL_TABLE_TITLE = "Upsell Opportunities";
+  const LEGACY_TABLE_TITLE = "Legacy Clients";
+
+  const UPSELL_MOBILE_ID = "#opportunities-upsell-mobile";
+  const LEGACY_MOBILE_ID = "#opportunities-legacy-mobile";
+
+  const UPSELL_CACHE_PREFIX = "opportunitiesUpsell_";
+  const LEGACY_CACHE_PREFIX = "opportunitiesLegacy_";
+
+  const TABLE_CACHE_EXPIRY = 5 * 60 * 1000;
+
+  let upsellInitialLoad = true;
+  let upsellRequestVersion = 0;
+  let upsellLatestDraw = -1;
+  let upsellLatestCacheIdentity = null;
+  let forceUpsellRefresh = false;
+
+  let legacyInitialLoad = true;
+  let legacyRequestVersion = 0;
+  let legacyLatestDraw = -1;
+  let legacyLatestCacheIdentity = null;
+  let forceLegacyRefresh = false;
 
   let isAdmin = false;
 
@@ -59,9 +81,19 @@ const clientOpportunitiesPage = (() => {
     $(MODAL_ID).off(UPSELL_MODAL_NS);
     $(MODAL_ID).off(HOURLY_MODAL_NS);
 
-    DataTableModule.destroy(UPSELL_TABLE_ID);
-  }
+    // Invalidate pending table requests.
+    upsellRequestVersion++;
+    legacyRequestVersion++;
 
+    // Destroy mobile stack controllers.
+    TableModule.destroyMobileStackControls(UPSELL_TABLE_ID);
+    TableModule.destroyMobileStackControls(LEGACY_TABLE_ID);
+
+    // Destroy DataTables.
+    DataTableModule.destroy(UPSELL_TABLE_ID);
+    DataTableModule.destroy(LEGACY_TABLE_ID);
+  }
+  
   function bindActions() {
     const $page = $(PAGE_ID);
 
@@ -69,56 +101,73 @@ const clientOpportunitiesPage = (() => {
       return;
     }
 
+    // Upsell sheet
     $page
-      .off(`click.clientOpportunities`, "#viewSheet-opportunities-upsell")
+      .off(
+        "click.clientOpportunities",
+        "#viewSheet-opportunities-upsell, #viewSheet-opportunities-upsell-mobile",
+      )
       .on(
-        `click.clientOpportunities`,
-        "#viewSheet-opportunities-upsell",
+        "click.clientOpportunities",
+        "#viewSheet-opportunities-upsell, #viewSheet-opportunities-upsell-mobile",
         () => {
           openSheet("Upsells", "Unable to open the Upsells sheet.");
         },
       );
 
+    // Hourly sheet
     $page
-      .off(`click.clientOpportunities`, "#viewSheet-opportunities-hourly")
+      .off(
+        "click.clientOpportunities",
+        "#viewSheet-opportunities-hourly, #viewSheet-opportunities-hourly-mobile",
+      )
       .on(
-        `click.clientOpportunities`,
-        "#viewSheet-opportunities-hourly",
+        "click.clientOpportunities",
+        "#viewSheet-opportunities-hourly, #viewSheet-opportunities-hourly-mobile",
         () => {
-          openSheet(
-            "Hourly History",
-            "Unable to open the Hourly History sheet.",
-          );
+          openSheet("Hourly History", "Unable to open the Hourly History sheet.");
         },
       );
 
+    // Legacy clients sheet
     $page
-      .off(`click.clientOpportunities`, "#viewSheet-opportunities-legacy")
+      .off("click.clientOpportunities", "#viewSheet-opportunities-legacy")
+      .on("click.clientOpportunities", "#viewSheet-opportunities-legacy", () => {
+        openSheet("Legacy Clients", "Unable to open the Legacy Clients sheet.");
+      });
+
+    // Add upsell
+    $page
+      .off(
+        "click.clientOpportunities",
+        "#add-opportunity-upsell, #add-opportunity-upsell-mobile",
+      )
       .on(
-        `click.clientOpportunities`,
-        "#viewSheet-opportunities-legacy",
+        "click.clientOpportunities",
+        "#add-opportunity-upsell, #add-opportunity-upsell-mobile",
         () => {
-          openSheet(
-            "Legacy Clients",
-            "Unable to open the Legacy Clients sheet.",
-          );
+          openUpsellModal();
         },
       );
 
+    // Add hourly monthly total
     $page
-      .off(`click.clientOpportunities`, "#add-opportunity-upsell")
-      .on(`click.clientOpportunities`, "#add-opportunity-upsell", () => {
-        openUpsellModal();
-      });
-
-    $page
-      .off(`click.clientOpportunities`, "#add-opportunity-hourly")
-      .on(`click.clientOpportunities`, "#add-opportunity-hourly", () => {
-        openHourlyModal();
-      });
+      .off(
+        "click.clientOpportunities",
+        "#add-opportunity-hourly, #add-opportunity-hourly-mobile",
+      )
+      .on(
+        "click.clientOpportunities",
+        "#add-opportunity-hourly, #add-opportunity-hourly-mobile",
+        () => {
+          openHourlyModal();
+        },
+      );
   }
 
   async function openSheet(sheetName, errorMessage) {
+    if (isAdmin) {return;}
+    
     const buttonId =
       sheetName === "Upsells"
         ? "#viewSheet-opportunities-upsell"
@@ -173,22 +222,10 @@ const clientOpportunitiesPage = (() => {
   }
 
   function loadData() {
-    if (isAdmin) {
-      loadAdminData();
-      return;
-    }
-
-    loadMemberData();
-  }
-
-  function loadAdminData() {
-    loadHourlyChart();
-  }
-
-  function loadMemberData() {
     loadUpsellSummary();
     loadUpsellRecords();
     loadLegacyClients();
+    loadHourlyChart();
     loadTotalHourlyHours();
   }
 
@@ -201,8 +238,8 @@ const clientOpportunitiesPage = (() => {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.cachedGScriptCall(
-        UPSELL_SUMMARY_CACHE_KEY,
-        "getUpsellSummary",
+        getOpportunitiesCacheKey(UPSELL_SUMMARY_CACHE_KEY),
+        isAdmin ? "getAdminUpsellSummary" : "getUpsellSummary",
         [sessionId, signature],
         (summary) => {
           renderUpsellSummary(summary);
@@ -220,29 +257,23 @@ const clientOpportunitiesPage = (() => {
   }
 
   function renderUpsellSummary(summary) {
-    const data = summary || {
-      total: 0,
-      today: 0,
-      month: 0,
-    };
+    const total = Number(summary?.total) || 0;
 
-    const totalEl = document.getElementById("opportunities-total-upsell");
+    $("#opportunities-upsell-hours").text(AppUtils.formatHours(total));
 
-    const todayEl = document.getElementById("opportunities-upsell-today");
+    updateTotalTrackedHours();
+  }
 
-    const monthEl = document.getElementById("opportunities-upsell-month");
+  function updateTotalTrackedHours() {
+    const upsell =
+      Number($("#opportunities-upsell-hours").text().replace(/,/g, "")) || 0;
 
-    if (totalEl) {
-      totalEl.textContent = AppUtils.formatHours(data.total ?? 0);
-    }
+    const hourly =
+      Number($("#opportunities-hourly-hours").text().replace(/,/g, "")) || 0;
 
-    if (todayEl) {
-      todayEl.textContent = AppUtils.formatHours(data.today ?? 0);
-    }
-
-    if (monthEl) {
-      monthEl.textContent = AppUtils.formatHours(data.month ?? 0);
-    }
+    $("#opportunities-total-tracked-hours").text(
+      AppUtils.formatHours(upsell + hourly),
+    );
   }
 
   // ----------------------------------------------------------
@@ -250,84 +281,246 @@ const clientOpportunitiesPage = (() => {
   // ----------------------------------------------------------
 
   async function loadUpsellRecords(forceRefresh = false) {
-    if (forceRefresh || !AppUtils.cacheGet(UPSELL_RECORDS_CACHE_KEY)) {
-      DataTableModule.showLoader(UPSELL_TABLE_ID);
+    if (forceRefresh) {
+      forceUpsellRefresh = true;
     }
 
-    try {
-      const [sessionId, signature] = await getAuthArgs();
-
-      AppUtils.cachedGScriptCall(
-        UPSELL_RECORDS_CACHE_KEY,
-        "getUpsellRecords",
-        [sessionId, signature],
-        (tableData) => {
-          renderUpsellTable(tableData);
-        },
-        false,
-        forceRefresh,
-      );
-    } catch (error) {
-      if (handleInvalidSessionError(error)) {
-        return;
-      }
-
-      DataTableModule.showError(
-        UPSELL_TABLE_ID,
-        "Unable to load upsell records.",
-      );
+    if (DataTableModule.getInstance(UPSELL_TABLE_ID)) {
+      DataTableModule.getInstance(UPSELL_TABLE_ID).ajax.reload(null, false);
+      return;
     }
+
+    initUpsellTable();
   }
 
-  function renderUpsellTable(tableData) {
-    const tbody = document.getElementById(UPSELL_BODY_ID);
+  function initUpsellTable() {
+    upsellInitialLoad = true;
+    upsellLatestDraw = -1;
+    upsellLatestCacheIdentity = null;
 
-    if (!tbody) {
-      return;
-    }
+    upsellRequestVersion++;
 
-    DataTableModule.hideLoader(UPSELL_TABLE_ID);
+    const requestVersion = upsellRequestVersion;
 
-    if (!Array.isArray(tableData) || tableData.length === 0) {
-      DataTableModule.destroy(UPSELL_TABLE_ID);
-
-      DataTableModule.showEmpty(UPSELL_TABLE_ID, "No upsell records yet.");
-
-      return;
-    }
-
+    TableModule.destroyMobileStackControls(UPSELL_TABLE_ID);
     DataTableModule.destroy(UPSELL_TABLE_ID);
 
-    tbody.innerHTML = "";
+    DataTableModule.showLoader(UPSELL_TABLE_ID);
 
-    tableData.forEach((row) => {
-      tbody.appendChild(createUpsellRow(row));
+    const serverFunction = isAdmin
+      ? "getAdminUpsellRecordsDataTable"
+      : "getUpsellRecordsDataTable";
+
+    DataTableModule.init({
+      title: UPSELL_TABLE_TITLE,
+      tableId: UPSELL_TABLE_ID,
+      debug: false,
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        orderMulti: false,
+        deferRender: true,
+        scrollCollapse: true,
+        order: [[2, "desc"]],
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        columns: [
+          {
+            data: 0,
+            render: (data, type, row) => {
+              const clientName = String(data ?? "");
+
+              if (type !== "display") {
+                return clientName;
+              }
+
+              const managerName = isAdmin ? row?.[3] : "";
+
+              return `
+            ${AppUtils.escapeHtml(clientName)}
+            ${
+              managerName
+                ? `<div class="mt-1">
+                     <span class="badge bg-light text-muted border fw-normal w-fit">
+                       ${AppUtils.escapeHtml(String(managerName))}
+                     </span>
+                   </div>`
+                : ""
+            }
+          `;
+            },
+          },
+          {
+            data: 1,
+            className: "text-center",
+          },
+          {
+            data: 2,
+            className: "text-center",
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: serverFunction,
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: TABLE_CACHE_EXPIRY,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const [sessionId, signature] = await getAuthArgs();
+
+            if (!bound || requestVersion !== upsellRequestVersion) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              UPSELL_CACHE_PREFIX,
+              [sessionId, signature, isAdmin ? "admin" : "manager"],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+              },
+            );
+
+            if (request.draw >= upsellLatestDraw) {
+              upsellLatestDraw = request.draw;
+              upsellLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            bound &&
+            context.requestVersion === upsellRequestVersion &&
+            context.request.draw === upsellLatestDraw &&
+            context.cacheIdentity === upsellLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceUpsellRefresh;
+            forceUpsellRefresh = false;
+            return shouldBypass;
+          },
+
+          onCacheMiss: () => {
+            if (upsellInitialLoad) {
+              showOpportunitiesTableLoaders(UPSELL_TABLE_ID, UPSELL_MOBILE_ID);
+            }
+          },
+
+          onCachedData: (response) => {
+            hideOpportunitiesTableLoaders(UPSELL_TABLE_ID, UPSELL_MOBILE_ID);
+
+            if (upsellInitialLoad) {
+              upsellInitialLoad = false;
+            }
+          },
+
+          onFreshData: (response) => {
+            hideOpportunitiesTableLoaders(UPSELL_TABLE_ID, UPSELL_MOBILE_ID);
+
+            if (upsellInitialLoad) {
+              upsellInitialLoad = false;
+            }
+          },
+
+          onError: (error) => {
+            hideOpportunitiesTableLoaders(UPSELL_TABLE_ID, UPSELL_MOBILE_ID);
+
+            console.error("Upsell table request failed:", error);
+
+            if (upsellInitialLoad) {
+              upsellInitialLoad = false;
+
+              TableModule.showRegularTableError(
+                UPSELL_TABLE_ID,
+                "Unable to load upsell records.",
+              );
+
+              AppUtils.errorDataMobileLoader(
+                "Unable to load upsell records.",
+                UPSELL_MOBILE_ID,
+              );
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+
+        emptyState: {
+          icon: "pe-7s-graph",
+          title: "No upsell records found",
+          message: "No upsell records match your search.",
+        },
+
+        initialState: {
+          icon: "pe-7s-graph",
+          title: "Upsell records",
+          message: "Client upsell records will appear here once available.",
+        },
+      },
     });
 
-    DataTableModule.init("Upsell Opportunities", UPSELL_TABLE_ID, false, {
-      hideAllControls: true,
-      scrollY: "450px",
+    TableModule.initMobileStackControls({
+      tableId: UPSELL_TABLE_ID,
+      containerId: UPSELL_MOBILE_ID,
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+
+      pageSizes: [10, 20, 50],
+
+      defaultSortColumn: 2,
+      defaultSortDirection: "desc",
+
+      sortColumns: [
+        { label: "Client Name", column: 0 },
+        { label: "Upsell Hours", column: 1 },
+        { label: "Orasan Date", column: 2 },
+      ],
+
+      onRender: (rows) => {
+        renderUpsellMobile(rows);
+      },
     });
-  }
-
-  function createUpsellRow(row) {
-    const tr = document.createElement("tr");
-
-    tr.innerHTML = `
-      <td>
-        ${AppUtils.escapeHtml(row?.[0] ?? "")}
-      </td>
-
-      <td class="text-center">
-        ${AppUtils.escapeHtml(row?.[1] ?? "")}
-      </td>
-
-      <td class="text-center">
-        ${AppUtils.escapeHtml(row?.[2] ?? "")}
-      </td>
-    `;
-
-    return tr;
   }
 
   // ----------------------------------------------------------
@@ -335,6 +528,7 @@ const clientOpportunitiesPage = (() => {
   // ----------------------------------------------------------
 
   function openUpsellModal() {
+    if (isAdmin) {return;}
     AppUtils.openModal(MODAL_ID, {
       size: "lg",
       placement: "center",
@@ -618,6 +812,7 @@ const clientOpportunitiesPage = (() => {
   }
 
   function submitUpsellToServer($modal, data, $submitBtn, controls = {}) {
+    if (isAdmin) {return;}
     AppUtils.submitForm({
       gscriptFunc: "addUpsellEntry",
       data,
@@ -633,16 +828,23 @@ const clientOpportunitiesPage = (() => {
 
         controls.release?.();
 
-        AppUtils.showDashboardToast(
-          error?.message || "Failed to save upsell opportunity.",
-          "error",
-        );
+        const message = "Failed to save upsell opportunity.";
+
+        AppUtils.showFeedback(message, {
+          target: "#upsell-feedback",
+          type: "error",
+        });
+
+        console.error("[ClientOpportunities] Error:", error?.message || message);
       },
     });
   }
 
   function handleUpsellSaveSuccess() {
-    AppUtils.showDashboardToast("Record added successfully!", "success");
+    AppUtils.showFeedback("Record added successfully!", {
+      target: "#upsell-feedback",
+      type: "success",
+    });
 
     AppUtils.closeModal(MODAL_ID);
 
@@ -655,32 +857,70 @@ const clientOpportunitiesPage = (() => {
     loadUpsellRecords(true);
   }
 
+  function renderUpsellMobile(records = []) {
+    renderMobileStack(
+      UPSELL_MOBILE_ID,
+      records,
+      (row) => {
+        const clientName = row?.[0] ?? "Unnamed Client";
+        const managerName = isAdmin ? row?.[3] : "";
+
+        return `
+        <div class="table-details-mobile-stack-card">
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>${AppUtils.escapeHtml(String(clientName))}</strong>
+
+              ${
+                managerName
+                  ? `<span class="badge bg-light text-muted border fw-normal w-fit mt-1">
+                       ${AppUtils.escapeHtml(String(managerName))}
+                     </span>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="table-details-mobile-stack-metrics">
+            ${mobileCardField("Upsell Hours", row?.[1])}
+            ${mobileCardField("Orasan Date", row?.[2])}
+          </div>
+        </div>
+      `;
+      },
+      "No upsell records yet.",
+    );
+  }
+
   // ----------------------------------------------------------
   // Legacy Clients records
   // ----------------------------------------------------------
 
   async function loadLegacyClients(forceRefresh = false) {
-    if (forceRefresh || !AppUtils.cacheGet(LEGACY_CLIENTS_CACHE_KEY)) {
-      DataTableModule.showLoader("#opportunitiesLegacyTable");
+    loadLegacySummary(forceRefresh);
+
+    if (forceRefresh) {
+      forceLegacyRefresh = true;
     }
-    
+
+    if (DataTableModule.getInstance(LEGACY_TABLE_ID)) {
+      DataTableModule.getInstance(LEGACY_TABLE_ID).ajax.reload(null, false);
+      return;
+    }
+
+    initLegacyTable();
+  }
+
+  async function loadLegacySummary(forceRefresh = false) {
     try {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.cachedGScriptCall(
-        LEGACY_CLIENTS_CACHE_KEY,
-        "getLegacyClients",
+        getOpportunitiesCacheKey("legacySummary"),
+        isAdmin ? "getAdminLegacyClientsSummary" : "getLegacyClientsSummary",
         [sessionId, signature],
-        (data) => {
-          data = data || {
-            clients: [],
-            total: 0,
-            fixed: 0,
-            hourly: 0,
-          };
-
-          renderLegacySummary(data);
-          renderLegacyClientsTable(data.clients);
+        (summary) => {
+          renderLegacySummary(summary);
         },
         false,
         forceRefresh,
@@ -690,8 +930,229 @@ const clientOpportunitiesPage = (() => {
         return;
       }
 
-      AppUtils.showError(error?.message || "Unable to load legacy clients.");
+      AppUtils.showError(
+        error?.message || "Unable to load legacy client summary.",
+      );
     }
+  }
+
+  function initLegacyTable() {
+    legacyInitialLoad = true;
+    legacyLatestDraw = -1;
+    legacyLatestCacheIdentity = null;
+
+    legacyRequestVersion++;
+
+    const requestVersion = legacyRequestVersion;
+
+    TableModule.destroyMobileStackControls(LEGACY_TABLE_ID);
+    DataTableModule.destroy(LEGACY_TABLE_ID);
+
+    const serverFunction = isAdmin
+      ? "getAdminLegacyClientsDataTable"
+      : "getLegacyClientsDataTable";
+
+    DataTableModule.init({
+      title: LEGACY_TABLE_TITLE,
+      tableId: LEGACY_TABLE_ID,
+      debug: false,
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        orderMulti: false,
+        deferRender: true,
+        scrollCollapse: true,
+        order: [[0, "asc"]],
+
+        paging: true,
+        pageLength: 10,
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        columns: [
+          {
+            data: 0,
+            render: (data, type, row) => {
+              const clientName = String(data ?? "");
+
+              if (type !== "display") {
+                return clientName;
+              }
+
+              const managerName = isAdmin ? row?.[2] : "";
+
+              return `
+            ${AppUtils.escapeHtml(clientName)}
+            ${
+              managerName
+                ? `<div class="mt-1">
+                     <span class="badge bg-light text-muted border fw-normal w-fit">
+                       ${AppUtils.escapeHtml(String(managerName))}
+                     </span>
+                   </div>`
+                : ""
+            }
+          `;
+            },
+          },
+          {
+            data: 1,
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: serverFunction,
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: TABLE_CACHE_EXPIRY,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const [sessionId, signature] = await getAuthArgs();
+
+            if (!bound || requestVersion !== legacyRequestVersion) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              LEGACY_CACHE_PREFIX,
+              [sessionId, signature, isAdmin ? "admin" : "manager"],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+              },
+            );
+
+            if (request.draw >= legacyLatestDraw) {
+              legacyLatestDraw = request.draw;
+              legacyLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            bound &&
+            context.requestVersion === legacyRequestVersion &&
+            context.request.draw === legacyLatestDraw &&
+            context.cacheIdentity === legacyLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceLegacyRefresh;
+            forceLegacyRefresh = false;
+            return shouldBypass;
+          },
+
+          onCacheMiss: () => {
+            if (legacyInitialLoad) {
+              showOpportunitiesTableLoaders(LEGACY_TABLE_ID, LEGACY_MOBILE_ID);
+            }
+          },
+
+          onCachedData: () => {
+            hideOpportunitiesTableLoaders(LEGACY_TABLE_ID, LEGACY_MOBILE_ID);
+            legacyInitialLoad = false;
+          },
+
+          onFreshData: () => {
+            hideOpportunitiesTableLoaders(LEGACY_TABLE_ID, LEGACY_MOBILE_ID);
+
+            legacyInitialLoad = false;
+          },
+
+          onError: (error) => {
+            hideOpportunitiesTableLoaders(LEGACY_TABLE_ID, LEGACY_MOBILE_ID);
+
+            console.error("Legacy Clients table request failed:", error);
+
+            if (legacyInitialLoad) {
+              legacyInitialLoad = false;
+
+              TableModule.showRegularTableError(
+                LEGACY_TABLE_ID,
+                "Unable to load legacy clients.",
+              );
+
+              AppUtils.errorDataMobileLoader(
+                "Unable to load legacy clients.",
+                LEGACY_MOBILE_ID,
+              );
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No legacy clients found",
+          message: "No legacy clients match your search.",
+        },
+
+        initialState: {
+          icon: "pe-7s-users",
+          title: "Legacy clients",
+          message: "Legacy client records will appear here once available.",
+        },
+      },
+    });
+
+    TableModule.initMobileStackControls({
+      tableId: LEGACY_TABLE_ID,
+      containerId: LEGACY_MOBILE_ID,
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+      pageSizes: [10, 20, 50],
+
+      defaultSortColumn: 0,
+      defaultSortDirection: "asc",
+
+      sortColumns: [
+        { label: "Client Name", column: 0 },
+        { label: "Client Type", column: 1 },
+      ],
+
+      onRender: (rows) => {
+        renderLegacyMobile(rows);
+      },
+    });
   }
 
   function renderLegacySummary(data) {
@@ -704,53 +1165,41 @@ const clientOpportunitiesPage = (() => {
     $("#opportunities-hourly-clients").text(data.hourly ?? 0);
   }
 
-  function renderLegacyClientsTable(clients) {
-    const tbody = document.getElementById("opportunitiesLegacyBody");
+  function renderLegacyMobile(clients = []) {
+    renderMobileStack(
+      LEGACY_MOBILE_ID,
+      clients,
+      (row) => {
+        const clientName = row?.[0] ?? "Unnamed Client";
+        const clientType = row?.[1] ?? "—";
+        const managerName = isAdmin ? row?.[2] : "";
 
-    if (!tbody) {
-      return;
-    }
+        return `
+        <div class="table-details-mobile-stack-card">
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>
+                ${AppUtils.escapeHtml(String(clientName))}
+              </strong>
 
-    DataTableModule.hideLoader(LEGACY_TABLE_ID);
+              ${
+                managerName
+                  ? `<span class="badge bg-light text-muted border fw-normal w-fit mt-1">
+                       ${AppUtils.escapeHtml(String(managerName))}
+                     </span>`
+                  : ""
+              }
+            </div>
+          </div>
 
-    if (!Array.isArray(clients) || clients.length === 0) {
-      DataTableModule.showEmpty(
-        "#opportunitiesLegacyTable",
-        "No legacy clients found",
-      );
-      return;
-    }
-
-    DataTableModule.destroy(LEGACY_TABLE_ID);
-
-    tbody.innerHTML = "";
-
-    clients.forEach((client) => {
-      const tr = document.createElement("tr");
-
-      tr.innerHTML = `
-      <td>
-        ${AppUtils.escapeHtml(client.name)}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(client.type)}
-      </td>
-    `;
-
-      tbody.appendChild(tr);
-    });
-
-    DataTableModule.init("Legacy Clients", LEGACY_TABLE_ID, false, {
-      paging: false,
-      scrollY: "420px",
-      layout: {
-        topStart: null,
-        topEnd: null,
-        bottomStart: ["info"],
-        bottomEnd: ["search"],
+          <div class="table-details-mobile-stack-metrics">
+            ${mobileCardField("Client Type", clientType)}
+          </div>
+        </div>
+      `;
       },
-    });
+      "No legacy clients found.",
+    );
   }
 
   // ----------------------------------------------------------
@@ -763,7 +1212,7 @@ const clientOpportunitiesPage = (() => {
       return;
     }
 
-    ChartModule.loadChart("hourly", false, false, forceRefresh, true);
+    ChartModule.loadChart("hourly", false, false, forceRefresh, false);
   }
 
   async function loadTotalHourlyHours() {
@@ -771,22 +1220,34 @@ const clientOpportunitiesPage = (() => {
       const [sessionId, signature] = await getAuthArgs();
 
       AppUtils.gScriptRun({
-        gscriptFunc: "getDirectCellValueSafe",
-        args: [sessionId, signature, "Hourly History", "B8"],
+        gscriptFunc: isAdmin
+          ? "getAdminTotalHourlyHours"
+          : "getDirectCellValueSafe",
+
+        args: isAdmin
+          ? [sessionId, signature]
+          : [sessionId, signature, "Hourly History", "B8"],
 
         onSuccess: (value) => {
-          const $total = $("#opportunities-total-hourly-hours");
+          $("#opportunities-hourly-hours").text(
+            AppUtils.formatHours(Number(value) || 0),
+          );
 
-          if (!$total.length) {
-            return;
-          }
-
-          $total.find("span").text(AppUtils.formatHours(Number(value) || 0));
+          updateTotalTrackedHours();
         },
 
-        onError: (err) => {
-          AppUtils.showError(err);
-          AppUtils.showDashboardToast("Unable to load hourly totals.", "error");
+        onError: (error) => {
+          const message = "Unable to load hourly totals.";
+
+          AppUtils.showFeedback(message, {
+            target: "#hourly-feedback",
+            type: "error",
+          });
+
+          console.error(
+            "[ClientOpportunities] Error:",
+            error?.message || message,
+          );
         },
       });
     } catch (error) {
@@ -798,11 +1259,16 @@ const clientOpportunitiesPage = (() => {
     }
   }
 
+  function getOpportunitiesCacheKey(cacheKey) {
+    return isAdmin ? `${cacheKey}_admin` : cacheKey;
+  }
+
   // ----------------------------------------------------------
   // Add hourly monthly total modal
   // ----------------------------------------------------------
 
   function openHourlyModal() {
+    if (isAdmin) {return;}
     AppUtils.openModal(MODAL_ID, {
       size: "md",
       placement: "center",
@@ -939,6 +1405,7 @@ const clientOpportunitiesPage = (() => {
   }
 
   function submitHourlyTotalToServer($modal, value, $submitBtn, controls = {}) {
+    if (isAdmin) {return;}
     AppUtils.submitForm({
       gscriptFunc: "addCurrMthTotalHrly",
       data: value,
@@ -946,7 +1413,10 @@ const clientOpportunitiesPage = (() => {
       loadingText: "Saving",
 
       onSuccess: () => {
-        AppUtils.showDashboardToast("Successfully added total!", "success");
+        AppUtils.showFeedback("Successfully added total!", {
+          target: "#hourly-feedback",
+          type: "success",
+        });
 
         AppUtils.closeModal(MODAL_ID);
 
@@ -955,16 +1425,64 @@ const clientOpportunitiesPage = (() => {
       },
 
       onError: (error) => {
-        console.error("addCurrMthTotalHrly failed:", error);
-
         controls.release?.();
 
-        AppUtils.showDashboardToast(
-          error?.message || "Failed to save current month total.",
-          "error",
+        const message = "Failed to save current month total.";
+
+        AppUtils.showFeedback(message, {
+          target: "#hourly-feedback",
+          type: "error",
+        });
+
+        console.error(
+          "[ClientOpportunities] Error:",
+          error?.message || message,
         );
       },
     });
+  }
+
+  function renderMobileStack(containerId, data, renderCard, emptyMessage) {
+    const $container = $(containerId);
+
+    if (!$container.length) {
+      return;
+    }
+
+    if (!Array.isArray(data) || !data.length) {
+      $container.html(`
+      <div class="admin-client-empty">
+        <i class="fa fa-folder-open"></i>
+        <strong>${AppUtils.escapeHtml(emptyMessage || "No records found.")}</strong>
+        <span>There are currently no records available.</span>
+      </div>
+    `);
+
+      return;
+    }
+
+    $container.html(data.map(renderCard).join(""));
+  }
+
+  function mobileCardField(label, value) {
+    return `
+    <div>
+      <span>${AppUtils.escapeHtml(label)}</span>
+      <strong>${AppUtils.escapeHtml(String(value ?? "—"))}</strong>
+    </div>
+  `;
+  }
+
+  function showOpportunitiesTableLoaders(tableId, mobileId) {
+    DataTableModule.showLoaderDelayed(tableId, {
+      delay: 3000,
+      message: "",
+      mobileContainerId: mobileId,
+    });
+  }
+
+  function hideOpportunitiesTableLoaders(tableId, mobileId) {
+    DataTableModule.clearLoaderDelay(tableId, mobileId);
   }
 
   return {

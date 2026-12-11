@@ -672,22 +672,34 @@ const ChartModule = (() => {
           },
 
           tooltip: {
+            enabled: true,
+
             mode: "index",
             axis: "x",
             intersect: false,
 
-            backgroundColor: "rgba(255, 255, 255, 0.9)",
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
 
             titleColor: "#111827",
             bodyColor: "#374151",
 
-            borderColor: "#d1d5db",
-            borderWidth: 0,
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               label: (context) => {
@@ -847,18 +859,28 @@ const ChartModule = (() => {
             axis: "x",
             intersect: false,
 
-            backgroundColor: "rgba(255, 255, 255, 0.9)",
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
 
             titleColor: "#111827",
             bodyColor: "#374151",
 
-            borderColor: "#d1d5db",
-            borderWidth: 0,
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               title: (tooltipItems) => {
@@ -1040,6 +1062,7 @@ const ChartModule = (() => {
           },
 
           tooltip: {
+            enabled: true,
             mode: "index",
             axis: "x",
             intersect: false,
@@ -1052,10 +1075,20 @@ const ChartModule = (() => {
             borderColor: "#e5e7eb",
             borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               label: function (context) {
@@ -1231,6 +1264,7 @@ const ChartModule = (() => {
           },
 
           tooltip: {
+            enabled: true,
             mode: "index",
             axis: "x",
             intersect: false,
@@ -1243,10 +1277,20 @@ const ChartModule = (() => {
             borderColor: "#e5e7eb",
             borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               label: function (context) {
@@ -1369,6 +1413,29 @@ const ChartModule = (() => {
             mode: "index",
             axis: "y",
             intersect: false,
+
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
+
+            titleColor: "#111827",
+            bodyColor: "#374151",
+
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
+
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
+
+            displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               label(context) {
@@ -1586,20 +1653,28 @@ const ChartModule = (() => {
             axis: "x",
             intersect: false,
 
-            backgroundColor: "rgba(255, 255, 255, 0.9)",
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
 
             titleColor: "#111827",
             bodyColor: "#374151",
 
-            borderColor: "#d1d5db",
-            borderWidth: 0,
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
 
-            padding: 12,
-            cornerRadius: 8,
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
 
             displayColors: true,
-
-            boxPadding: 6,
+            boxPadding: 3,
 
             callbacks: {
               label: function (context) {
@@ -1877,6 +1952,8 @@ const ChartModule = (() => {
 
     if (typeof onComplete === "function") {
       onComplete();
+    } else {
+      hideChartLoading(type);
     }
   }
 
@@ -1943,6 +2020,33 @@ const ChartModule = (() => {
           },
 
           tooltip: {
+            enabled: true,
+            mode: "index",
+            axis: "x",
+            intersect: false,
+
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
+
+            titleColor: "#111827",
+            bodyColor: "#374151",
+
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
+
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
+
+            displayColors: true,
+            boxPadding: 3,
             callbacks: {
               label(context) {
                 const value = Number(context.parsed.y) || 0;
@@ -2050,6 +2154,8 @@ const ChartModule = (() => {
 
     if (typeof onComplete === "function") {
       onComplete();
+    } else {
+      hideChartLoading(type);
     }
   }
 
@@ -2109,6 +2215,8 @@ const ChartModule = (() => {
 
     if (typeof onComplete === "function") {
       onComplete();
+    } else {
+      hideChartLoading(type);
     }
   }
 
@@ -3085,12 +3193,27 @@ const ChartModule = (() => {
             intersect: false,
 
             backgroundColor: "rgba(255, 255, 255, 0.95)",
+
             titleColor: "#111827",
             bodyColor: "#374151",
+
             borderColor: "#e5e7eb",
             borderWidth: 1,
-            padding: 12,
-            cornerRadius: 8,
+
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
+
+            displayColors: true,
+            boxPadding: 3,
 
             callbacks: {
               label(context) {
@@ -3707,6 +3830,29 @@ const ChartModule = (() => {
             axis: "x",
             intersect: false,
 
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
+
+            titleColor: "#111827",
+            bodyColor: "#374151",
+
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
+
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
+
+            displayColors: true,
+            boxPadding: 3,
+
             callbacks: {
               label(context) {
                 const value = Number(context.parsed.y) || 0;
@@ -4011,6 +4157,29 @@ const ChartModule = (() => {
             mode: "index",
             axis: "x",
             intersect: false,
+
+            backgroundColor: "rgba(255, 255, 255, 0.95)",
+
+            titleColor: "#111827",
+            bodyColor: "#374151",
+
+            borderColor: "#e5e7eb",
+            borderWidth: 1,
+
+            padding: 8,
+            cornerRadius: 6,
+
+            titleFont: {
+              size: 11,
+              weight: "600",
+            },
+
+            bodyFont: {
+              size: 11,
+            },
+
+            displayColors: true,
+            boxPadding: 3,
             callbacks: {
               label: (context) => {
                 const value = Number(context.parsed.y) || 0;

@@ -140,7 +140,7 @@ const clientDirectoryPage = (() => {
             <div class="small text-muted">Client Name</div>
             <div
               id="reviewClientName"
-              class="font-weight-bold"
+              class="fw-bold"
             ></div>
           </div>
         </div>
@@ -366,7 +366,7 @@ const clientDirectoryPage = (() => {
               <div class="small text-muted">Client Name</div>
               <div
                 id="reviewExternalClientName"
-                class="font-weight-bold"
+                class="fw-bold"
               ></div>
             </div>
 
@@ -374,7 +374,7 @@ const clientDirectoryPage = (() => {
               <div class="small text-muted mb-1">Projects</div>
               <div
                 id="reviewExternalProjects"
-                class="font-weight-bold"
+                class="fw-bold"
                 style="white-space:pre-wrap; overflow-wrap:anywhere;"
               ></div>
             </div>

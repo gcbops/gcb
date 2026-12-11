@@ -111,14 +111,19 @@ const manageUsersPage = (() => {
       tbody.insertAdjacentHTML("beforeend", renderDisplayRow(user));
     });
 
-    DataTableModule.init("Manage Users", TABLE_ID, false, {
-      paging: false,
-      scrollY: "420px",
-      layout: {
-        topStart: null,
-        topEnd: null,
-        bottomStart: ["info"],
-        bottomEnd: ["search"],
+    DataTableModule.init({
+      title: "Manage Users",
+      tableId: TABLE_ID,
+      debug: false,
+      options: {
+        paging: false,
+        scrollY: "420px",
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info"],
+          bottomEnd: ["search"],
+        },
       },
     });
   }
@@ -368,7 +373,7 @@ const manageUsersPage = (() => {
 
     function renderUserReview($modal, updated) {
       const currentCapabilities = user.capabilities || [];
-      const updatedCapabilities = updated.capabilities;
+      const updatedCapabilities = updated.capabilities || [];
 
       const escape = (value) => escapeHtml(String(value ?? ""));
 
@@ -388,73 +393,90 @@ const manageUsersPage = (() => {
         return items
           .map(
             (capability) =>
-              `<span class="badge bg-light text-dark border me-1 mb-1">${escape(capability)}</span>`,
+              `<span class="modal-table-gcb-review-chip me-1 mb-1">${escape(capability)}</span>`,
           )
           .join("");
       };
 
+      const normalizeList = (items) => [...items].map(String).sort().join("|");
+
+      const currentStatus = isEnabled ? "Enabled" : "Disabled";
+      const updatedStatus = updated.enabled ? "Enabled" : "Disabled";
+
       const rows = [
         {
           label: "Account status",
-          current: isEnabled ? "Enabled" : "Disabled",
-          updated: updated.enabled ? "Enabled" : "Disabled",
+          current: renderValue(currentStatus),
+          updated: renderValue(updatedStatus),
+          changed: currentStatus !== updatedStatus,
         },
         {
           label: "Role",
-          current: user.role,
-          updated: updated.role,
+          current: renderValue(user.role),
+          updated: renderValue(updated.role),
+          changed: String(user.role ?? "") !== String(updated.role ?? ""),
         },
         {
           label: "Capabilities",
           current: renderCapabilities(currentCapabilities),
           updated: renderCapabilities(updatedCapabilities),
-          html: true,
+          changed:
+            normalizeList(currentCapabilities) !==
+            normalizeList(updatedCapabilities),
         },
         {
           label: "Notes",
           current: renderValue(user.notes),
           updated: renderValue(updated.notes),
-          html: true,
+          changed:
+            String(user.notes ?? "").trim() !==
+            String(updated.notes ?? "").trim(),
         },
       ];
 
-      $modal.find("#manage-user-review-content").html(`
-      <div class="mb-3">
-        <div class="small text-muted">User</div>
-        <strong>${escape(user.email)}</strong>
+      const changedCount = rows.filter((row) => row.changed).length;
+
+      $modal.find("#manage-user-review-content").addClass("modal-table-gcb-review").html(`
+      <div class="modal-table-gcb-review-user">
+        <div class="modal-table-gcb-review-avatar"><i class="fa fa-user"></i></div>
+        <div>
+          <div class="modal-table-gcb-review-label">User</div>
+          <strong class="modal-table-gcb-review-email">${escape(user.email)}</strong>
+        </div>
       </div>
 
-      <div class="table-responsive">
-        <table class="table table-sm table-bordered align-middle mb-0">
-          <thead>
-            <tr>
-              <th>Setting</th>
-              <th>Current</th>
-              <th>Updated</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            ${rows
-              .map((row) => {
-                const current = row.html
-                  ? row.current
-                  : renderValue(row.current);
-
-                const next = row.html ? row.updated : renderValue(row.updated);
-
-                return `
-                  <tr>
-                    <th scope="row">${escape(row.label)}</th>
-                    <td>${current}</td>
-                    <td>${next}</td>
-                  </tr>
-                `;
-              })
-              .join("")}
-          </tbody>
-        </table>
+      <div class="modal-table-gcb-review-head">
+        <span>Setting</span>
+        <span>Current</span>
+        <span></span>
+        <span>Updated</span>
       </div>
+
+      <div class="modal-table-gcb-review-list">
+        ${rows
+          .map(
+            (row) => `
+              <div class="modal-table-gcb-review-row ${row.changed ? "is-changed" : ""}">
+                <div class="modal-table-gcb-review-setting">
+                  ${escape(row.label)}
+                  ${row.changed ? '<span class="modal-table-gcb-review-tag">Changed</span>' : ""}
+                </div>
+                <div class="modal-table-gcb-review-value is-old">${row.current}</div>
+                <div class="modal-table-gcb-review-arrow">
+                  <i class="fa fa-arrow-right"></i>
+                </div>
+                <div class="modal-table-gcb-review-value is-new">${row.updated}</div>
+              </div>
+            `,
+          )
+          .join("")}
+      </div>
+
+      ${
+        changedCount === 0
+          ? '<div class="small text-muted">No changes detected.</div>'
+          : ""
+      }
     `);
     }
 

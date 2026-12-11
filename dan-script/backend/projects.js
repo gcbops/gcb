@@ -1,30 +1,103 @@
-function getProjects(sessionId, signature) {
+function getProjects(sessionId, signature, request = {}) {
   const session = requireCapability(sessionId, signature, "clients.view");
 
   const sheet = getManagerSheetSafeForSession_(session, "Projects");
 
   if (!sheet) {
-    return [];
+    return {
+      draw: Number(request.draw) || 0,
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      data: [],
+    };
   }
 
   const lastRow = sheet.getLastRow();
 
-  if (lastRow < 2) {
-    return [];
+  const values =
+    lastRow >= 2
+      ? sheet
+          .getRange(2, 1, lastRow - 1, 6)
+          .getValues()
+          .filter((row) => row[0])
+      : [];
+
+  const rows = values.map((row) => [
+    String(row[0] ?? ""),
+    Number(row[1]) || 0,
+    String(row[2] ?? ""),
+    String(row[3] ?? ""),
+    String(row[4] ?? ""),
+    row[5] ? formatDateSafe(row[5], "MM/dd/yyyy") : "",
+  ]);
+
+  const recordsTotal = rows.length;
+
+  // Search
+  const searchValue = String(request.search?.value || "")
+    .trim()
+    .toLowerCase();
+
+  let filteredRows = rows;
+
+  if (searchValue) {
+    filteredRows = rows.filter((row) =>
+      row.some((value) =>
+        String(value ?? "")
+          .toLowerCase()
+          .includes(searchValue),
+      ),
+    );
   }
 
-  const data = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  const recordsFiltered = filteredRows.length;
 
-  return data
-    .filter((row) => row[0])
-    .map((row) => [
-      row[0],
-      row[1],
-      row[2],
-      row[3],
-      row[4],
-      row[5] ? formatDateSafe(row[5], "MM/dd/yyyy") : "",
-    ]);
+  // Visible DataTable column -> project data field.
+  const orderFields = [
+    null, // #
+    0, // Project
+    4, // Client
+    1, // Hours
+    2, // Active This Year
+    3, // Active This Month
+    5, // Started Date
+  ];
+
+  const orderColumn = Number(request.order?.[0]?.column ?? 1);
+
+  const direction =
+    String(request.order?.[0]?.dir || "asc").toLowerCase() === "desc" ? -1 : 1;
+
+  const sortIndex = orderFields[orderColumn];
+
+  if (sortIndex !== null && sortIndex !== undefined) {
+    filteredRows.sort((a, b) => {
+      const valueA = a[sortIndex];
+      const valueB = b[sortIndex];
+
+      if (typeof valueA === "number" && typeof valueB === "number") {
+        return (valueA - valueB) * direction;
+      }
+
+      return (
+        String(valueA ?? "").localeCompare(String(valueB ?? "")) * direction
+      );
+    });
+  }
+
+  // Pagination
+  const draw = Number(request.draw) || 0;
+  const start = Math.max(0, Number(request.start) || 0);
+  const length = Math.max(1, Number(request.length) || 10);
+
+  const data = filteredRows.slice(start, start + length);
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
+  };
 }
 
 function getProjectRankings(sessionId, signature) {
@@ -76,15 +149,17 @@ function getProjectRankings(sessionId, signature) {
 
       hours: Number(row[1]) || 0,
 
-      activeYear:
+      activeYear: ["yes", "true"].includes(
         String(row[2] || "")
           .trim()
-          .toLowerCase() === "yes",
+          .toLowerCase(),
+      ),
 
-      activeMonth:
+      activeMonth: ["yes", "true"].includes(
         String(row[3] || "")
           .trim()
-          .toLowerCase() === "yes",
+          .toLowerCase(),
+      ),
 
       client: String(row[4] || "").trim(),
 
@@ -474,7 +549,6 @@ function getAdminProjectRankings(sessionId, signature) {
   const errors = [];
 
   const currentYear = new Date().getFullYear();
-  const currentMonth = new Date().getMonth() + 1;
 
   managers.forEach((manager) => {
     try {
@@ -505,14 +579,17 @@ function getAdminProjectRankings(sessionId, signature) {
         projects.push({
           name,
           hours: Number(row[1]) || 0,
-          activeYear:
+          activeYear: ["yes", "true"].includes(
             String(row[2] || "")
               .trim()
-              .toLowerCase() === "yes",
-          activeMonth:
+              .toLowerCase(),
+          ),
+
+          activeMonth: ["yes", "true"].includes(
             String(row[3] || "")
               .trim()
-              .toLowerCase() === "yes",
+              .toLowerCase(),
+          ),
           client: String(row[4] || "").trim(),
           startedDate,
           managerId: manager.managerId,
@@ -614,5 +691,253 @@ function getAdminProjectRankings(sessionId, signature) {
     successfulManagerCount: managers.length - errors.length,
     errors,
     generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminProjectDirectoryData(sessionId, signature, request = {}) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const managerRows = [];
+  const errors = [];
+
+  const summary = {
+    totalManagers: managers.length,
+    totalProjects: 0,
+    activeYear: 0,
+    activeMonth: 0,
+    newProjectsYear: 0,
+    totalHours: 0,
+    successfulManagerCount: 0,
+  };
+
+  managers.forEach((manager) => {
+    const managerId = manager.managerId;
+    const managerName = manager.managerName || "";
+
+    try {
+      if (!manager.spreadsheetId) {
+        throw new Error("Operational spreadsheet ID is missing.");
+      }
+
+      const spreadsheet = SpreadsheetApp.openById(manager.spreadsheetId);
+
+      const sheet = spreadsheet.getSheetByName("Projects");
+
+      if (!sheet) {
+        throw new Error("Projects sheet not found.");
+      }
+
+      const spreadsheetTimeZone = spreadsheet.getSpreadsheetTimeZone();
+
+      const currentYear = Utilities.formatDate(
+        new Date(),
+        spreadsheetTimeZone,
+        "yyyy",
+      );
+
+      const lastRow = sheet.getLastRow();
+
+      let projects = [];
+
+      if (lastRow >= 2) {
+        const data = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+
+        projects = data.filter((row) => row[0]);
+      }
+
+      const managerSummary = {
+        managerId,
+        managerName,
+        totalProjects: projects.length,
+        activeYear: 0,
+        activeMonth: 0,
+        newProjectsYear: 0,
+        totalHours: 0,
+      };
+
+      projects.forEach((project) => {
+        managerSummary.totalHours += Number(project[1]) || 0;
+
+        const activeYear = String(project[2] ?? "")
+          .trim()
+          .toLowerCase();
+
+        const activeMonth = String(project[3] ?? "")
+          .trim()
+          .toLowerCase();
+
+        if (activeYear === "yes" || activeYear === "true") {
+          managerSummary.activeYear++;
+        }
+
+        if (activeMonth === "yes" || activeMonth === "true") {
+          managerSummary.activeMonth++;
+        }
+
+        const startedDate = project[5];
+
+        if (
+          startedDate instanceof Date &&
+          !isNaN(startedDate.getTime()) &&
+          Utilities.formatDate(startedDate, spreadsheetTimeZone, "yyyy") ===
+            currentYear
+        ) {
+          managerSummary.newProjectsYear++;
+        }
+      });
+
+      summary.totalProjects += managerSummary.totalProjects;
+      summary.activeYear += managerSummary.activeYear;
+      summary.activeMonth += managerSummary.activeMonth;
+      summary.newProjectsYear += managerSummary.newProjectsYear;
+      summary.totalHours += managerSummary.totalHours;
+      summary.successfulManagerCount++;
+
+      managerRows.push(managerSummary);
+    } catch (error) {
+      errors.push({
+        managerId,
+        managerName,
+        message: error.message || String(error),
+      });
+
+      // Keep the manager visible even when their spreadsheet
+      // cannot be accessed.
+      managerRows.push({
+        managerId,
+        managerName,
+        totalProjects: 0,
+        activeYear: 0,
+        activeMonth: 0,
+        newProjectsYear: 0,
+        totalHours: 0,
+      });
+    }
+  });
+
+  // DataTables request parameters.
+  const draw = Number(request.draw) || 0;
+  const start = Math.max(0, Number(request.start) || 0);
+  const length = Math.max(1, Number(request.length) || 10);
+
+  const searchValue = String(request.search?.value || "")
+    .trim()
+    .toLowerCase();
+
+  // Filter manager rows.
+  let filteredRows = managerRows;
+
+  if (searchValue) {
+    filteredRows = managerRows.filter((manager) => {
+      return (
+        String(manager.managerName).toLowerCase().includes(searchValue) ||
+        String(manager.managerId).toLowerCase().includes(searchValue)
+      );
+    });
+  }
+
+  const recordsTotal = managerRows.length;
+  const recordsFiltered = filteredRows.length;
+
+  // Column ordering.
+  const orderColumn = Number(request.order?.[0]?.column ?? 0);
+
+  const orderDirection =
+    String(request.order?.[0]?.dir || "asc").toLowerCase() === "desc" ? -1 : 1;
+
+  const orderFields = [
+    "managerName",
+    "totalProjects",
+    "activeYear",
+    "activeMonth",
+    "totalHours",
+  ];
+
+  const orderField = orderFields[orderColumn] || "managerName";
+
+  filteredRows.sort((a, b) => {
+    const valueA = a[orderField];
+    const valueB = b[orderField];
+
+    if (typeof valueA === "number" && typeof valueB === "number") {
+      return (valueA - valueB) * orderDirection;
+    }
+
+    return (
+      String(valueA || "").localeCompare(String(valueB || "")) * orderDirection
+    );
+  });
+
+  const paginatedRows = filteredRows.slice(start, start + length);
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data: paginatedRows,
+    summary,
+    errors,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function getAdminManagerProjectDetails(sessionId, signature, managerId) {
+  requireAdminSession_(sessionId, signature);
+
+  if (!managerId) {
+    throw new Error("Manager ID is required.");
+  }
+
+  const managers = getAdminDashboardManagers_();
+
+  const manager = managers.find(
+    (item) => String(item.managerId) === String(managerId),
+  );
+
+  if (!manager) {
+    throw new Error("Manager not found or is not enabled.");
+  }
+
+  if (!manager.spreadsheetId) {
+    throw new Error("Operational spreadsheet ID is missing.");
+  }
+
+  const spreadsheet = SpreadsheetApp.openById(manager.spreadsheetId);
+
+  const sheet = spreadsheet.getSheetByName("Projects");
+
+  if (!sheet) {
+    throw new Error("Projects sheet not found.");
+  }
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow < 2) {
+    return {
+      managerId: manager.managerId,
+      managerName: manager.managerName,
+      projects: [],
+    };
+  }
+
+  const data = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+
+  const projects = data
+    .filter((row) => row[0])
+    .map((row) => [
+      row[0],
+      row[1],
+      row[2],
+      row[3],
+      row[4],
+      row[5] ? formatDateSafe(row[5], "MM/dd/yyyy") : "",
+    ]);
+
+  return {
+    managerId: manager.managerId,
+    managerName: manager.managerName,
+    projects,
   };
 }

@@ -470,14 +470,8 @@ function getClientRecordsData(sessionId, signature, clientName) {
   };
 }
 
-function updateClientRecordStatusInternal_(sessionId, signature, payload) {
-  const { spreadsheet } = getManagerWorkspaceForCapability_(
-    sessionId,
-    signature,
-    "clients.update_status",
-  );
-
-  if (!payload || typeof payload !== "object") {
+function updateClientRecordStatusInternal_(spreadsheet, payload) {
+  if (!spreadsheet || !payload || typeof payload !== "object") {
     throw new Error("Invalid status update payload.");
   }
 
@@ -488,105 +482,117 @@ function updateClientRecordStatusInternal_(sessionId, signature, payload) {
     .trim()
     .toUpperCase();
 
-  const allowedStatuses = ["INVOICED", "PAID", "UNPAID"];
+  const allowedStatuses = [
+    "INVOICED",
+    "PAID",
+    "UNPAID",
+    "OUTSTANDING",
+    "DISPUTED",
+    "UNTRACKED",
+  ];
 
-  if (!clientName) {
-    throw new Error("Client name is required.");
+  if (!allowedStatuses.includes(newStatus)) {
+    throw new Error("Invalid payment status.");
   }
 
   if (!Number.isInteger(rowIndex) || rowIndex < 3 || statusColumnIndex !== 9) {
     throw new Error("Invalid record coordinates.");
   }
 
-  if (!allowedStatuses.includes(newStatus)) {
-    throw new Error(`Unsupported status: ${newStatus}`);
+  const sheet = spreadsheet.getSheetByName(clientName);
+
+  if (!sheet) {
+    throw new Error("The client sheet could not be found.");
   }
 
-  const lock = LockService.getScriptLock();
+  if (
+    sheet.getSheetId() !== Number(payload.sheetId) ||
+    sheet.getParent().getId() !== spreadsheet.getId() ||
+    String(payload.spreadsheetId || "") !== spreadsheet.getId()
+  ) {
+    throw new Error("The source sheet changed. Reload the client records.");
+  }
 
-  lock.waitLock(10000);
+  if (rowIndex > sheet.getLastRow()) {
+    throw new Error("The record row no longer exists. Reload the records.");
+  }
 
-  try {
-    const sheet = spreadsheet.getSheetByName(clientName);
+  // Read E:I again while the caller holds the script lock.
+  const current = sheet.getRange(rowIndex, 5, 1, 5).getValues()[0];
 
-    if (!sheet) {
-      throw new Error("The client sheet could not be found.");
-    }
+  const [type, task, hours, date, currentStatus] = current;
 
-    if (
-      sheet.getSheetId() !== Number(payload.sheetId) ||
-      sheet.getParent().getId() !== String(payload.spreadsheetId || "")
-    ) {
-      throw new Error("The source sheet changed. Reload the client records.");
-    }
+  const normalize = (value) => String(value ?? "").trim();
 
-    if (rowIndex > sheet.getLastRow()) {
-      throw new Error("The record row no longer exists. Reload the records.");
-    }
+  const expectedDate = payload.expectedDate;
 
-    // Read E:I again while holding the script lock.
-    const current = sheet.getRange(rowIndex, 5, 1, 5).getValues()[0];
+  const datesMatch =
+    date instanceof Date
+      ? Number.isFinite(Number(expectedDate)) &&
+        date.getTime() === Number(expectedDate)
+      : normalize(date) === normalize(expectedDate);
 
-    const [type, task, hours, date, currentStatus] = current;
+  // Verify that the row still contains the original record.
+  if (
+    normalize(type) !== normalize(payload.expectedType) ||
+    normalize(task) !== normalize(payload.expectedTask) ||
+    normalize(hours) !== normalize(payload.expectedHours) ||
+    !datesMatch
+  ) {
+    throw new Error("The record has changed or moved. Reload before updating.");
+  }
 
-    const normalize = (value) => String(value ?? "").trim();
+  const currentStatusNormalized = normalizePaymentStatus_(currentStatus);
+  const newStatusNormalized = normalizePaymentStatus_(newStatus);
 
-    const currentDate =
-      date instanceof Date ? date.toISOString() : normalize(date);
+  // A prior attempt may have succeeded even if its response was lost.
+  const isUntracking = newStatus === "UNTRACKED";
 
-    // Verify that the row still contains the original record.
-    if (
-      normalize(type) !== normalize(payload.expectedType) ||
-      normalize(task) !== normalize(payload.expectedTask) ||
-      normalize(hours) !== normalize(payload.expectedHours) ||
-      currentDate !== normalize(payload.expectedDate)
-    ) {
-      throw new Error(
-        "The record has changed or moved. Reload before updating.",
-      );
-    }
-
-    const currentStatusNormalized = normalize(currentStatus).toUpperCase();
-
-    const newStatusNormalized = newStatus;
-
-    // A prior attempt may have succeeded even if its response was lost.
-    // If the intended status is already present, treat it as success.
-    if (currentStatusNormalized === newStatusNormalized) {
-      return {
-        success: true,
-        unchanged: true,
-        rowIndex,
-        status: newStatus,
-      };
-    }
-
-    if (
-      currentStatusNormalized !==
-      normalize(payload.originalStatus).toUpperCase()
-    ) {
-      throw new Error(
-        "STATUS_CONFLICT: Another update changed this status. Reload the record.",
-      );
-    }
-
-    // Write only the status cell.
-    sheet.getRange(rowIndex, 9).setValue(newStatus);
-
-    SpreadsheetApp.flush();
-
+  // A previous attempt may have succeeded even if its response was lost.
+  if (
+    (isUntracking && !String(currentStatus ?? "").trim()) ||
+    (!isUntracking && currentStatusNormalized === newStatusNormalized)
+  ) {
     return {
       success: true,
-      unchanged: false,
-      clientName,
+      unchanged: true,
       rowIndex,
-      statusColumnIndex: 9,
-      cellA1: `I${rowIndex}`,
       status: newStatus,
     };
-  } finally {
-    lock.releaseLock();
   }
+
+  if (
+    currentStatusNormalized !== normalizePaymentStatus_(payload.originalStatus)
+  ) {
+    throw new Error(
+      "STATUS_CONFLICT: Another update changed this status. Reload the record.",
+    );
+  }
+
+  // Write only the status cell.
+  const statusCell = sheet.getRange(rowIndex, statusColumnIndex);
+
+  if (isUntracking) {
+    // Remove the existing status and return the record to Untracked.
+    statusCell.clearContent();
+  } else {
+    // Resolve the exact label configured in this sheet's dropdown.
+    const statusLabel = resolvePaymentStatusLabel_(statusCell, newStatus);
+
+    statusCell.setValue(statusLabel);
+  }
+
+  SpreadsheetApp.flush();
+
+  return {
+    success: true,
+    unchanged: false,
+    clientName,
+    rowIndex,
+    statusColumnIndex: 9,
+    cellA1: `I${rowIndex}`,
+    status: newStatus,
+  };
 }
 
 function updateClientRecordStatuses(sessionId, signature, payload) {
@@ -1049,58 +1055,25 @@ function logClientSheetCreation_(
   }
 }
 
-// function getClientDirectoryData(sessionId, signature) {
-//   const session = requireCapability(sessionId, signature, "clients.view");
+function parseClientActivityDate_(value) {
+  if (value instanceof Date) {
+    return value.getTime();
+  }
 
-//   const workspace = getManagerWorkspaceForSession_(session);
-//   const managerSpreadsheet = workspace.spreadsheet;
+  const text = String(value || "").trim();
+  const match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
 
-//   const analyticsSheet = managerSpreadsheet.getSheetByName("Client Analytics");
+  if (match) {
+    const [, month, day, year] = match;
 
-//   if (!analyticsSheet) {
-//     return [];
-//   }
+    return new Date(Number(year), Number(month) - 1, Number(day)).getTime();
+  }
 
-//   const lastRow = analyticsSheet.getLastRow();
+  const timestamp = Date.parse(text);
 
-//   if (lastRow < 2) {
-//     return [];
-//   }
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
 
-//   const analytics = analyticsSheet
-//     .getRange(2, 1, lastRow - 1, 8)
-//     .getValues()
-//     .filter((row) => row[0] !== "" && row[0] !== null);
-
-//   const externalClientMap = String(
-//     workspace.externalSheetsFolderId || "",
-//   ).trim()
-//     ? getExternalClientMap(managerSpreadsheet)
-//     : new Map();
-
-//   return analytics.map((row) => {
-//     const name = String(row[0] || "").trim();
-
-//     const clientSheet = managerSpreadsheet.getSheetByName(name);
-
-//     const role = clientSheet
-//       ? String(clientSheet.getRange("N17").getValue() || "").trim()
-//       : "";
-
-//     return {
-//       name,
-//       role,
-//       paid: Number(row[1]) || 0,
-//       owed: Number(row[2]) || 0,
-//       netPaid: Number(row[3]) || 0,
-//       collectionRate: Number(row[4]) || 0,
-//       hours: Number(row[5]) || 0,
-//       projects: Number(row[6]) || 0,
-//       debtExposure: Number(row[7]) || 0,
-//       externalUrl: externalClientMap.get(normalizeText(name)) || "",
-//     };
-//   });
-// }
 function getClientDirectoryData(sessionId, signature, request = {}) {
   const session = requireCapability(sessionId, signature, "clients.view");
 
@@ -1459,73 +1432,6 @@ function getClientRankings(sessionId, signature) {
   };
 }
 
-function getLegacyClients(sessionId, signature) {
-  const { spreadsheet } = getManagerWorkspaceForCapability_(
-    sessionId,
-    signature,
-    "clients.view",
-  );
-
-  try {
-    const sheet = spreadsheet.getSheetByName("Legacy Clients");
-
-    if (!sheet) {
-      throw new Error('Sheet "Legacy Clients" not found.');
-    }
-
-    const lastRow = sheet.getLastRow();
-
-    if (lastRow < 2) {
-      return {
-        clients: [],
-        total: 0,
-        fixed: 0,
-        hourly: 0,
-        manual: 0,
-      };
-    }
-
-    const values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
-
-    const clients = values
-      .filter((row) => isNonEmptyString(row[0]))
-      .map((row) => ({
-        name: String(row[0]).trim(),
-        type: String(row[1] || "").trim(),
-      }));
-
-    const fixed = clients.filter(
-      (client) => client.type.toLowerCase() === "fixed",
-    ).length;
-
-    const hourly = clients.filter(
-      (client) => client.type.toLowerCase() === "hourly",
-    ).length;
-
-    const manual = clients.filter(
-      (client) => client.type.toLowerCase() === "manual",
-    ).length;
-
-    return {
-      clients,
-      total: clients.length,
-      fixed,
-      hourly,
-      manual,
-    };
-  } catch (err) {
-    logResponse(`⚠️ getLegacyClients error: ${err.message}`);
-
-    return {
-      clients: [],
-      total: 0,
-      fixed: 0,
-      hourly: 0,
-      manual: 0,
-    };
-  }
-}
-
 function getClientDetails(sessionId, signature, clientName) {
   const { spreadsheet } = getManagerWorkspaceForCapability_(
     sessionId,
@@ -1599,7 +1505,6 @@ function getClientDetails(sessionId, signature, clientName) {
     yearlyBilling: getClientYearlyBilling(sheet),
 
     projects: getClientProjects(sheet, timezone),
-    activity: getClientActivity(sheet, timezone),
   };
 }
 
@@ -1753,13 +1658,13 @@ function updateClientInformation(
   };
 }
 
-function getDailyActivityData(sessionId, signature) {
+function getDailyActivityData(sessionId, signature, forceRefresh = false) {
   const session = requireCapability(sessionId, signature, "hours.view");
 
   const workspace = getManagerWorkspaceForSession_(session);
   const managerSS = workspace.spreadsheet;
 
-  refreshDailyActivityMetricsIfNeeded_(workspace);
+  refreshDailyActivityMetricsIfNeeded_(workspace, forceRefresh);
 
   const sheet = managerSS.getSheetByName("Client Tracker - Today");
 
@@ -1769,20 +1674,19 @@ function getDailyActivityData(sessionId, signature) {
 
   if (lastRow < 2) return [];
 
-  // B:I = Client, Task, Status, Asana, Member, Work, Charged, Report
   const values = sheet.getRange(2, 2, lastRow - 1, 8).getValues();
 
   return values
     .filter((row) => row.some((value) => value !== "" && value != null))
     .map((row) => [
-      row[0], // Client
-      row[1], // Project / Task Name
-      row[2], // Status
-      row[3], // Asana
-      row[4], // Member
-      row[5], // Work Hour
-      row[6], // Charged Hour
-      row[7], // Report Status
+      row[0],
+      row[1],
+      row[2],
+      row[3],
+      row[4],
+      row[5],
+      row[6],
+      row[7],
     ]);
 }
 
@@ -1904,9 +1808,17 @@ function refreshDailyActivityMetrics_(workspace) {
 
     outputRange.setValues(values);
 
+    // Date column.
     destinationSheet
       .getRange(1, 2, values.length, 1)
       .setNumberFormat("m/d/yyyy");
+
+    // TOTAL column: numeric values, not dates.
+    if (values.length > 1) {
+      destinationSheet
+        .getRange(2, 5, values.length - 1, 1)
+        .setNumberFormat("0.############");
+    }
   }
 
   // Clear only stale rows left over from a previous, larger import.
@@ -1939,35 +1851,33 @@ function normalizeDateValue(value) {
   return Number.isNaN(parsed.getTime()) ? value : parsed;
 }
 
-function refreshDailyActivityMetricsIfNeeded_(workspace) {
+function refreshDailyActivityMetricsIfNeeded_(workspace, forceRefresh = false) {
   const spreadsheetId = workspace.spreadsheet.getId();
   const cache = CacheService.getScriptCache();
   const cacheKey = `daily_activity_metrics_${spreadsheetId}`;
 
-  // Reuse a recent successful refresh.
-  if (cache.get(cacheKey)) {
+  // Skip refresh only when not explicitly forced.
+  if (!forceRefresh && cache.get(cacheKey)) {
     return;
   }
 
   const lock = LockService.getScriptLock();
 
-  // Don't let concurrent requests pile up waiting for the import.
-  if (!lock.tryLock(1000)) {
-    console.warn(
-      "[ActivityToday] Another refresh is in progress; using existing sheet data.",
+  if (!lock.tryLock(10000)) {
+    throw new Error(
+      "[ActivityToday] Unable to acquire refresh lock. Please try again.",
     );
-    return;
   }
 
   try {
-    // Another request may have completed while we waited for the lock.
-    if (cache.get(cacheKey)) {
+    // Another request may have completed while waiting for the lock.
+    if (!forceRefresh && cache.get(cacheKey)) {
       return;
     }
 
     refreshDailyActivityMetrics_(workspace);
 
-    // Cache only after a successful refresh.
+    // Cache only after successful import.
     cache.put(cacheKey, "1", 120);
   } finally {
     lock.releaseLock();
@@ -2106,6 +2016,147 @@ function extractAsanaTaskGid_(taskUrl) {
   return taskGid;
 }
 
+function getClientActivityDataTable_(sheet, timezone, request = {}) {
+  const draw = Math.max(0, Number.parseInt(request.draw, 10) || 0);
+  const start = Math.max(0, Number.parseInt(request.start, 10) || 0);
+
+  // Keep requests bounded, even if the client sends an unexpected length.
+  const requestedLength = Number.parseInt(request.length, 10);
+  const length =
+    requestedLength === -1
+      ? 100
+      : Math.min(100, Math.max(1, requestedLength || 10));
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow < 3) {
+    return {
+      draw,
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      data: [],
+    };
+  }
+
+  const rows = sheet
+    .getRange(3, 5, lastRow - 2, 5)
+    .getValues()
+    .filter((row) => row.some((value) => value !== ""))
+    .map((row, index) => {
+      const dateValue = row[3];
+
+      return {
+        type: String(row[0] || ""),
+        project: String(row[1] || ""),
+        hours: Number(row[2]) || 0,
+        date:
+          dateValue instanceof Date
+            ? formatDateSafe(dateValue, "MM/dd/yyyy", timezone)
+            : String(dateValue || ""),
+        paymentStatus: String(row[4] || ""),
+
+        // Used internally for accurate date sorting.
+        _dateSort: parseClientActivityDate_(dateValue),
+
+        _originalIndex: index,
+      };
+    });
+
+  const recordsTotal = rows.length;
+
+  const searchValue = String(request.search?.value || "")
+    .trim()
+    .toLowerCase();
+
+  const filteredRows = searchValue
+    ? rows.filter((item) =>
+        [
+          item.type,
+          item.project,
+          item.hours,
+          item.date,
+          item.paymentStatus,
+        ].some((value) => String(value).toLowerCase().includes(searchValue)),
+      )
+    : rows.slice();
+
+  const recordsFiltered = filteredRows.length;
+
+  // Only allow sorting by the five known Activity columns.
+  const sortColumns = [
+    "type",
+    "project",
+    "hours",
+    "_dateSort",
+    "paymentStatus",
+  ];
+
+  const order = Array.isArray(request.order) ? request.order[0] : null;
+  const orderIndex = Number.parseInt(order?.column, 10);
+  const sortField = sortColumns[orderIndex];
+  const sortDirection = order?.dir === "desc" ? -1 : 1;
+
+  if (sortField) {
+    filteredRows.sort((a, b) => {
+      const valueA = a[sortField];
+      const valueB = b[sortField];
+
+      let comparison = 0;
+
+      if (typeof valueA === "number" && typeof valueB === "number") {
+        comparison = valueA - valueB;
+      } else {
+        comparison = String(valueA).localeCompare(String(valueB), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      }
+
+      return comparison === 0
+        ? a._originalIndex - b._originalIndex
+        : comparison * sortDirection;
+    });
+  }
+
+  const data = filteredRows
+    .slice(start, start + length)
+    .map(({ _dateSort, _originalIndex, ...item }) => item);
+
+  return {
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
+  };
+}
+
+function getClientActivityData(sessionId, signature, clientName, request) {
+  const { spreadsheet } = getManagerWorkspaceForCapability_(
+    sessionId,
+    signature,
+    "clients.view",
+  );
+
+  if (!isNonEmptyString(clientName)) {
+    throw new Error("Client name cannot be empty.");
+  }
+
+  const name = clientName.trim();
+  const sheet = spreadsheet.getSheetByName(name);
+
+  if (!sheet) {
+    throw new Error(
+      `Client sheet "${name}" was not found in your operational spreadsheet.`,
+    );
+  }
+
+  return getClientActivityDataTable_(
+    sheet,
+    spreadsheet.getSpreadsheetTimeZone(),
+    request,
+  );
+}
+
 // admin
 
 function getAdminActiveClientsPaidOwed(sessionId, signature) {
@@ -2150,6 +2201,8 @@ function getAdminActiveClientsPaidOwed(sessionId, signature) {
 
           return {
             client,
+            managerId: manager.managerId || "",
+            managerName: manager.managerName || "",
             totalOwed,
             currentMonthOwed,
             totalPaid,
@@ -2304,154 +2357,6 @@ function getAdminClientRankings(sessionId, signature) {
     generatedAt: new Date().toISOString(),
   };
 }
-
-// function getAdminClientDirectoryData(sessionId, signature) {
-//   requireAdminSession_(sessionId, signature);
-
-//   const managers = getAdminDashboardManagers_();
-
-//   const summary = {
-//     totalManagers: managers.length,
-//     successfulManagerCount: 0,
-//     failedManagerCount: 0,
-//     totalClients: 0,
-//     totalProjects: 0,
-//     totalHours: 0,
-//     totalPaid: 0,
-//     totalOwed: 0,
-//     collectionRate: 0,
-//     debtExposure: 0,
-//   };
-
-//   const managerResults = [];
-//   const errors = [];
-
-//   const parseMetric = (value) => {
-//     const normalized = String(value ?? "")
-//       .replace(/,/g, "")
-//       .replace(/[^\d.-]/g, "");
-
-//     const number = Number(normalized);
-
-//     return Number.isFinite(number) ? number : 0;
-//   };
-
-//   managers.forEach((manager) => {
-//     const managerResult = {
-//       managerId: manager.managerId,
-//       managerName: manager.managerName,
-//       clientCount: 0,
-//       projectCount: 0,
-//       hours: 0,
-//       paid: 0,
-//       owed: 0,
-//       collectionRate: 0,
-//       debtExposure: 0,
-//       status: "success",
-//       error: "",
-//       clients: [],
-//     };
-
-//     try {
-//       const managerSS = openSpreadsheetById(manager.spreadsheetId);
-//       const analyticsSheet = managerSS.getSheetByName("Client Analytics");
-
-//       if (!analyticsSheet) {
-//         throw new Error('Missing "Client Analytics" sheet.');
-//       }
-
-//       const lastRow = analyticsSheet.getLastRow();
-
-//       if (lastRow >= 2) {
-//         const analytics = analyticsSheet
-//           .getRange(2, 1, lastRow - 1, 8)
-//           .getValues()
-//           .filter((row) => row[0] !== "" && row[0] !== null);
-
-//         managerResult.clients = analytics.map((row) => {
-//           const name = String(row[0] || "").trim();
-
-//           const clientSheet = managerSS.getSheetByName(name);
-
-//           const role = clientSheet
-//             ? String(clientSheet.getRange("N17").getValue() || "").trim()
-//             : "";
-
-//           const client = {
-//             name,
-//             role,
-//             paid: parseMetric(row[1]),
-//             owed: parseMetric(row[2]),
-//             netPaid: parseMetric(row[3]),
-//             collectionRate: parseMetric(row[4]),
-//             hours: parseMetric(row[5]),
-//             projects: parseMetric(row[6]),
-//             debtExposure: parseMetric(row[7]),
-//           };
-
-//           managerResult.clientCount++;
-//           managerResult.projectCount += client.projects;
-//           managerResult.hours += client.hours;
-//           managerResult.paid += client.paid;
-//           managerResult.owed += client.owed;
-
-//           return client;
-//         });
-//       }
-
-//       if (managerResult.hours > 0) {
-//         managerResult.collectionRate =
-//           (managerResult.paid / managerResult.hours) * 100;
-
-//         managerResult.debtExposure =
-//           (managerResult.owed / managerResult.hours) * 100;
-//       }
-
-//       summary.totalClients += managerResult.clientCount;
-//       summary.totalProjects += managerResult.projectCount;
-//       summary.totalHours += managerResult.hours;
-//       summary.totalPaid += managerResult.paid;
-//       summary.totalOwed += managerResult.owed;
-
-//       summary.successfulManagerCount++;
-//     } catch (error) {
-//       managerResult.status = "failed";
-//       managerResult.error = error.message || String(error);
-
-//       errors.push({
-//         managerId: manager.managerId,
-//         managerName: manager.managerName,
-//         error: managerResult.error,
-//       });
-
-//       console.error(
-//         `[Admin Client Directory] Failed to read ${manager.managerId}:`,
-//         error,
-//       );
-//     }
-
-//     managerResults.push(managerResult);
-//   });
-
-//   summary.failedManagerCount = errors.length;
-
-//   if (summary.totalHours > 0) {
-//     summary.collectionRate = (summary.totalPaid / summary.totalHours) * 100;
-
-//     summary.debtExposure = (summary.totalOwed / summary.totalHours) * 100;
-//   }
-
-//   console.log(
-//     `[Admin Client Directory] Loaded ${summary.successfulManagerCount}/${managers.length} managers. Failed: ${errors.length}.`,
-//   );
-
-//   return {
-//     summary,
-//     managers: managerResults,
-//     errors,
-//     generatedAt: new Date().toISOString(),
-//   };
-// }
 
 function getAdminClientDirectoryData(sessionId, signature, request = {}) {
   requireAdminSession_(sessionId, signature);
@@ -2634,11 +2539,6 @@ function getAdminClientDirectoryData(sessionId, signature, request = {}) {
   const data = filtered
     .slice(start, start + pageLength)
     .map(({ _index, ...manager }) => manager);
-
-  console.log(
-    `[Admin Client Directory] Loaded ${summary.successfulManagerCount}/${managers.length} managers. Failed: ${errors.length}.`,
-  );
-
   return {
     draw,
     recordsTotal,
@@ -2668,11 +2568,16 @@ function getAdminManagerClientDetails(sessionId, signature, managerId) {
   }
 
   const managerSS = openSpreadsheetById(manager.spreadsheetId);
+
   const analyticsSheet = managerSS.getSheetByName("Client Analytics");
 
   if (!analyticsSheet) {
     throw new Error('Missing "Client Analytics" sheet.');
   }
+
+  // --------------------------------------------------
+  // CLIENT ANALYTICS
+  // --------------------------------------------------
 
   const lastRow = analyticsSheet.getLastRow();
 
@@ -2688,6 +2593,68 @@ function getAdminManagerClientDetails(sessionId, signature, managerId) {
     .getValues()
     .filter((row) => row[0] !== "" && row[0] !== null);
 
+  // --------------------------------------------------
+  // ACTIVE + UNTRACKED CLIENT DATA
+  // --------------------------------------------------
+
+  const paidOwedSheet = managerSS.getSheetByName("Paid & Owed Log");
+
+  const normalizeName = (value) =>
+    String(value || "")
+      .trim()
+      .toLowerCase();
+
+  const activeClients = new Set();
+  const untrackedClients = new Map();
+
+  if (paidOwedSheet) {
+    const logLastRow = paidOwedSheet.getLastRow();
+
+    if (logLastRow >= 2) {
+      // Read J:Y.
+      // J = client name
+      // O = active client name
+      // W = untracked record count
+      // X = untracked hours
+      // Y = client name with untracked records
+
+      const logData = paidOwedSheet
+        .getRange(2, 10, logLastRow - 1, 16)
+        .getValues();
+
+      logData.forEach((row) => {
+        // Active clients: column O (index 5).
+        const activeName = String(row[5] || "").trim();
+
+        if (activeName) {
+          activeClients.add(normalizeName(activeName));
+        }
+
+        // Untracked clients: column Y (index 15).
+        const untrackedName = String(row[15] || "").trim();
+
+        if (untrackedName) {
+          const key = normalizeName(untrackedName);
+
+          const existing = untrackedClients.get(key) || {
+            hasUntracked: true,
+            recordCount: 0,
+            hours: 0,
+          };
+
+          existing.recordCount += Number(row[13]) || 0;
+          existing.hours += Number(row[14]) || 0;
+
+          untrackedClients.set(key, existing);
+        }
+      });
+    }
+  }
+
+  // --------------------------------------------------
+  // BUILD CLIENT LIST
+  // --------------------------------------------------
+
   const clients = analytics.map((row) => {
     const name = String(row[0] || "").trim();
     const clientSheet = managerSS.getSheetByName(name);
@@ -2695,6 +2662,14 @@ function getAdminManagerClientDetails(sessionId, signature, managerId) {
     const role = clientSheet
       ? String(clientSheet.getRange("N17").getValue() || "").trim()
       : "";
+
+    const normalizedName = normalizeName(name);
+
+    const untracked = untrackedClients.get(normalizedName) || {
+      hasUntracked: false,
+      recordCount: 0,
+      hours: 0,
+    };
 
     return {
       name,
@@ -2706,6 +2681,12 @@ function getAdminManagerClientDetails(sessionId, signature, managerId) {
       hours: Number(row[5]) || 0,
       projects: Number(row[6]) || 0,
       debtExposure: Number(row[7]) || 0,
+
+      // Client filters
+      isActive: activeClients.has(normalizedName),
+      hasUntracked: untracked.hasUntracked,
+      untrackedRecordCount: untracked.recordCount,
+      untrackedHours: untracked.hours,
     };
   });
 
@@ -2744,3 +2725,1100 @@ function getClientSelectorData(sessionId, signature) {
     .sort((a, b) => a.localeCompare(b))
     .map((name) => ({ name }));
 }
+
+function adminClientSheetExists(sessionId, signature, managerId, clientName) {
+  const { spreadsheet } = getAdminClientWorkspace_(
+    sessionId,
+    signature,
+    managerId,
+  );
+
+  const name = Validation.sheetName(clientName, "Client name");
+
+  return spreadsheet.getSheetByName(name) !== null;
+}
+
+function getAdminClientDetails(sessionId, signature, managerId, clientName) {
+  const { manager, spreadsheet } = getAdminClientWorkspace_(
+    sessionId,
+    signature,
+    managerId,
+  );
+
+  if (!isNonEmptyString(clientName)) {
+    throw new Error("Client name cannot be empty.");
+  }
+
+  const name = clientName.trim();
+  const sheet = spreadsheet.getSheetByName(name);
+
+  if (!sheet) {
+    throw new Error(
+      `Client sheet "${name}" was not found in the manager's operational spreadsheet.`,
+    );
+  }
+
+  const timezone = spreadsheet.getSpreadsheetTimeZone();
+
+  const profile = {
+    name,
+    role: getCellValueSafe(sheet, "N17") || "",
+    email: getCellValueSafe(sheet, "C11") || "",
+    accountOwner: getCellValueSafe(sheet, "C12") || "",
+    paymentDetails: getCellValueSafe(sheet, "C13") || "",
+  };
+
+  const summary = {
+    totalRenderedTime: Number(getCellValueSafe(sheet, "B8")) || 0,
+    totalPaid: Number(getCellValueSafe(sheet, "B24")) || 0,
+    totalOwed: Number(getCellValueSafe(sheet, "B16")) || 0,
+    totalBalanceOwed: Number(getCellValueSafe(sheet, "B16")) || 0,
+    currentMonthBalanceOwed: Number(getCellValueSafe(sheet, "B20")) || 0,
+
+    projects: Number(getCellValueSafe(sheet, "N29")) || 0,
+    activeProjectsMonth: Number(getCellValueSafe(sheet, "N30")) || 0,
+    activeProjectsYear: Number(getCellValueSafe(sheet, "N31")) || 0,
+  };
+
+  const tasks = {
+    dev: Number(getCellValueSafe(sheet, "C3")) || 0,
+    design: Number(getCellValueSafe(sheet, "C4")) || 0,
+    seo: Number(getCellValueSafe(sheet, "C5")) || 0,
+  };
+
+  const currentActivity = {
+    week: Number(getCellValueSafe(sheet, "N18")) || 0,
+    month: Number(getCellValueSafe(sheet, "N19")) || 0,
+    year: Number(getCellValueSafe(sheet, "N20")) || 0,
+
+    weeks: [
+      Number(getCellValueSafe(sheet, "N23")) || 0,
+      Number(getCellValueSafe(sheet, "N24")) || 0,
+      Number(getCellValueSafe(sheet, "N25")) || 0,
+      Number(getCellValueSafe(sheet, "N26")) || 0,
+      Number(getCellValueSafe(sheet, "N27")) || 0,
+    ],
+  };
+
+  return {
+    managerId: manager.managerId,
+    managerName: manager.managerName || "",
+    profile,
+    summary,
+    tasks,
+    currentActivity,
+
+    hoursByMonth: getClientMonthlyHours(sheet),
+    dailyHours: getClientDailyHours(sheet),
+    yearlyBilling: getClientYearlyBilling(sheet),
+
+    projects: getClientProjects(sheet, timezone),
+  };
+}
+
+function getAdminClientSheetUrl(sessionId, signature, managerId, clientName) {
+  const { spreadsheet } = getAdminClientWorkspace_(
+    sessionId,
+    signature,
+    managerId,
+  );
+
+  if (!isNonEmptyString(clientName)) {
+    throw new Error("No sheet name provided.");
+  }
+
+  const sheet = spreadsheet.getSheetByName(clientName.trim());
+
+  if (!sheet) {
+    throw new Error(
+      `Sheet "${clientName}" was not found in the manager's operational spreadsheet.`,
+    );
+  }
+
+  if (sheet.isSheetHidden()) {
+    sheet.showSheet();
+  }
+
+  return `${spreadsheet.getUrl()}#gid=${sheet.getSheetId()}`;
+}
+
+function updateAdminClientInformation(
+  sessionId,
+  signature,
+  managerId,
+  clientName,
+  field,
+  value,
+) {
+  const { spreadsheet } = getAdminClientWorkspace_(
+    sessionId,
+    signature,
+    managerId,
+  );
+
+  const name = String(clientName || "").trim();
+
+  if (!name) {
+    throw new Error("Client name is required.");
+  }
+
+  const fieldMap = {
+    email: "C11",
+    accountOwner: "C12",
+    paymentDetails: "C13",
+  };
+
+  const cell = fieldMap[field];
+
+  if (!cell) {
+    throw new Error("Invalid client information field.");
+  }
+
+  const sheet = spreadsheet.getSheetByName(name);
+
+  if (!sheet) {
+    throw new Error(`Client sheet not found: ${name}`);
+  }
+
+  const updatedValue = String(value ?? "").trim();
+
+  sheet.getRange(cell).setValue(updatedValue);
+
+  return {
+    success: true,
+    clientName: name,
+    managerId,
+    field,
+    value: updatedValue,
+  };
+}
+
+function getAdminClientActivityData(
+  sessionId,
+  signature,
+  managerId,
+  clientName,
+  request,
+) {
+  const { spreadsheet } = getAdminClientWorkspace_(
+    sessionId,
+    signature,
+    managerId,
+  );
+
+  if (!isNonEmptyString(clientName)) {
+    throw new Error("Client name cannot be empty.");
+  }
+
+  const name = clientName.trim();
+  const sheet = spreadsheet.getSheetByName(name);
+
+  if (!sheet) {
+    throw new Error(
+      `Client sheet "${name}" was not found in the manager's operational spreadsheet.`,
+    );
+  }
+
+  return getClientActivityDataTable_(
+    sheet,
+    spreadsheet.getSpreadsheetTimeZone(),
+    request,
+  );
+}
+
+function getAdminClientRecordManagers(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  return getAdminDashboardManagers_()
+    .map((manager) => ({
+      managerId: String(manager.managerId),
+      managerName: String(manager.managerName || manager.name || ""),
+    }))
+    .filter((manager) => manager.managerId && manager.managerName)
+    .sort((a, b) => a.managerName.localeCompare(b.managerName));
+}
+
+function getAdminClientRecordsData(sessionId, signature, params = {}) {
+  requireAdminSession_(sessionId, signature);
+
+  const managerId = String(params.managerId || "").trim();
+
+  const requestedClientNames = [
+    ...new Set(
+      (Array.isArray(params.clientNames)
+        ? params.clientNames
+        : params.clientName
+          ? [params.clientName]
+          : []
+      )
+        .map((name) => String(name || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  const managerClientNames = [
+    ...new Set(
+      (Array.isArray(params.managerClientNames)
+        ? params.managerClientNames
+        : requestedClientNames
+      )
+        .map((name) => String(name || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  const offset = Math.max(0, Number(params.start) || 0);
+  const limit = Math.min(500, Math.max(1, Number(params.length) || 100));
+
+  const statusFilters = Array.isArray(params.statuses)
+    ? [
+        ...new Set(
+          params.statuses
+            .map((status) =>
+              String(status || "")
+                .trim()
+                .toUpperCase(),
+            )
+            .filter(Boolean),
+        ),
+      ]
+    : params.status
+      ? [String(params.status).trim().toUpperCase()]
+      : [];
+
+  const taskFilters = Array.isArray(params.tasks)
+    ? [
+        ...new Set(
+          params.tasks.map((task) => String(task || "").trim()).filter(Boolean),
+        ),
+      ]
+    : params.task
+      ? [String(params.task).trim()]
+      : [];
+
+  const startDate = String(params.startDate || "").trim();
+  const endDate = String(params.endDate || "").trim();
+
+  const isValidISODate = (value) => !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+  if (
+    !isValidISODate(startDate) ||
+    !isValidISODate(endDate) ||
+    (startDate && endDate && startDate > endDate)
+  ) {
+    throw new Error("Invalid date range.");
+  }
+
+  const allowedStatuses = [
+    "PAID",
+    "UNPAID",
+    "OUTSTANDING",
+    "DISPUTED",
+    "INVOICED",
+    "UNTRACKED",
+  ];
+
+  if (statusFilters.some((status) => !allowedStatuses.includes(status))) {
+    throw new Error("Invalid client record status filter.");
+  }
+
+  if (!managerId) {
+    throw new Error("A manager must be selected.");
+  }
+
+  const manager = getAdminDashboardManagers_().find(
+    (item) => String(item.managerId) === managerId,
+  );
+
+  if (!manager) {
+    throw new Error("The selected manager could not be found.");
+  }
+
+  // No specific client selection means all clients belonging to this manager.
+  const selectedClientNames = requestedClientNames.length
+    ? requestedClientNames
+    : managerClientNames;
+
+  if (!selectedClientNames.every((name) => managerClientNames.includes(name))) {
+    throw new Error("One or more selected clients are invalid.");
+  }
+
+  const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+  const spreadsheetId = spreadsheet.getId();
+  const spreadsheetUrl = spreadsheet.getUrl();
+  const timeZone = spreadsheet.getSpreadsheetTimeZone();
+
+  const readClientRecords = (clientName) => {
+    const sheet = spreadsheet.getSheetByName(clientName);
+
+    if (!sheet) {
+      throw new Error(`Client sheet not found: ${clientName}`);
+    }
+
+    const sheetId = sheet.getSheetId();
+    const lastRow = sheet.getLastRow();
+    const records = [];
+
+    if (lastRow >= 3) {
+      const values = sheet.getRange(3, 5, lastRow - 2, 5).getValues();
+
+      values.forEach((row, index) => {
+        const [type, task, hours, date, originalStatus] = row;
+
+        const hasData = [type, task, hours, date, originalStatus].some(
+          (value) => value !== "" && value !== null,
+        );
+
+        if (!hasData) {
+          return;
+        }
+
+        const normalizedDate =
+          date instanceof Date
+            ? Utilities.formatDate(date, timeZone, "yyyy-MM-dd")
+            : String(date ?? "").trim();
+
+        records.push({
+          clientName,
+          spreadsheetId,
+          sheetId,
+          sheetUrl: spreadsheetUrl,
+
+          rowIndex: index + 3,
+          statusColumnIndex: 9,
+          cellA1: `I${index + 3}`,
+
+          type: String(type ?? ""),
+          task: String(task ?? ""),
+          hours: Number(hours) || 0,
+          date: normalizedDate,
+
+          status: normalizeClientRecordStatus_(originalStatus),
+          originalStatus: String(originalStatus ?? ""),
+
+          expectedType: String(type ?? ""),
+          expectedTask: String(task ?? ""),
+          expectedHours: hours,
+          expectedDate:
+            date instanceof Date ? date.getTime() : String(date ?? ""),
+        });
+      });
+    }
+
+    return {
+      clientName,
+      spreadsheetId,
+      sheetId,
+      sheetUrl: spreadsheetUrl,
+      records,
+    };
+  };
+
+  const summarizeRecords = (items) =>
+    items.reduce(
+      (summary, record) => {
+        const status = record.status;
+        const hours = Number(record.hours) || 0;
+
+        summary.total++;
+        summary.totalHours += hours;
+
+        if (status === "PAID") {
+          summary.paid++;
+          summary.paidHours += hours;
+        } else {
+          summary.unpaid++;
+          summary.unpaidHours += hours;
+        }
+
+        const rawStatus = String(record.originalStatus ?? "").trim();
+
+        if (!rawStatus) {
+          summary.untracked++;
+          summary.untrackedHours += hours;
+        } else if (status === "UNPAID") {
+          summary.unpaidStatus++;
+          summary.unpaidStatusHours += hours;
+        } else if (status === "OUTSTANDING") {
+          summary.outstanding++;
+          summary.outstandingHours += hours;
+        } else if (status === "DISPUTED") {
+          summary.disputed++;
+          summary.disputedHours += hours;
+        } else if (status === "INVOICED") {
+          summary.invoiced++;
+          summary.invoicedHours += hours;
+        }
+
+        return summary;
+      },
+      {
+        total: 0,
+        totalHours: 0,
+
+        paid: 0,
+        paidHours: 0,
+
+        unpaid: 0,
+        unpaidHours: 0,
+
+        unpaidStatus: 0,
+        unpaidStatusHours: 0,
+
+        untracked: 0,
+        untrackedHours: 0,
+
+        outstanding: 0,
+        outstandingHours: 0,
+
+        disputed: 0,
+        disputedHours: 0,
+
+        invoiced: 0,
+        invoicedHours: 0,
+      },
+    );
+
+  const matchesDateRange = (record) => {
+    const recordDate = String(record.date || "").trim();
+
+    if (startDate && (!recordDate || recordDate < startDate)) {
+      return false;
+    }
+
+    if (endDate && (!recordDate || recordDate > endDate)) {
+      return false;
+    }
+
+    return true;
+  };
+
+  // Read only the selected client sheets for the table and client summaries.
+  const selectedSheets = selectedClientNames.map(readClientRecords);
+
+  const selectedRecords = selectedSheets.flatMap((item) => item.records);
+
+  // Client summaries respect the selected date range only.
+  const clientDateRangeRecords = selectedRecords.filter(matchesDateRange);
+
+  const statusSummary = summarizeRecords(clientDateRangeRecords);
+
+  const clientSummaries = selectedClientNames.map((clientName) => ({
+    clientName,
+    summary: summarizeRecords(
+      clientDateRangeRecords.filter(
+        (record) => record.clientName === clientName,
+      ),
+    ),
+  }));
+
+  // Task options come from all records belonging to the selected clients.
+  // They are not narrowed by the current task/status/date/search filters.
+  const taskOptions = [
+    ...new Set(
+      selectedRecords
+        .map((record) => String(record.task || "").trim())
+        .filter(Boolean),
+    ),
+  ].sort((a, b) =>
+    a.localeCompare(b, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+
+  const statusFilterSet = new Set(statusFilters);
+  const taskFilterSet = new Set(taskFilters);
+
+  const matchesStatus = (record) => {
+    if (!statusFilterSet.size) {
+      return true;
+    }
+
+    const rawStatus = String(record.originalStatus ?? "").trim();
+
+    return (
+      (statusFilterSet.has("UNTRACKED") && !rawStatus) ||
+      (record.status && statusFilterSet.has(record.status))
+    );
+  };
+
+  const matchesTask = (record) => {
+    if (!taskFilterSet.size) {
+      return true;
+    }
+
+    return taskFilterSet.has(String(record.task || "").trim());
+  };
+
+  let filteredRecords = selectedRecords.filter((record) => {
+    return (
+      matchesStatus(record) && matchesTask(record) && matchesDateRange(record)
+    );
+  });
+
+  const search = String(params.search || "")
+    .trim()
+    .toLowerCase();
+
+  if (search) {
+    filteredRecords = filteredRecords.filter((record) => {
+      const searchableValues = [
+        record.clientName,
+        record.type,
+        record.task,
+        record.date,
+        record.status,
+        record.hours,
+      ];
+
+      return searchableValues.some((value) =>
+        String(value ?? "")
+          .toLowerCase()
+          .includes(search),
+      );
+    });
+  }
+
+  const matchingSummary = {
+    total: filteredRecords.length,
+    totalHours: filteredRecords.reduce(
+      (total, record) => total + (Number(record.hours) || 0),
+      0,
+    ),
+  };
+
+  const recordsTotal = selectedRecords.length;
+  const recordsFiltered = filteredRecords.length;
+
+  const sortColumns = {
+    0: "type",
+    1: "task",
+    2: "hours",
+    3: "date",
+    4: "status",
+    5: "clientName",
+  };
+
+  const sortColumn = sortColumns[Number(params.orderColumn)] || "date";
+  const sortDirection = params.orderDirection === "asc" ? 1 : -1;
+
+  filteredRecords.sort((a, b) => {
+    const first = a[sortColumn];
+    const second = b[sortColumn];
+
+    let comparison = 0;
+
+    if (typeof first === "number" && typeof second === "number") {
+      comparison = first - second;
+    } else {
+      comparison = String(first ?? "").localeCompare(
+        String(second ?? ""),
+        undefined,
+        { numeric: true, sensitivity: "base" },
+      );
+    }
+
+    // Keep records from different client sheets deterministic when the
+    // primary sort value is identical.
+    if (!comparison) {
+      comparison = String(a.clientName).localeCompare(String(b.clientName));
+    }
+
+    return comparison * sortDirection;
+  });
+
+  const data = filteredRecords.slice(offset, offset + limit);
+
+  const singleClient =
+    selectedClientNames.length === 1 ? selectedSheets[0] : null;
+
+  return {
+    draw: Number(params.draw) || 0,
+
+    managerId,
+    managerName: String(manager.managerName || manager.name || ""),
+
+    clientNames: selectedClientNames,
+    clientName: singleClient?.clientName || "",
+
+    spreadsheetId,
+    sheetId: singleClient?.sheetId ?? null,
+    sheetUrl: spreadsheetUrl,
+
+    statusSummary,
+    clientSummaries,
+
+    taskOptions,
+    matchingSummary,
+
+    recordsTotal,
+    recordsFiltered,
+    data,
+    offset,
+    limit,
+  };
+}
+
+function getAdminClientRecordsManagerSummary(
+  sessionId,
+  signature,
+  params = {},
+) {
+  requireAdminSession_(sessionId, signature);
+
+  const managerId = String(params.managerId || "").trim();
+
+  const managerClientNames = [
+    ...new Set(
+      (Array.isArray(params.managerClientNames)
+        ? params.managerClientNames
+        : []
+      )
+        .map((name) => String(name || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  const startDate = String(params.startDate || "").trim();
+  const endDate = String(params.endDate || "").trim();
+
+  const isValidISODate = (value) => !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+  if (
+    !isValidISODate(startDate) ||
+    !isValidISODate(endDate) ||
+    (startDate && endDate && startDate > endDate)
+  ) {
+    throw new Error("Invalid date range.");
+  }
+
+  if (!managerId) {
+    throw new Error("A manager must be selected.");
+  }
+
+  if (!managerClientNames.length) {
+    throw new Error("No manager clients were provided.");
+  }
+
+  const manager = getAdminDashboardManagers_().find(
+    (item) => String(item.managerId) === managerId,
+  );
+
+  if (!manager) {
+    throw new Error("The selected manager could not be found.");
+  }
+
+  const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+  const timeZone = spreadsheet.getSpreadsheetTimeZone();
+
+  const records = [];
+
+  managerClientNames.forEach((clientName) => {
+    const sheet = spreadsheet.getSheetByName(clientName);
+
+    if (!sheet) {
+      throw new Error(`Client sheet not found: ${clientName}`);
+    }
+
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 3) {
+      return;
+    }
+
+    const values = sheet.getRange(3, 5, lastRow - 2, 5).getValues();
+
+    values.forEach((row) => {
+      const [type, task, hours, date, originalStatus] = row;
+
+      const hasData = [type, task, hours, date, originalStatus].some(
+        (value) => value !== "" && value !== null,
+      );
+
+      if (!hasData) {
+        return;
+      }
+
+      const normalizedDate =
+        date instanceof Date
+          ? Utilities.formatDate(date, timeZone, "yyyy-MM-dd")
+          : String(date ?? "").trim();
+
+      records.push({
+        clientName,
+        hours: Number(hours) || 0,
+        date: normalizedDate,
+        status: normalizeClientRecordStatus_(originalStatus),
+        originalStatus: String(originalStatus ?? ""),
+      });
+    });
+  });
+
+  const summarizeRecords = (items) =>
+    items.reduce(
+      (summary, record) => {
+        const status = record.status;
+        const hours = Number(record.hours) || 0;
+
+        summary.total++;
+        summary.totalHours += hours;
+
+        if (status === "PAID") {
+          summary.paid++;
+          summary.paidHours += hours;
+        } else {
+          summary.unpaid++;
+          summary.unpaidHours += hours;
+        }
+
+        const rawStatus = String(record.originalStatus ?? "").trim();
+
+        if (!rawStatus) {
+          summary.untracked++;
+          summary.untrackedHours += hours;
+        } else if (status === "UNPAID") {
+          summary.unpaidStatus++;
+          summary.unpaidStatusHours += hours;
+        } else if (status === "OUTSTANDING") {
+          summary.outstanding++;
+          summary.outstandingHours += hours;
+        } else if (status === "DISPUTED") {
+          summary.disputed++;
+          summary.disputedHours += hours;
+        } else if (status === "INVOICED") {
+          summary.invoiced++;
+          summary.invoicedHours += hours;
+        }
+
+        return summary;
+      },
+      {
+        total: 0,
+        totalHours: 0,
+
+        paid: 0,
+        paidHours: 0,
+
+        unpaid: 0,
+        unpaidHours: 0,
+
+        unpaidStatus: 0,
+        unpaidStatusHours: 0,
+
+        untracked: 0,
+        untrackedHours: 0,
+
+        outstanding: 0,
+        outstandingHours: 0,
+
+        disputed: 0,
+        disputedHours: 0,
+
+        invoiced: 0,
+        invoicedHours: 0,
+      },
+    );
+
+  const allTimeSummary = summarizeRecords(records);
+
+  const dateRangeRecords = records.filter((record) => {
+    const recordDate = String(record.date || "").trim();
+
+    if (startDate && (!recordDate || recordDate < startDate)) {
+      return false;
+    }
+
+    if (endDate && (!recordDate || recordDate > endDate)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  return {
+    managerId,
+    managerName: String(manager.managerName || manager.name || ""),
+    managerSummary: allTimeSummary,
+    managerDateRangeSummary: summarizeRecords(dateRangeRecords),
+  };
+}
+
+function normalizeClientRecordStatus_(value) {
+  const status = String(value ?? "")
+    .replace(/[✔✓☑️]/gu, "")
+    .trim()
+    .toUpperCase();
+
+  if (!status) {
+    return "";
+  }
+
+  const allowedStatuses = [
+    "UNPAID",
+    "OUTSTANDING",
+    "DISPUTED",
+    "INVOICED",
+    "PAID",
+  ];
+
+  return (
+    allowedStatuses.find((item) => {
+      return new RegExp(`\\b${item}\\b`).test(status);
+    }) || ""
+  );
+}
+
+function updateAdminClientRecordStatuses(sessionId, signature, payload) {
+  const startedAt = Date.now();
+
+  let manager = null;
+  let results = [];
+
+  const managerId = String(payload?.managerId || "").trim();
+  const requestId = String(payload?.requestId || "").trim();
+
+  // Legacy fallback keeps already-queued single-client requests compatible.
+  const legacyClientName = String(payload?.clientName || "").trim();
+  const legacySheetId = payload?.sheetId;
+
+  const operations = Array.isArray(payload?.operations)
+    ? payload.operations
+    : [];
+
+  const logTarget = () => {
+    const names = [
+      ...new Set(
+        operations
+          .map((operation) =>
+            String(operation?.clientName || legacyClientName).trim(),
+          )
+          .filter(Boolean),
+      ),
+    ];
+
+    return names.join(", ") || legacyClientName;
+  };
+
+  try {
+    requireAdminSession_(sessionId, signature);
+
+    if (!managerId || !operations.length) {
+      throw new Error("Invalid admin status batch request.");
+    }
+
+    manager = getAdminDashboardManagers_().find(
+      (item) => String(item.managerId) === managerId,
+    );
+
+    if (!manager) {
+      throw new Error("Manager not found or unavailable.");
+    }
+
+    const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+    const spreadsheetId = spreadsheet.getId();
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+
+    try {
+      operations.forEach((operation) => {
+        const clientName = String(
+          operation?.clientName || legacyClientName,
+        ).trim();
+
+        const operationSpreadsheetId = String(
+          operation?.spreadsheetId || spreadsheetId,
+        ).trim();
+
+        const sheetId = Number(operation?.sheetId ?? legacySheetId);
+
+        try {
+          if (!clientName) {
+            throw new Error("The operation is missing its client name.");
+          }
+
+          if (operationSpreadsheetId !== spreadsheetId) {
+            throw new Error(
+              "The operation belongs to a different manager spreadsheet.",
+            );
+          }
+
+          if (!Number.isInteger(sheetId)) {
+            throw new Error("The operation is missing a valid source sheet.");
+          }
+
+          const sheet = spreadsheet.getSheetByName(clientName);
+
+          if (!sheet) {
+            throw new Error(
+              `The client sheet "${clientName}" could not be found.`,
+            );
+          }
+
+          if (sheet.getSheetId() !== sheetId) {
+            throw new Error(
+              `The source sheet for "${clientName}" changed. Reload the client records.`,
+            );
+          }
+
+          const result = updateClientRecordStatusInternal_(spreadsheet, {
+            ...operation,
+            clientName,
+            spreadsheetId,
+            sheetId,
+          });
+
+          results.push({
+            clientName,
+            sheetId,
+            rowIndex: operation.rowIndex,
+            success: true,
+            result,
+          });
+        } catch (error) {
+          results.push({
+            clientName,
+            sheetId: Number.isInteger(sheetId) ? sheetId : null,
+            rowIndex: operation?.rowIndex,
+            success: false,
+            message: String(error?.message || error),
+          });
+        }
+      });
+    } finally {
+      lock.releaseLock();
+    }
+
+    const succeeded = results.filter((item) => item.success).length;
+    const failed = results.length - succeeded;
+    const completedAt = Date.now();
+
+    recordGcbOperationLog_({
+      startedAt,
+      completedAt,
+      durationMs: completedAt - startedAt,
+      requestId,
+      managerId: manager.managerId,
+
+      category: "CLIENT_RECORD",
+      operation: "UPDATE_RECORD_STATUSES",
+      status: failed === 0 ? "SUCCESS" : succeeded > 0 ? "PARTIAL" : "FAILED",
+      trigger: "ADMIN",
+
+      processed: results.length,
+      succeeded,
+      failed,
+
+      target: logTarget(),
+      message: `Admin client status updates: ${succeeded} succeeded; ${failed} failed.`,
+      error: failed
+        ? results
+            .filter((item) => !item.success)
+            .map(
+              (item) =>
+                `${item.clientName || "Unknown client"}: ${item.message}`,
+            )
+            .join(" | ")
+        : "",
+    });
+
+    const affectedClients = [
+      ...new Set(results.map((item) => item.clientName).filter(Boolean)),
+    ];
+
+    return {
+      success: failed === 0,
+      managerId,
+      clientNames: affectedClients,
+      clientName: affectedClients.length === 1 ? affectedClients[0] : "",
+      processed: results.length,
+      succeeded,
+      failed,
+      results,
+    };
+  } catch (error) {
+    const completedAt = Date.now();
+
+    if (manager?.managerId) {
+      recordGcbOperationLog_({
+        startedAt,
+        completedAt,
+        durationMs: completedAt - startedAt,
+        requestId,
+        managerId: manager.managerId,
+
+        category: "CLIENT_RECORD",
+        operation: "UPDATE_RECORD_STATUSES",
+        status: "FAILED",
+        trigger: "ADMIN",
+
+        processed: results.length,
+        succeeded: results.filter((item) => item.success).length,
+        failed: Math.max(1, results.filter((item) => !item.success).length),
+
+        target: logTarget(),
+        message: "Admin client status batch failed.",
+        error: String(error?.message || error).slice(0, 2000),
+      });
+    }
+
+    throw error;
+  }
+}
+
+function normalizePaymentStatus_(value) {
+  return String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function resolvePaymentStatusLabel_(cell, requestedStatus) {
+  const rule = cell.getDataValidation();
+
+  if (!rule) {
+    throw new Error(
+      "This record's status cell does not have a dropdown validation rule.",
+    );
+  }
+
+  const criteriaType = rule.getCriteriaType();
+  const criteriaValues = rule.getCriteriaValues();
+
+  let options = [];
+
+  if (criteriaType === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) {
+    options = criteriaValues[0] || [];
+  } else if (
+    criteriaType === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE
+  ) {
+    const range = criteriaValues[0];
+
+    options = range
+      .getDisplayValues()
+      .flat()
+      .filter((value) => String(value).trim() !== "");
+  } else {
+    throw new Error(
+      "The status cell does not use a supported dropdown validation rule.",
+    );
+  }
+
+  const matchingOptions = options.filter(
+    (option) =>
+      normalizePaymentStatus_(option) ===
+      normalizePaymentStatus_(requestedStatus),
+  );
+
+  if (matchingOptions.length !== 1) {
+    throw new Error(
+      matchingOptions.length === 0
+        ? `The status "${requestedStatus}" is not available in this sheet's dropdown.`
+        : `Multiple dropdown options match "${requestedStatus}". Please check the status dropdown.`,
+    );
+  }
+
+  return String(matchingOptions[0]);
+}
+

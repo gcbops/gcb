@@ -82,15 +82,52 @@ const ProfilePopoverModule = (() => {
   function handleProfileAction(button) {
     const clientName = button.dataset.clientName?.trim();
 
+    if (!clientName) {return;}
+
+    const managerId = button.dataset.managerId?.trim() || "";
+    const managerName = button.dataset.managerName?.trim() || "";
+
+    openClientDetails(clientName, managerId, managerName);
+  }
+
+  function openClientDetails(clientName, managerId = "", managerName = "") {
+    // console.log("[ClientDetails] openClientDetails() called", {
+    //   clientName,
+    //   managerId,
+    //   managerName,
+    //   previousStoredName: sessionStorage.getItem("clientDetailsName"),
+    //   stack: new Error().stack,
+    // });
+
     if (!clientName) {
+      console.error(
+        "[ClientDetails] openClientDetails() received an empty clientName.",
+      );
+
       return;
     }
 
-    openClientDetails(clientName);
-  }
-
-  function openClientDetails(clientName) {
     sessionStorage.setItem("clientDetailsName", clientName);
+
+    // const storedAfterWrite = sessionStorage.getItem("clientDetailsName");
+
+    // console.log("[ClientDetails] Immediately after setItem()", {
+    //   requestedClientName: clientName,
+    //   storedAfterWrite,
+    //   isSame: storedAfterWrite === clientName,
+    // });
+
+    if (managerId) {
+      sessionStorage.setItem("clientDetailsManagerId", managerId);
+    } else {
+      sessionStorage.removeItem("clientDetailsManagerId");
+    }
+
+    if (managerName) {
+      sessionStorage.setItem("clientDetailsManagerName", managerName);
+    } else {
+      sessionStorage.removeItem("clientDetailsManagerName");
+    }
 
     const container = document.getElementById("app-main-inner-container");
 
@@ -100,9 +137,18 @@ const ProfilePopoverModule = (() => {
 
     hide();
 
+    // console.log("[ClientDetails] Before RouterModule.go()", {
+    //   clientName,
+    //   storedBeforeNavigation: sessionStorage.getItem("clientDetailsName"),
+    // });
+
     RouterModule.go("clientDetails", true, {
       client: clientName,
     });
+
+    // console.log("[ClientDetails] After RouterModule.go()", {
+    //   storedAfterNavigation: sessionStorage.getItem("clientDetailsName"),
+    // });
   }
 
   function openAddHours(clientName) {
@@ -170,7 +216,7 @@ const ProfilePopoverModule = (() => {
     }
   }
 
-  function openAsanaModal(url, clientName = "") {
+  function openAsanaModal(url, clientName = "", taskName = "") {
     if (!url) {
       return;
     }
@@ -285,23 +331,24 @@ const ProfilePopoverModule = (() => {
 
         if (clientName) {
           $modal
+            .off(`click${ns}`, ".btn-asana-add-hours")
             .on(`click${ns}`, ".btn-asana-add-hours", function (event) {
               event.preventDefault();
               event.stopPropagation();
 
               const modalEl = $modal[0];
 
-              if (!modalEl) {
-                return;
-              }
-
               const openAddHours = () => {
                 if (clientName) {
-                  ActivityToday.addClientHours(clientName);
+                  ActivityToday.addClientHours(
+                    clientName,
+                    false,
+                    false,
+                    taskName,
+                  );
                 }
               };
 
-              // Listen before requesting the modal to close.
               modalEl.addEventListener("hidden.bs.modal", openAddHours, {
                 once: true,
               });
@@ -921,6 +968,9 @@ const ProfilePopoverModule = (() => {
 
       name: options.name || client?.name || clientName,
 
+      managerId: options.managerId || trigger.dataset.managerId || "",
+      managerName: options.managerName || trigger.dataset.managerName || "",
+
       showDetails: options.showDetails ?? false,
       profileButton: options.profileButton ?? true,
     };
@@ -970,6 +1020,8 @@ const ProfilePopoverModule = (() => {
                 class="btn btn-gc app-profile-popover-profile-btn"
                 data-profile-action="profile"
                 data-client-name="${escapeHtml(data.name)}"
+                data-manager-id="${escapeHtml(data.managerId || "")}"
+                data-manager-name="${escapeHtml(data.managerName || "")}"
               >
                 Profile
               </button>

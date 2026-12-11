@@ -9,12 +9,16 @@ function logResponse(message, title = "Notice") {
   };
 }
 
-function formatDateSafe(date, format = "M/d/yyyy") {
+function formatDateSafe(
+  date,
+  format = "M/d/yyyy",
+  timezone = Session.getScriptTimeZone(),
+) {
   if (!(date instanceof Date) || isNaN(date.getTime())) {
     return "";
   }
 
-  return Utilities.formatDate(date, Session.getScriptTimeZone(), format);
+  return Utilities.formatDate(date, timezone, format);
 }
 
 function normalizeText(value) {

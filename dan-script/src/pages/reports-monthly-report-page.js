@@ -4,6 +4,7 @@ import { ReportActions } from "../reports/actions.js";
 import { DataTableModule } from "../components/data-table.js";
 import { GcbAuthModule } from "../auth/auth.js";
 import { ReportService } from "../reports/service.js";
+import { TableModule } from "../tables/tables.js";
 
 const reportsMonthlyReportPage = (() => {
   let bound = false;
@@ -28,7 +29,15 @@ const reportsMonthlyReportPage = (() => {
 
     $(document).off(".reportsMonthly");
 
+    DataTableModule.clearLoaderDelay(
+      "#monthly-report-history",
+      "#monthly-report-history-mobile",
+    );
+
+    TableModule.destroyMobileStackControls("#monthly-report-history");
     DataTableModule.destroy("#monthly-report-history");
+
+    $("#monthly-report-history-mobile").empty();
   };
 
   const bindActions = () => {
@@ -184,7 +193,7 @@ const reportsMonthlyReportPage = (() => {
         false,
       );
     } catch (error) {
-      console.error("[ReportsAnnual] Failed to load reports overview:", error);
+      console.error("[ReportsMonthly] Failed to load reports overview:", error);
 
       AppUtils.showError(error?.message || "Unable to load reports overview.");
     }

@@ -4,7 +4,6 @@ import { clientRankings } from "../clients/client-ranking.js";
 import { ProjectRankings } from "../projects/project-rankings.js";
 import { PerformanceMetrics } from "../performance/performance-metrics.js";
 import { ClientDataService } from "../clients/client-data-service.js";
-import { TableFilterService } from "../tables/table-filter-service.js";
 import { ProfilePopoverModule } from "../clients/profile-popover.js";
 import { AuthorizationUIModule } from "../auth/authorization-ui.js";
 
@@ -109,7 +108,6 @@ const HomePage = (() => {
     initialized = false;
 
     document.removeEventListener("click", handleClientDetailsClick);
-    TableFilterService.destroy("categoryDtFilter");
     ClientDataService.destroy?.();
     clientRankings.destroy?.();
     ProjectRankings.destroy?.();
@@ -130,7 +128,10 @@ const HomePage = (() => {
       return;
     }
 
-    ProfilePopoverModule.openClientDetails(clientName);
+    const managerId = trigger.dataset.managerId?.trim() || "";
+    const managerName = trigger.dataset.managerName?.trim() || "";
+
+    ProfilePopoverModule.openClientDetails(clientName, managerId, managerName);
   }
 
   function loadDailyChart() {

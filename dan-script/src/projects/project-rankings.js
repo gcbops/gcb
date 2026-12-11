@@ -1,4 +1,5 @@
 import { GcbAuthModule } from "../auth/auth";
+import { AuthorizationUIModule } from "../auth/authorization-ui";
 import { AppUtils } from "../utils/utils";
 
 const ProjectRankings = (() => {
@@ -12,6 +13,15 @@ const ProjectRankings = (() => {
     }
 
     initialized = true;
+
+    const isAdmin = AuthorizationUIModule.canAccessRequirement({
+      role: "admin",
+    });
+
+    if (isAdmin) {
+      loadAdminProjectRankings();
+      return;
+    }
 
     loadProjectRankings();
   }
@@ -33,16 +43,12 @@ const ProjectRankings = (() => {
         "getProjectRankings",
         [sessionId, signature],
         (data) => {
-          if (!data) {
+          if (!data || typeof data !== "object") {
             renderError();
             return;
           }
 
-          renderSummary(data.summary);
-          renderTopProjects(data.topProjects);
-          renderRecentProjects(data.recentProjects);
-          renderActivity(data.activity);
-          renderClientSummary(data.clientSummary);
+          renderProjectRankingsData(data);
         },
         false,
         forceRefresh,
@@ -127,30 +133,35 @@ const ProjectRankings = (() => {
 
     $container.html("");
 
-    projects.forEach((project, index) => {
+    projects.forEach((project) => {
       const name = String(project?.name ?? "").trim();
       const client = String(project?.client ?? "").trim();
+      const managerName = String(project?.managerName ?? "").trim();
       const hours = project?.hours ?? 0;
 
       const item = document.createElement("div");
 
       item.className = "project-item";
 
+      const meta = [client, managerName ? `Manager: ${managerName}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+
       item.innerHTML = `
-        <div class="project-project">
-          <div class="project-project-name">
-            ${AppUtils.escapeHtml(name)}
-          </div>
+    <div class="project-project">
+      <div class="project-project-name">
+        ${AppUtils.escapeHtml(name)}
+      </div>
 
-          <div class="project-project-meta">
-            ${AppUtils.escapeHtml(client)}
-          </div>
-        </div>
+      <div class="project-project-meta">
+        ${AppUtils.escapeHtml(meta)}
+      </div>
+    </div>
 
-        <div class="project-value">
-          ${AppUtils.escapeHtml(String(hours))} hrs
-        </div>
-      `;
+    <div class="project-value">
+      ${AppUtils.escapeHtml(String(hours))} hrs
+    </div>
+  `;
 
       $container[0].appendChild(item);
     });
@@ -179,35 +190,40 @@ const ProjectRankings = (() => {
     projects.forEach((project, index) => {
       const name = String(project?.name ?? "").trim();
       const client = String(project?.client ?? "").trim();
+      const managerName = String(project?.managerName ?? "").trim();
       const started = String(project?.started ?? "").trim();
 
       const item = document.createElement("div");
 
       item.className = "project-item";
 
+      const meta = [client, managerName ? `Manager: ${managerName}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+
       item.innerHTML = `
-        <div class="project-position">
-          ${index + 1}
-        </div>
+    <div class="project-position">
+      ${index + 1}
+    </div>
 
-        <div class="project-avatar project-icon-info">
-          <i class="fa fa-calendar"></i>
-        </div>
+    <div class="project-avatar project-icon-info">
+      <i class="fa fa-calendar"></i>
+    </div>
 
-        <div class="project-project">
-          <div class="project-project-name">
-            ${AppUtils.escapeHtml(name)}
-          </div>
+    <div class="project-project">
+      <div class="project-project-name">
+        ${AppUtils.escapeHtml(name)}
+      </div>
 
-          <div class="project-project-meta">
-            ${AppUtils.escapeHtml(client)}
-          </div>
-        </div>
+      <div class="project-project-meta">
+        ${AppUtils.escapeHtml(meta)}
+      </div>
+    </div>
 
-        <div class="project-value">
-          ${AppUtils.escapeHtml(started)}
-        </div>
-      `;
+    <div class="project-value">
+      ${AppUtils.escapeHtml(started)}
+    </div>
+  `;
 
       $container[0].appendChild(item);
     });
@@ -250,7 +266,7 @@ const ProjectRankings = (() => {
     $container.html("");
 
     clients.forEach((client, index) => {
-      const name = String(client?.name ?? "").trim();
+      const name = String(client?.name ?? client?.client ?? "").trim();
       const projects = Number(client?.projects) || 0;
       const hours = client?.hours ?? 0;
 
@@ -290,9 +306,21 @@ const ProjectRankings = (() => {
     AppUtils.showError("Unable to load project rankings.");
   }
 
+  function renderProjectRankingsData(data) {
+    renderSummary(data.summary || {});
+    renderTopProjects(data.topProjects || []);
+    renderRecentProjects(data.recentProjects || []);
+    renderActivity(data.activity || {});
+    renderClientSummary(data.clientSummary || []);
+  }
+
   // admin
 
   async function renderAdminTopProjects(forceRefresh = false) {
+    await loadAdminProjectRankings(forceRefresh);
+  }
+
+  async function loadAdminProjectRankings(forceRefresh = false) {
     try {
       const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
 
@@ -301,9 +329,19 @@ const ProjectRankings = (() => {
         "getAdminProjectRankings",
         [sessionId, signature],
         (data) => {
-          if (!data) {return;}
+          if (!data || typeof data !== "object") {
+            renderError();
+            return;
+          }
 
-          renderTopProjects(data.topProjects || []);
+          renderProjectRankingsData(data);
+
+          if (Array.isArray(data.errors) && data.errors.length) {
+            console.warn(
+              "[ProjectRankings] Some manager data could not be loaded:",
+              data.errors,
+            );
+          }
         },
         false,
         forceRefresh,
@@ -313,7 +351,14 @@ const ProjectRankings = (() => {
         return;
       }
 
-      AppUtils.showError(error?.message || "Failed to load client ranking.");
+      console.error(
+        "[ProjectRankings] Failed to load admin project rankings:",
+        error,
+      );
+
+      AppUtils.showError(
+        error?.message || "Unable to load organization project rankings.",
+      );
     }
   }
 
@@ -321,8 +366,9 @@ const ProjectRankings = (() => {
     init,
     destroy,
     loadProjectRankings,
+    loadAdminProjectRankings,
     renderSummary,
-    
+
     renderTopProjects,
     renderAdminTopProjects,
   };

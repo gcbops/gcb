@@ -1,42 +1,87 @@
-<div class="main">
+<section id="reports-data-export-page">
 
-  <!-- BILLING RECORDS EXPORT -->
-  <div class="row mb-4">
+  <!-- PAGE HEADER -->
+  <div class="d-flex align-items-start mb-4">
 
-    <div class="col-xl-8 mb-4 mb-xl-0">
+    <div>
+      <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+        <span data-required-role="manager">REPORTING</span>
+        <span data-required-role="admin">ADMINISTRATION</span>
+      </div>
+
+      <h4 class="text-gc fw-bold mb-1">
+        <span data-required-role="manager">Data Export</span>
+        <span data-required-role="admin">Organization Data Export</span>
+      </h4>
+
+      <p class="text-secondary font-size-sm mb-0">
+        <span data-required-role="manager">
+          Export billing records and access reports for your clients.
+        </span>
+        <span data-required-role="admin">
+          Export organization-wide billing records and review reporting activity across all managers.
+        </span>
+      </p>
+    </div>
+
+  </div>
+
+  <!-- BILLING RECORDS EXPORT + REPORT OVERVIEW -->
+  <div class="row">
+
+    <!-- CSV EXPORT -->
+    <div class="col-xl-8 mb-4">
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
           <div class="d-flex justify-content-between align-items-start mb-4">
-            <div>
-              <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-                Billing Records
+
+            <div class="d-flex align-items-start">
+
+              <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+                <i class="fa-solid fa-file-csv fs-5"></i>
               </div>
 
-              <h5 class="mb-1 font-weight-bold text-dark">
-                Generate CSV Export
-              </h5>
+              <div>
+                <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                  <span data-required-role="manager">Your Billing Records</span>
+                  <span data-required-role="admin">Organization Billing Records</span>
+                </div>
 
-              <div class="font-size-xs text-secondary">
-                Select the records you want to include in the CSV.
+                <h5 class="mb-1 fw-bold text-dark">
+                  <span data-required-role="manager">Generate CSV Export</span>
+                  <span data-required-role="admin">Generate Organization CSV Export</span>
+                </h5>
+
+                <div class="font-size-xs text-secondary">
+                  <span data-required-role="manager">
+                    Select the billing records for your clients to include in the CSV.
+                  </span>
+                  <span data-required-role="admin">
+                    Select billing records across all managers to include in the organization CSV.
+                  </span>
+                </div>
               </div>
+
             </div>
 
-            <div class="text-gc font-size-lg">
-              <i class="fa-solid fa-file-csv"></i>
-            </div>
+            <span class="badge badge-light text-gc">
+              CSV
+            </span>
+
           </div>
 
-
+          <!-- DATE RANGE -->
           <div class="form-group mb-4">
+
             <label
               for="billingRecordsDateRange"
-              class="font-size-xs text-muted font-weight-bold"
+              class="font-size-xs text-muted fw-bold mb-2"
             >
               Date Range
             </label>
 
-            <div class="input-group pt-2">
+            <div class="input-group">
               <input
                 type="text"
                 id="billingRecordsDateRange"
@@ -54,28 +99,38 @@
                 Apply
               </button>
             </div>
+
           </div>
 
-          <div id="billingRecordsExportSummary" class="alert alert-light border mb-0">
+          <!-- SELECTED RANGE -->
+          <div
+            id="billingRecordsExportSummary"
+            class="p-3 bg-light rounded mb-4"
+          >
+
             <div class="d-flex align-items-center">
-              <i class="fa-regular fa-calendar me-2 text-gc"></i>
+
+              <div class="rounded-circle bg-white p-2 me-3">
+                <i class="fa-regular fa-calendar text-gc"></i>
+              </div>
 
               <div>
-                <div class="small text-muted">
-                  Selected Range
+                <div class="font-size-xs text-muted mb-1">
+                  <span data-required-role="manager">Selected Date Range</span>
+                  <span data-required-role="admin">Organization Date Range</span>
                 </div>
 
-                <strong
-                  id="billingRecordsSelectedRange"
-                >
+                <strong id="billingRecordsSelectedRange" class="text-dark">
                   No date range selected
                 </strong>
               </div>
+
             </div>
+
           </div>
 
-
-          <div class="d-flex justify-content-between align-items-center pt-3 border-top">
+          <!-- EXPORT ACTION -->
+          <div class="d-flex flex-wrap justify-content-between align-items-center pt-3 border-top gap-3">
 
             <div
               id="billingRecordsExportStatus"
@@ -87,13 +142,12 @@
 
             <button
               type="button"
-              data-required-role="manager"
               id="btn-generate-billing-records-csv"
               class="btn btn-gc"
               disabled
             >
               <i class="fa-solid fa-file-csv me-1"></i>
-              Export
+              Export CSV
             </button>
 
           </div>
@@ -102,77 +156,76 @@
       </div>
     </div>
 
-
-    <!-- REPORT ACTIONS -->
-    <div class="col-xl-4">
+    <!-- REPORT OVERVIEW -->
+    <div class="col-xl-4 mb-4">
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-          <div class="mb-3">
-            <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-              Reports
+          <div class="d-flex align-items-start mb-4">
+
+            <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+              <i class="fa-solid fa-chart-pie fs-5"></i>
             </div>
 
-            <h5 class="mb-1 font-weight-bold text-dark">
-              Report Overview
-            </h5>
+            <div>
+              <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                Reports
+              </div>
 
-            <div class="font-size-xs text-secondary">
-              Generated reports and export activity.
+              <h5 class="mb-1 fw-bold text-dark">
+                Report Overview
+              </h5>
+
+              <div class="font-size-xs text-secondary">
+                <span data-required-role="manager">
+                  Your generated reports and data export activity.
+                </span>
+                <span data-required-role="admin">
+                  Report generation and data export activity across the organization.
+                </span>
+              </div>
             </div>
+
           </div>
-
 
           <div class="pt-3 border-top">
 
-            <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex justify-content-between align-items-center py-2">
               <span class="font-size-xs text-secondary">
                 Monthly Reports
               </span>
 
-              <strong
-                id="monthly-reports-count"
-                class="text-dark"
-              >
+              <strong id="monthly-reports-count" class="text-dark">
                 0
               </strong>
             </div>
 
-            <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex justify-content-between align-items-center py-2 border-top">
               <span class="font-size-xs text-secondary">
                 Annual Reports
               </span>
 
-              <strong
-                id="yearly-reports-count"
-                class="text-dark"
-              >
+              <strong id="yearly-reports-count" class="text-dark">
                 0
               </strong>
             </div>
 
-            <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex justify-content-between align-items-center py-2 border-top">
               <span class="font-size-xs text-secondary">
                 PDFs Generated
               </span>
 
-              <strong
-                id="pdf-generated-count"
-                class="text-dark"
-              >
+              <strong id="pdf-generated-count" class="text-dark">
                 0
               </strong>
             </div>
 
-            <div class="d-flex justify-content-between align-items-center">
+            <div class="d-flex justify-content-between align-items-center py-2 border-top">
               <span class="font-size-xs text-secondary">
                 CSV Generated
               </span>
 
-              <strong
-                id="csv-generated-count"
-                class="text-dark"
-              >
+              <strong id="csv-generated-count" class="text-dark">
                 0
               </strong>
             </div>
@@ -185,35 +238,47 @@
 
   </div>
 
-
   <!-- BILLING RECORDS PREVIEW -->
-  <div class="row mb-4">
-    <div class="col-12">
+  <div class="row">
 
-      <div class="main-card card skeleton-target">
+    <div class="col-12 mb-4">
 
-        <div class="card-body">
+      <div class="card skeleton-target card-shadow-sm border-0 bg-white">
 
-          <div class="d-flex justify-content-between align-items-start mb-3">
+        <div class="card-body p-3 p-lg-4">
+
+          <div class="d-flex align-items-start mb-3">
+
+            <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+              <i class="fa-solid fa-table-list fs-5"></i>
+            </div>
+
             <div>
-              <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-                Export Preview
+              <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                <span data-required-role="manager">Client Export Preview</span>
+                <span data-required-role="admin">Organization Export Preview</span>
               </div>
 
-              <h5 class="card-title mb-1">
-                Billing Records
+              <h5 class="mb-1 fw-bold text-dark">
+                <span data-required-role="manager">Billing Records</span>
+                <span data-required-role="admin">Organization Billing Records</span>
               </h5>
 
               <div class="font-size-xs text-secondary">
-                Records matching the selected date range.
+                <span data-required-role="manager">
+                  Billing records for your clients matching the selected date range.
+                </span>
+                <span data-required-role="admin">
+                  Billing records across all managers matching the selected date range.
+                </span>
               </div>
             </div>
+
           </div>
 
+          <!-- DESKTOP TABLE -->
+          <div class="table-responsive d-none d-lg-block mt-4">
 
-          <div
-            class="table-responsive mt-4"
-          >
             <table
               id="billing-records-export-table"
               class="table table-hovered scrollbar-hover nowrap w-100"
@@ -235,153 +300,190 @@
                 class="scrollbar-hover"
               ></tbody>
             </table>
+
           </div>
+
+          <!-- MOBILE STACK -->
+          <div
+            id="billing-records-export-table-mobile"
+            class="d-lg-none mt-4"
+          ></div>
 
         </div>
 
       </div>
 
     </div>
+
   </div>
 
-
   <!-- REPORT STATUS -->
-  <div class="row mb-4">
+  <div class="row">
 
-    <div class="col-xl-4 mb-4 mb-xl-0">
+    <!-- REPORT SCHEDULE -->
+    <div class="col-xl-4 mb-4">
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Report Status
+          <div class="d-flex align-items-start mb-4">
+
+            <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+              <i class="fa-solid fa-calendar-days fs-5"></i>
+            </div>
+
+            <div>
+              <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                <span data-required-role="manager">Your Report Status</span>
+                <span data-required-role="admin">Organization Report Status</span>
+              </div>
+
+              <h5 class="mb-0 fw-bold text-dark">
+                <span data-required-role="manager">Report Schedule</span>
+                <span data-required-role="admin">Organization Report Schedule</span>
+              </h5>
+            </div>
+
           </div>
 
-          <h5 class="mb-3 font-weight-bold text-dark">
-            Report Schedule
-          </h5>
+          <div class="pt-2 border-top">
 
-          <div class="d-flex justify-content-between py-2 border-bottom">
-            <span class="font-size-xs text-secondary">
-              Last Monthly Report
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3 border-bottom">
+              <span class="font-size-xs text-secondary">
+                Last Monthly Report
+              </span>
 
-            <strong
-              id="last-monthly-report"
-              class="font-size-xs text-dark"
-            ></strong>
-          </div>
+              <strong id="last-monthly-report" class="font-size-xs text-dark text-end">
+              </strong>
+            </div>
 
-          <div class="d-flex justify-content-between py-2 border-bottom">
-            <span class="font-size-xs text-secondary">
-              Last Annual Report
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3 border-bottom">
+              <span class="font-size-xs text-secondary">
+                Last Annual Report
+              </span>
 
-            <strong
-              id="last-yearly-report"
-              class="font-size-xs text-dark"
-            ></strong>
-          </div>
+              <strong id="last-yearly-report" class="font-size-xs text-dark text-end">
+              </strong>
+            </div>
 
-          <div class="d-flex justify-content-between py-2">
-            <span class="font-size-xs text-secondary">
-              Next Scheduled
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3">
+              <span class="font-size-xs text-secondary">
+                Next Scheduled
+              </span>
 
-            <strong
-              id="next-scheduled-report"
-              class="font-size-xs text-dark"
-            ></strong>
+              <strong id="next-scheduled-report" class="font-size-xs text-dark text-end">
+              </strong>
+            </div>
+
           </div>
 
         </div>
       </div>
     </div>
 
-
-    <div class="col-xl-4 mb-4 mb-xl-0">
+    <!-- DELIVERY STATUS -->
+    <div class="col-xl-4 mb-4">
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Integrations
+          <div class="d-flex align-items-start mb-4">
+
+            <div class="rounded-circle bg-success-light text-success p-2 pb-1 me-3">
+              <i class="fa-solid fa-plug fs-5"></i>
+            </div>
+
+            <div>
+              <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                <span data-required-role="manager">Integrations</span>
+                <span data-required-role="admin">Organization Integrations</span>
+              </div>
+
+              <h5 class="mb-0 fw-bold text-dark">
+                <span data-required-role="manager">Delivery Status</span>
+                <span data-required-role="admin">Organization Delivery Status</span>
+              </h5>
+            </div>
+
           </div>
 
-          <h5 class="mb-3 font-weight-bold text-dark">
-            Delivery Status
-          </h5>
+          <div class="pt-2 border-top">
 
-          <div class="d-flex justify-content-between py-2 border-bottom">
-            <span class="font-size-xs text-secondary">
-              Drive Storage
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3 border-bottom">
+              <span class="font-size-xs text-secondary">
+                Drive Storage
+              </span>
 
-            <span
-              id="drive-storage-status"
-              class="font-size-xs text-success"
-            >
-              Connected
-            </span>
-          </div>
+              <span id="drive-storage-status" class="font-size-xs text-success">
+                Connected
+              </span>
+            </div>
 
-          <div class="d-flex justify-content-between py-2 border-bottom">
-            <span class="font-size-xs text-secondary">
-              Discord
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3 border-bottom">
+              <span class="font-size-xs text-secondary">
+                Discord
+              </span>
 
-            <span
-              id="discord-status"
-              class="font-size-xs text-success"
-            >
-              Connected
-            </span>
-          </div>
+              <span id="discord-status" class="font-size-xs text-success">
+                Connected
+              </span>
+            </div>
 
-          <div class="d-flex justify-content-between py-2">
-            <span class="font-size-xs text-secondary">
-              Email
-            </span>
+            <div class="d-flex justify-content-between align-items-center py-3">
+              <span class="font-size-xs text-secondary">
+                Email
+              </span>
 
-            <span
-              id="email-status"
-              class="font-size-xs text-success"
-            >
-              Connected
-            </span>
+              <span id="email-status" class="font-size-xs text-success">
+                Connected
+              </span>
+            </div>
+
           </div>
 
         </div>
       </div>
     </div>
 
-
-    <div class="col-xl-4">
+    <!-- AUTOMATION -->
+    <div class="col-xl-4 mb-4">
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-          <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-            Automation
+          <div class="d-flex align-items-start mb-4">
+
+            <div class="rounded-circle bg-info-light text-info p-2 pb-1 me-3">
+              <i class="fa-solid fa-robot fs-5"></i>
+            </div>
+
+            <div>
+              <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                Automation
+              </div>
+
+              <h5 class="mb-0 fw-bold text-dark">
+                Report Automation
+              </h5>
+            </div>
+
           </div>
 
-          <h5 class="mb-3 font-weight-bold text-dark">
-            Report Automation
-          </h5>
-
-          <div class="d-flex align-items-center">
+          <div class="d-flex align-items-center pt-3 border-top">
 
             <div class="me-3">
               <i class="fa-solid fa-cloud-bolt icon-gradient bg-gc fs-2"></i>
             </div>
 
             <div>
-              <div
-                id="automation-status"
-                class="font-weight-bold text-dark"
-              >
+              <div id="automation-status" class="fw-bold text-dark">
                 Active
               </div>
 
               <div class="font-size-xs text-secondary">
-                Scheduled report generation and delivery.
+                <span data-required-role="manager">
+                  Scheduled report generation and delivery for your reports.
+                </span>
+                <span data-required-role="admin">
+                  Organization-wide scheduled report generation and delivery.
+                </span>
               </div>
             </div>
 
@@ -393,169 +495,51 @@
 
   </div>
 
-
-  <!-- RECENT REPORTS -->
+  <!-- RECENT GENERATED REPORTS -->
   <div class="row">
 
-    <div class="col-12">
+    <div class="col-12 mb-4">
 
       <div class="card skeleton-target card-shadow-sm border-0 bg-white">
 
-        <div class="card-body">
+        <div class="card-body p-3 p-lg-4">
 
-          <div class="d-flex align-items-start mb-3">
+          <div class="d-flex align-items-start justify-content-between mb-3">
 
-              <div class="">
-                <div class="text-uppercase font-size-xs text-muted font-weight-bold tracking-wider mb-1">
-                  Report History
+            <div class="d-flex align-items-start">
+
+              <div class="rounded-circle bg-primary-light text-primary p-2 pb-1 me-3">
+                <i class="fa-solid fa-clock-rotate-left fs-5"></i>
+              </div>
+
+              <div>
+                <div class="text-uppercase font-size-xs text-muted fw-bold tracking-wider mb-1">
+                  <span data-required-role="manager">Your Report History</span>
+                  <span data-required-role="admin">Organization Report History</span>
                 </div>
 
-                <h5 class="card-title mb-1">
-                  Recent Generated Reports
+                <h5 class="mb-1 fw-bold text-dark">
+                  <span data-required-role="manager">Recent Generated Reports</span>
+                  <span data-required-role="admin">Recent Organization Reports</span>
                 </h5>
 
                 <div class="font-size-xs text-secondary">
-                  View and access previously generated reports and data exports.
+                  <span data-required-role="manager">
+                    View and access your previously generated reports and data exports.
+                  </span>
+                  <span data-required-role="admin">
+                    View and access generated reports and data exports across all managers.
+                  </span>
                 </div>
               </div>
 
-              <div class="ms-auto d-flex justify-content-end">
-
-                  <!-- DESKTOP CONTROLS -->
-                  <div class="responsive-desktop-actions d-flex">
-
-                      <div class="btn-group" id="reportHistoryTypeFilter">
-
-                          <a
-                              data-bs-toggle="dropdown"
-                              aria-haspopup="true"
-                              aria-expanded="false"
-                              class="p-0 btn"
-                          >
-                              <span class="px-2">All</span>
-                              <i class="fa fa-angle-down ms-2 opacity-8"></i>
-                          </a>
-
-                          <div
-                              tabindex="-1"
-                              role="menu"
-                              aria-hidden="true"
-                              class="dropdown-menu dropdown-menu-right"
-                          >
-                              <button
-                                  type="button"
-                                  tabindex="0"
-                                  class="dropdown-item"
-                                  data-table-filter-value="all"
-                              >
-                                  All
-                              </button>
-
-                              <button
-                                  type="button"
-                                  tabindex="0"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Monthly"
-                              >
-                                  Monthly
-                              </button>
-
-                              <button
-                                  type="button"
-                                  tabindex="0"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Yearly"
-                              >
-                                  Yearly
-                              </button>
-
-                              <button
-                                  type="button"
-                                  tabindex="0"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Billing"
-                              >
-                                  Billing
-                              </button>
-                          </div>
-
-                      </div>
-
-                  </div>
-
-                  <!-- MOBILE CONTROLS -->
-                  <div class="responsive-mobile-actions dropdown mb-2">
-
-                      <button
-                          type="button"
-                          class="btn btn-light"
-                          data-bs-toggle="dropdown"
-                          aria-expanded="false"
-                          aria-label="Report history filters"
-                          title="Report history filters"
-                      >
-                          <i class="fa fa-ellipsis-v"></i>
-                      </button>
-
-                      <ul class="dropdown-menu dropdown-menu-end">
-
-                          <li>
-                              <h6 class="dropdown-header">
-                                  View
-                              </h6>
-                          </li>
-
-                          <li>
-                            <button
-                              type="button"
-                              class="dropdown-item"
-                              data-table-filter-value="all"
-                            >
-                              All
-                            </button>
-                          </li>
-
-                          <li>
-                              <button
-                                  type="button"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Monthly"
-                              >
-                                  Monthly
-                              </button>
-                          </li>
-
-                          <li>
-                              <button
-                                  type="button"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Yearly"
-                              >
-                                  Yearly
-                              </button>
-                          </li>
-
-                          <li>
-                              <button
-                                  type="button"
-                                  class="dropdown-item"
-                                  data-table-filter-value="Data Export"
-                              >
-                                  Data Export
-                              </button>
-                          </li>
-
-                      </ul>
-
-                  </div>
-
-              </div>
+            </div>
 
           </div>
 
-          <div
-            class="table-responsive mt-4"
-          >
+          <!-- REPORT HISTORY TABLE -->
+          <div class="table-responsive d-none d-lg-block mt-4">
+
             <table
               id="reports-export-table"
               class="table table-hovered scrollbar-hover nowrap w-100"
@@ -575,7 +559,10 @@
                 class="scrollbar-hover"
               ></tbody>
             </table>
+
           </div>
+
+          <div id="reports-export-table-mobile" class="d-lg-none mt-4"></div>
 
         </div>
 
@@ -585,4 +572,4 @@
 
   </div>
 
-</div>
+</section>

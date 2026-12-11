@@ -429,11 +429,11 @@ const settingsConfigurationPage = (() => {
     // Initialize the table with a small delay to ensure the tab is visible
     // and DataTables can properly calculate dimensions
     setTimeout(() => {
-      DataTableModule.init(
-        BACKUP_HISTORY_TABLE_TITLE,
-        "#" + BACKUP_HISTORY_TABLE_ID,
-        false,
-        {
+      DataTableModule.init({
+        title: BACKUP_HISTORY_TABLE_TITLE,
+        tableId: "#" + BACKUP_HISTORY_TABLE_ID,
+        debug: false,
+        options: {
           paging: false,
           scrollY: "420px",
           layout: {
@@ -446,7 +446,7 @@ const settingsConfigurationPage = (() => {
             0: "left",
           },
         },
-      );
+      });
     }, 50);
   }
 
@@ -725,11 +725,11 @@ const settingsConfigurationPage = (() => {
         return;
       }
 
-      const instance = DataTableModule.init(
-        OPERATION_LOGS_TABLE_TITLE,
-        tableSelector,
-        false,
-        {
+      const instance = DataTableModule.init({
+        title: OPERATION_LOGS_TABLE_TITLE,
+        tableId: tableSelector,
+        debug: false,
+        options: {
           paging: false,
           scrollY: "80vh",
           order: [[0, "desc"]],
@@ -740,7 +740,7 @@ const settingsConfigurationPage = (() => {
             bottomEnd: ["search"],
           },
         },
-      );
+      });
 
       if (instance) {
         applyOperationLogFilters();
@@ -930,7 +930,7 @@ const settingsConfigurationPage = (() => {
 
       header: `
         <div>
-          <div class="font-weight-bold">Formula Injection</div>
+          <div class="fw-bold">Formula Injection</div>
           <div class="text-muted small">
             Deploy formulas to selected Google Sheets.
           </div>
@@ -1088,7 +1088,7 @@ const settingsConfigurationPage = (() => {
             <div class="mb-3">
               <div class="small text-muted">Spreadsheet Target</div>
               <div
-                class="font-weight-bold"
+                class="fw-bold"
                 id="formulaReviewTarget"
               ></div>
             </div>
@@ -1096,7 +1096,7 @@ const settingsConfigurationPage = (() => {
             <div class="mb-3">
               <div class="small text-muted">Deployment Scope</div>
               <div
-                class="font-weight-bold"
+                class="fw-bold"
                 id="formulaReviewScope"
               ></div>
             </div>
@@ -1107,7 +1107,7 @@ const settingsConfigurationPage = (() => {
             >
               <div class="small text-muted">Sheet Tab Name</div>
               <div
-                class="font-weight-bold"
+                class="fw-bold"
                 id="formulaReviewSheet"
               ></div>
             </div>
@@ -1115,7 +1115,7 @@ const settingsConfigurationPage = (() => {
             <div class="mb-3">
               <div class="small text-muted">Cell Reference</div>
               <div
-                class="font-weight-bold"
+                class="fw-bold"
                 id="formulaReviewCell"
               ></div>
             </div>
@@ -1904,7 +1904,7 @@ const settingsConfigurationPage = (() => {
 
       header: `
       <div>
-        <div class="font-weight-bold">Export Formula List</div>
+        <div class="fw-bold">Export Formula List</div>
         <div class="text-muted small">
           Export formulas and cell values from a template sheet.
         </div>

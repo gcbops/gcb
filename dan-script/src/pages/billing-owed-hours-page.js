@@ -3,20 +3,24 @@ import {
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { DataTableModule } from "../components/data-table.js";
+import { TableModule } from "../tables/tables.js";
 import { AppUtils } from "../utils/utils.js";
 
 const billingOwedHoursPage = (() => {
   let initialized = false;
   let eventsBound = false;
 
-  let owedHoursData = {
-    records: [],
-    summary: {},
-  };
-
   const TABLE_ID = "#owed-hours-table";
   const TABLE_TITLE = "Owed Hours";
   const CACHE_KEY = "owedHours";
+  const MOBILE_CONTAINER_ID = "#owed-hours-mobile";
+
+  let owedHoursRequestVersion = 0;
+  let forceOwedHoursRefresh = false;
+
+  let owedHoursInitialLoad = true;
+  let owedHoursLatestDraw = -1;
+  let owedHoursLatestCacheIdentity = null;
 
   function init() {
     if (initialized) {
@@ -35,7 +39,10 @@ const billingOwedHoursPage = (() => {
     }
 
     initialized = false;
+    owedHoursInitialLoad = true;
+    owedHoursRequestVersion++;
 
+    TableModule.destroyMobileStackControls(TABLE_ID);
     DataTableModule.destroy(TABLE_ID);
   }
 
@@ -84,35 +91,15 @@ const billingOwedHoursPage = (() => {
   }
 
   async function loadOwedHours(forceRefresh = false) {
-    DataTableModule.showLoader(TABLE_ID);
+    if (forceRefresh) {
+      forceOwedHoursRefresh = true;
+      AppUtils.cacheClear(CACHE_KEY);
+    }
 
     try {
       const [sessionId, signature] = await getAuthArgs();
 
-      AppUtils.cachedGScriptCall(
-        CACHE_KEY,
-        "getBillingOwedHours",
-        [sessionId, signature],
-        (data) => {
-          if (!data || typeof data !== "object") {
-            renderOwedHoursSummary({});
-
-            DataTableModule.showError(TABLE_ID, "Unable to load owed hours.");
-
-            return;
-          }
-
-          owedHoursData = {
-            records: Array.isArray(data.records) ? data.records : [],
-            summary: data.summary || {},
-          };
-
-          populateYearFilter();
-          applyFilters();
-        },
-        false,
-        forceRefresh,
-      );
+      initOwedHoursDataTable(sessionId, signature);
     } catch (error) {
       if (handleInvalidSessionError(error)) {
         return;
@@ -122,7 +109,7 @@ const billingOwedHoursPage = (() => {
     }
   }
 
-  function populateYearFilter() {
+  function populateYearFilter(years = []) {
     const select = document.querySelector("#owed-hours-year-filter");
 
     if (!select) {
@@ -131,87 +118,34 @@ const billingOwedHoursPage = (() => {
 
     const currentValue = select.value || "all";
 
-    const years = new Set();
-
-    owedHoursData.records.forEach((row) => {
-      const date = parseRecordDate(row?.[4]);
-
-      if (date) {
-        years.add(date.getFullYear());
-      }
-    });
-
-    const sortedYears = [...years].sort((a, b) => b - a);
+    const sortedYears = [...new Set(years)]
+      .map(Number)
+      .filter(Number.isInteger)
+      .sort((a, b) => b - a);
 
     select.innerHTML = `
-      <option value="all">
-        All Years
-      </option>
-
+      <option value="all">All Years</option>
       ${sortedYears
         .map(
           (year) => `
-            <option value="${year}">
-              ${year}
-            </option>
+            <option value="${year}">${year}</option>
           `,
         )
         .join("")}
     `;
 
-    if (currentValue === "all" || sortedYears.includes(Number(currentValue))) {
-      select.value = currentValue;
-    } else {
-      select.value = "all";
-    }
-
-    // Select2Module.init("#owed-hours-year-filter");
+    select.value =
+      currentValue === "all" || sortedYears.includes(Number(currentValue))
+        ? currentValue
+        : "all";
   }
 
   function applyFilters() {
-    const yearSelect = document.querySelector("#owed-hours-year-filter");
+    if (!$.fn.DataTable.isDataTable(TABLE_ID)) {
+      return;
+    }
 
-    const monthSelect = document.querySelector("#owed-hours-month-filter");
-
-    const selectedYear = yearSelect?.value || "all";
-
-    const selectedMonth = monthSelect?.value || "all";
-
-    const filteredRecords = filterRecords(
-      owedHoursData.records,
-      selectedYear,
-      selectedMonth,
-    );
-
-    renderOwedHoursSummaryForFilter(filteredRecords);
-
-    renderOwedHours(filteredRecords);
-  }
-
-  function filterRecords(records, selectedYear, selectedMonth) {
-    return records.filter((row) => {
-      const date = parseRecordDate(row?.[4]);
-
-      if (!date) {
-        return false;
-      }
-
-      if (
-        selectedYear !== "all" &&
-        date.getFullYear() !== Number(selectedYear)
-      ) {
-        return false;
-      }
-
-      if (
-        selectedMonth !== "all" &&
-        date.getMonth() !== Number(selectedMonth)
-      ) {
-        return false;
-      }
-
-      return true;
-    });
+    $(TABLE_ID).DataTable().ajax.reload();
   }
 
   function parseRecordDate(value) {
@@ -242,22 +176,18 @@ const billingOwedHoursPage = (() => {
     return Number.isNaN(date.getTime()) ? null : date;
   }
 
-  function renderOwedHours(data) {
-    if (!Array.isArray(data)) {
-      DataTableModule.showError(TABLE_ID, "Unable to load owed hours.");
+  function formatRecordDate(value) {
+    const date = parseRecordDate(value);
 
-      return;
+    if (!date) {
+      return "—";
     }
 
-    if (!data.length) {
-      DataTableModule.showEmpty(TABLE_ID, "No outstanding hour records found.");
-
-      return;
-    }
-
-    DataTableModule.renderRows(TABLE_ID, data, createOwedHoursRow);
-
-    DataTableModule.init(TABLE_TITLE, TABLE_ID, false);
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
   }
 
   function renderOwedHoursSummary(summary) {
@@ -291,137 +221,424 @@ const billingOwedHoursPage = (() => {
     );
   }
 
-  function renderOwedHoursSummaryForFilter(records) {
-    let owedHours = 0;
+  function normalizeBillingStatus(value) {
+    const status = String(value || "")
+      .toUpperCase()
+      .replace(/[^A-Z\s]/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
 
-    const clients = new Set();
-    const projects = new Set();
-
-    records.forEach((row) => {
-      owedHours += Number(row?.[3]) || 0;
-
-      const client = String(row?.[0] || "").trim();
-
-      const project = String(row?.[2] || "").trim();
-
-      if (client) {
-        clients.add(client);
-      }
-
-      if (project) {
-        projects.add(project);
-      }
-    });
-
-    const totalHours = owedHoursData.records.reduce(
-      (total, row) => total + (Number(row?.[3]) || 0),
-      0,
-    );
-
-    const owedRate = totalHours > 0 ? owedHours / totalHours : 0;
-
-    const setMetric = (name, value) => {
-      const element = document.querySelector(`[data-owed-metric="${name}"]`);
-
-      if (element) {
-        element.textContent = value;
-      }
-    };
-
-    setMetric("owed-hours", AppUtils.formatHours(owedHours));
-
-    setMetric("owed-rate", AppUtils.formatPercent(owedRate));
-
-    setMetric("owed-records", records.length.toLocaleString());
-
-    setMetric("clients-owed", clients.size.toLocaleString());
-
-    setMetric("projects-owed", projects.size.toLocaleString());
-  }
-
-  function createOwedHoursRow(row) {
-    const tr = document.createElement("tr");
-
-    function normalizeBillingStatus(value) {
-      const status = String(value || "").toUpperCase();
-
-      if (status.includes("DISPUTED")) {
-        return "DISPUTED";
-      }
-
-      if (status.includes("OUTSTANDING")) {
-        return "OUTSTANDING";
-      }
-
-      if (status.includes("UNPAID")) {
-        return "UNPAID";
-      }
-
-      if (status.includes("INVOICED")) {
-        return "INVOICED";
-      }
-
-      if (status.includes("PAID")) {
-        return "PAID";
-      }
-
-      return status;
+    if (status.includes("DISPUTED")) {
+      return "DISPUTED";
     }
 
-    const status = normalizeBillingStatus(row?.[5]);
+    if (status.includes("OUTSTANDING")) {
+      return "OUTSTANDING";
+    }
 
-    const badgeClass =
+    if (status.includes("UNPAID")) {
+      return "UNPAID";
+    }
+
+    if (status.includes("INVOICED")) {
+      return "INVOICED";
+    }
+
+    if (status.includes("PAID")) {
+      return "PAID";
+    }
+
+    return status;
+  }
+
+  function getStatusBadgeClass(status) {
+    return (
       {
         PAID: "bg-success",
         UNPAID: "bg-danger",
         INVOICED: "bg-warning",
         OUTSTANDING: "bg-alternate",
         DISPUTED: "bg-dark",
-      }[status] || "bg-secondary";
-
-    tr.innerHTML = `
-      <td>
-        ${AppUtils.escapeHtml(row?.[0] ?? "")}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(row?.[1] ?? "")}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(row?.[2] ?? "")}
-      </td>
-
-      <td class="text-center">
-        ${AppUtils.formatHours(row?.[3] ?? 0)}
-      </td>
-
-      <td>
-        ${AppUtils.escapeHtml(formatRecordDate(row?.[4]))}
-      </td>
-
-      <td class="text-center">
-        <span class="badge ${badgeClass}">
-          ${AppUtils.escapeHtml(status)}
-        </span>
-      </td>
-    `;
-
-    return tr;
+      }[status] || "bg-secondary"
+    );
   }
 
-  function formatRecordDate(value) {
-    const date = parseRecordDate(value);
+  function initOwedHoursDataTable(sessionId, signature) {
+    owedHoursRequestVersion++;
 
-    if (!date) {
-      return "—";
+    owedHoursInitialLoad = true;
+    owedHoursLatestDraw = -1;
+    owedHoursLatestCacheIdentity = null;
+
+    TableModule.destroyMobileStackControls(TABLE_ID);
+    DataTableModule.destroy(TABLE_ID);
+
+    DataTableModule.init({
+      title: TABLE_TITLE,
+      tableId: TABLE_ID,
+      debug: false,
+
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        ordering: true,
+        orderMulti: false,
+        deferRender: true,
+        scrollCollapse: true,
+
+        paging: true,
+        pageLength: 10,
+        lengthMenu: [10, 25, 50, 100],
+
+        order: [[4, "desc"]],
+
+        layout: {
+          topStart: null,
+          topEnd: null,
+          bottomStart: ["info", "pageLength"],
+          bottomEnd: ["search", "paging"],
+        },
+
+        columns: [
+          {
+            data: 0,
+            render: (value, type) =>
+              type === "display"
+                ? AppUtils.escapeHtml(value ?? "")
+                : (value ?? ""),
+          },
+          {
+            data: 1,
+            render: (value, type) =>
+              type === "display"
+                ? AppUtils.escapeHtml(value ?? "")
+                : (value ?? ""),
+          },
+          {
+            data: 2,
+            render: (value, type) =>
+              type === "display"
+                ? AppUtils.escapeHtml(value ?? "")
+                : (value ?? ""),
+          },
+          {
+            data: 3,
+            className: "text-center",
+            render: (value, type) =>
+              type === "display"
+                ? AppUtils.formatHours(value ?? 0)
+                : Number(value ?? 0),
+          },
+          {
+            data: 4,
+            render: (value, type) =>
+              type === "display"
+                ? AppUtils.escapeHtml(formatRecordDate(value))
+                : (value ?? ""),
+          },
+          {
+            data: 5,
+            className: "text-center",
+            render: (value, type) => {
+              const status = normalizeBillingStatus(value);
+
+              return type === "display"
+                ? `<span class="badge ${getStatusBadgeClass(status)}">${AppUtils.escapeHtml(status)}</span>`
+                : status;
+            },
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: "getBillingOwedHours",
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+
+            onSuccess: (result) => {
+              if (!result || !Array.isArray(result.records)) {
+                fail(new Error("Unable to load owed hours."));
+                return;
+              }
+
+              done({
+                data: result.records,
+                recordsTotal: result.recordsTotal ?? 0,
+                recordsFiltered: result.recordsFiltered ?? 0,
+                summary: result.summary || {},
+                availableYears: result.availableYears || [],
+              });
+            },
+
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: 5 * 60 * 1000,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const requestVersion = owedHoursRequestVersion;
+
+            const [sessionId, signature] = await getAuthArgs();
+
+            if (!initialized || requestVersion !== owedHoursRequestVersion) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            const year = $("#owed-hours-year-filter").val() || "all";
+            const month = $("#owed-hours-month-filter").val() || "all";
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              CACHE_KEY,
+              [sessionId, signature],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+                year,
+                month,
+              },
+            );
+
+            if (request.draw >= owedHoursLatestDraw) {
+              owedHoursLatestDraw = request.draw;
+              owedHoursLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+
+              context: {
+                sessionId,
+                signature,
+                request: {
+                  ...request,
+                  year,
+                  month,
+                  search: request.search?.value || "",
+                },
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            initialized &&
+            context.requestVersion === owedHoursRequestVersion &&
+            context.request.draw === owedHoursLatestDraw &&
+            context.cacheIdentity === owedHoursLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceOwedHoursRefresh;
+            forceOwedHoursRefresh = false;
+
+            return shouldBypass;
+          },
+
+          onCacheMiss: (context) => {
+            if (!context) {
+              return;
+            }
+
+            const table = DataTableModule.getInstance(TABLE_ID);
+            const hasExistingRows = table && table.rows().any();
+
+            if (!hasExistingRows && owedHoursInitialLoad) {
+              DataTableModule.showLoaderDelayed(TABLE_ID, {
+                delay: 3000,
+                message: "Loading owed hours...",
+                mobileContainerId: MOBILE_CONTAINER_ID,
+              });
+            }
+          },
+
+          onCachedData: (response) => {
+            applyOwedHoursResponse(response);
+          },
+
+          onFreshData: (response) => {
+            applyOwedHoursResponse(response);
+          },
+
+          onError: (error, context, request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            DataTableModule.clearLoaderDelay(TABLE_ID, MOBILE_CONTAINER_ID);
+
+            owedHoursInitialLoad = false;
+
+            if (!handleInvalidSessionError(error)) {
+              const message = error?.message || "Unable to load owed hours.";
+
+              console.error(message, error);
+              TableModule.showRegularTableError(TABLE_ID, message);
+              AppUtils.errorDataMobileLoader(message, MOBILE_CONTAINER_ID);
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+
+        emptyState: {
+          icon: "pe-7s-attention",
+          title: "No outstanding hour records found",
+          message: "There are currently no unpaid or invoiced hour records.",
+        },
+
+        initialState: {
+          icon: "pe-7s-attention",
+          title: "Owed Hour Records",
+          message:
+            "Your outstanding hour records will appear here once loaded.",
+        },
+      },
+    });
+
+    initOwedHoursMobileControls();
+  }
+
+  function applyOwedHoursResponse(response) {
+    if (!response || !Array.isArray(response.data)) {
+      return;
     }
 
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
+    DataTableModule.clearLoaderDelay(TABLE_ID, MOBILE_CONTAINER_ID);
+
+    owedHoursInitialLoad = false;
+
+    populateYearFilter(response.availableYears || []);
+    renderOwedHoursSummary(response.summary || {});
+  }
+
+  function initOwedHoursMobileControls() {
+    TableModule.initMobileStackControls({
+      tableId: TABLE_ID,
+      containerId: MOBILE_CONTAINER_ID,
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+
+      pageSizes: [10, 20, 50],
+
+      sortColumns: [
+        { column: 0, label: "Client" },
+        { column: 1, label: "Type" },
+        { column: 2, label: "Project" },
+        { column: 3, label: "Hours" },
+        { column: 4, label: "Date" },
+        { column: 5, label: "Status" },
+      ],
+
+      defaultSortColumn: 4,
+      defaultSortDirection: "desc",
+
+      onRender: (rows) => renderOwedHoursMobileStack(rows),
     });
+  }
+
+  function renderOwedHoursMobileStack(rows = []) {
+    const $container = $(MOBILE_CONTAINER_ID);
+
+    if (!$container.length) {
+      return;
+    }
+
+    if (!rows.length) {
+      $container.html(`
+        <div class="admin-client-empty">
+          <i class="fa fa-folder-open"></i>
+          <strong>No outstanding hour records found</strong>
+          <span>There are currently no unpaid or invoiced hour records.</span>
+        </div>
+      `);
+
+      return;
+    }
+
+    const cards = rows.map((record, index) => {
+      const client = String(record?.[0] ?? "").trim();
+      const type = String(record?.[1] ?? "").trim();
+      const project = String(record?.[2] ?? "").trim();
+      const hours = record?.[3];
+      const date = record?.[4];
+      const status = normalizeBillingStatus(record?.[5]);
+
+      return `
+        <div class="table-details-mobile-stack-card">
+
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>
+                ${AppUtils.escapeHtml(client || "Unknown Client")}
+              </strong>
+
+              <small>
+                ${AppUtils.escapeHtml(project || "No Project")}
+              </small>
+            </div>
+
+            <span class="badge bg-light text-muted">
+              #${index + 1}
+            </span>
+          </div>
+
+          <div class="table-details-mobile-stack-summary">
+
+            <div>
+              <span>Hours</span>
+              <strong>${AppUtils.formatHours(Number(hours) || 0)}</strong>
+            </div>
+
+            <div>
+              <span>Type</span>
+              <strong>${AppUtils.escapeHtml(type || "—")}</strong>
+            </div>
+
+            <div>
+              <span>Status</span>
+              <strong>
+                <span class="badge ${getStatusBadgeClass(status)}">
+                  ${AppUtils.escapeHtml(status || "—")}
+                </span>
+              </strong>
+            </div>
+
+          </div>
+
+          <div class="table-details-mobile-stack-footer">
+            <div>
+              <span>Date</span>
+
+              <strong>
+                ${AppUtils.escapeHtml(formatRecordDate(date))}
+              </strong>
+            </div>
+          </div>
+
+        </div>
+      `;
+    });
+
+    $container.html(cards.join(""));
   }
 
   async function syncBillingRecords(button) {
@@ -441,7 +658,6 @@ const billingOwedHoursPage = (() => {
 
           if (!response?.success) {
             AppUtils.showError("Unable to sync Billing Records.");
-
             return;
           }
 
@@ -489,3 +705,4 @@ const billingOwedHoursPage = (() => {
 })();
 
 export { billingOwedHoursPage };
+

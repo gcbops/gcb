@@ -171,7 +171,7 @@ const performanceTargetPage = (() => {
 
       header: `
       <div>
-        <h5 class="modal-title font-weight-bold mb-0">
+        <h5 class="modal-title fw-bold mb-0">
           Edit ${label}
         </h5>
         <div class="font-size-xs text-muted mt-1">
@@ -186,7 +186,7 @@ const performanceTargetPage = (() => {
           <div class="form-group mb-0 text-left">
             <label
               for="${inputId}"
-              class="form-label font-weight-bold"
+              class="form-label fw-bold"
             >
               ${label}
             </label>

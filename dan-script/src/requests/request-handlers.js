@@ -8,6 +8,7 @@ import { AppUtils } from "../utils/utils.js";
 import { ReportGenerator } from "../reports/generator.js";
 import { ActivityToday } from "../tables/activity-today.js";
 import { settingsConfigurationPage } from "../pages/config-page.js";
+import { ProjectDirectory } from "../projects/project-directory.js";
 
 function callGScriptAsync(gscriptFunc, args) {
   return new Promise((resolve, reject) => {
@@ -50,7 +51,6 @@ function confirmNewProjects(newProjects) {
     const ns = ".newProjectConfirm";
 
     let settled = false;
-    let confirmed = false;
 
     const finish = (result) => {
       if (settled) {
@@ -58,7 +58,9 @@ function confirmNewProjects(newProjects) {
       }
 
       settled = true;
-      confirmed = result;
+
+      // Resolve immediately instead of waiting for the modal transition.
+      resolve(result);
 
       AppUtils.closeModal(modalSelector);
     };
@@ -119,13 +121,8 @@ function confirmNewProjects(newProjects) {
       onClose($modal) {
         $modal.off(ns);
 
-        // Closing with the X or another dismiss action means cancel.
-        if (!settled) {
-          settled = true;
-          confirmed = false;
-        }
-
-        resolve(confirmed);
+        // X button, backdrop, or other dismissal.
+        finish(false);
       },
     });
   });
@@ -404,6 +401,17 @@ RequestManager.registerHandler(
       "success",
     );
 
+    if(needsProjectSync) {
+      if ($("#project-directory-feedback").length) {
+        AppUtils.showFeedback("New Project successfully added.", {
+          target: "#project-directory-feedback",
+          type: "success",
+        });
+
+        ProjectDirectory.loadProjectDirectory();
+      }
+    }
+
     return {
       client: clientName,
       requestId,
@@ -418,16 +426,547 @@ RequestManager.registerHandler(
 RequestManager.registerHandler(
   "generate-report",
   async (payload, { requestId, updateProgress }) => {
+    const startedAt = Date.now();
+
+    const log = (stage, data = null) => {
+      console.log(
+        `[Generate Report] ${stage} | ${Date.now() - startedAt}ms`,
+        data ?? "",
+      );
+    };
+
     if (!requestId) {
       throw new Error("Missing request ID for report generation.");
     }
 
-    updateProgress("Preparing report request");
-
-    return ReportGenerator.generateReportRequest(payload, {
+    log("Handler started", {
       requestId,
-      updateProgress,
+      payload,
     });
+
+    try {
+      log("Updating initial progress");
+
+      updateProgress("Preparing report request");
+
+      log("Initial progress updated");
+
+      log("Checking ReportGenerator availability", {
+        available: typeof ReportGenerator !== "undefined",
+        method:
+          typeof ReportGenerator?.generateReportRequest,
+      });
+
+      log("Calling ReportGenerator.generateReportRequest");
+
+      const result = await ReportGenerator.generateReportRequest(payload, {
+        requestId,
+
+        updateProgress: (stage) => {
+          log("Progress update", { stage });
+
+          updateProgress(stage);
+        },
+      });
+
+      log("ReportGenerator returned successfully", result);
+
+      return result;
+    } catch (error) {
+      console.error("[Generate Report] Failed", {
+        requestId,
+        elapsedMs: Date.now() - startedAt,
+        message: error?.message || String(error),
+        stack: error?.stack || "",
+      });
+
+      throw error;
+    } finally {
+      log("Handler finished");
+    }
+  },
+);
+
+// generate-organization-report — Admin Reports
+RequestManager.registerHandler(
+  "generate-organization-report",
+  async (payload, { requestId, updateProgress }) => {
+    if (!requestId) {
+      throw new Error("Missing request ID for organization report generation.");
+    }
+
+    const { type, month, year } = payload || {};
+
+    if (!["monthly", "yearly"].includes(type)) {
+      throw new Error("Invalid organization report type.");
+    }
+
+    if (!Number.isInteger(Number(year)) || Number(year) < 2024) {
+      throw new Error("A valid organization report year is required.");
+    }
+
+    if (
+      type === "monthly" &&
+      (!Number.isInteger(Number(month)) ||
+        Number(month) < 1 ||
+        Number(month) > 12)
+    ) {
+      throw new Error("A valid organization report month is required.");
+    }
+
+    updateProgress("Authorizing organization report generation");
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    const getProgress = () =>
+      callGScriptAsync("getOrganizationReportProgress", [
+        sessionId,
+        signature,
+        requestId,
+      ]);
+
+    const reconcile = () =>
+      callGScriptAsync("reconcileOrganizationReportOperation", [
+        sessionId,
+        signature,
+        requestId,
+      ]);
+
+    const getStatus = (result) =>
+      String(result?.status || result?.operationStatus || "").toUpperCase();
+
+    // -------------------------------------------------------
+    // 1. GENERATE ORGANIZATION REPORT
+    // -------------------------------------------------------
+
+    updateProgress(
+      type === "monthly"
+        ? `Generating organization monthly report for ${month}/${year}`
+        : `Generating organization yearly report for ${year}`,
+    );
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    let generationSettled = false;
+
+    // Start generation without blocking progress polling.
+    const generationPromise = callGScriptAsync(
+      "generateOrganizationReportPDF",
+      [
+        sessionId,
+        signature,
+        type,
+        type === "monthly" ? Number(month) : null,
+        Number(year),
+        requestId,
+      ],
+    ).then(
+      (result) => {
+        generationSettled = true;
+        return { result };
+      },
+      (error) => {
+        generationSettled = true;
+        return { error };
+      },
+    );
+
+    // Poll backend progress while generation is running.
+    while (!generationSettled) {
+      await sleep(3000);
+
+      if (generationSettled) {
+        break;
+      }
+
+      try {
+        const progress = await getProgress();
+
+        const stage = String(progress?.progress || "").trim();
+        const status = getStatus(progress);
+
+        if (stage) {
+          updateProgress(stage);
+        }
+
+        if (status === "COMPLETED") {
+          updateProgress("Organization report generated successfully");
+          break;
+        }
+
+        if (status === "FAILED" || status === "RETRYABLE") {
+          break;
+        }
+      } catch (error) {
+        // A temporary polling failure should not interrupt generation.
+        console.warn("[Organization Report] Progress polling failed:", error);
+      }
+    }
+
+    const generationOutcome = await generationPromise;
+
+    const generationResult = generationOutcome.result || null;
+    const generationError = generationOutcome.error || null;
+
+    if(generationError) {
+      console.error(
+        "[Organization Report] Generation outcome:",
+        generationError || generationResult,
+      );
+    }
+
+    // A confirmed completion response is sufficient.
+    if (getStatus(generationResult) === "COMPLETED") {
+      updateProgress("Organization report generated successfully");
+
+      return {
+        ...generationResult,
+        success: true,
+        requestId,
+        reportType: type,
+      };
+    }
+
+    // -------------------------------------------------------
+    // 2. VERIFY BACKEND OPERATION STATUS
+    // -------------------------------------------------------
+
+    updateProgress("Verifying organization report generation");
+
+    let progress;
+
+    try {
+      progress = await getProgress();
+
+      // console.log("[Organization Report] Backend progress:", progress);
+    } catch (error) {
+      const cause = generationError || error;
+
+      const message = generationError
+        ? "The report generation response was lost and its backend status could not be verified. Retry this request using the same request ID."
+        : error?.message || "Unable to verify organization report generation.";
+
+      const wrappedError = new Error(message);
+      wrappedError.cause = cause;
+      throw wrappedError;
+    }
+
+    let status = getStatus(progress);
+
+    // -------------------------------------------------------
+    // 3. ATTEMPT BACKEND RECOVERY IF STILL PROCESSING
+    // -------------------------------------------------------
+
+    if (status === "PROCESSING") {
+      updateProgress("Checking organization report recovery");
+
+      try {
+        await reconcile();
+        progress = await getProgress();
+        status = getStatus(progress);
+      } catch (error) {
+        throw new Error(
+          "The organization report is still processing or its recovery could not be verified. Retry this request later using the same request ID.",
+          { cause: error },
+        );
+      }
+    }
+
+    // -------------------------------------------------------
+    // 4. HANDLE FINAL STATUS
+    // -------------------------------------------------------
+
+    if (status === "COMPLETED") {
+      updateProgress("Organization report generated successfully");
+
+      return {
+        ...(generationResult || {}),
+        ...progress,
+        success: true,
+        requestId,
+        reportType: type,
+      };
+    }
+
+    if (status === "RETRYABLE") {
+      throw new Error(
+        progress?.progress ||
+          progress?.message ||
+          "Organization report generation can be retried.",
+      );
+    }
+
+    if (status === "FAILED") {
+      throw new Error(
+        progress?.progress ||
+          progress?.message ||
+          "Organization report generation failed.",
+      );
+    }
+
+    if (status === "PROCESSING") {
+      throw new Error(
+        "The organization report is still processing. Please retry this request later. The same request ID will be reused.",
+      );
+    }
+
+    throw new Error(
+      generationError?.message ||
+        progress?.message ||
+        "Organization report generation could not be confirmed.",
+      { cause: generationError || undefined },
+    );
+  },
+);
+
+// generate-organization-billing-csv — Admin Reports
+RequestManager.registerHandler(
+  "generate-organization-billing-csv",
+  async (payload, { requestId, updateProgress }) => {
+    if (!requestId) {
+      throw new Error("Missing request ID for organization CSV generation.");
+    }
+
+    const { startDate, endDate } = payload || {};
+
+    const validDate = (value) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
+
+    if (!validDate(startDate) || !validDate(endDate)) {
+      throw new Error("A valid organization CSV date range is required.");
+    }
+
+    if (startDate > endDate) {
+      throw new Error("The start date cannot be later than the end date.");
+    }
+
+    updateProgress("Authorizing organization billing CSV export");
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    const getProgress = () =>
+      callGScriptAsync("getOrganizationBillingCSVProgress", [
+        sessionId,
+        signature,
+        requestId,
+      ]);
+
+    const reconcile = () =>
+      callGScriptAsync("reconcileOrganizationBillingCSVOperation", [
+        sessionId,
+        signature,
+        requestId,
+      ]);
+
+    const getStatus = (result) =>
+      String(result?.status || result?.operationStatus || "").toUpperCase();
+
+    // -------------------------------------------------------
+    // 1. CHECK FOR AN EXISTING DATE-RANGE EXPORT
+    // -------------------------------------------------------
+
+    updateProgress("Checking for an existing organization CSV export");
+
+    const existing = await callGScriptAsync(
+      "checkExistingOrganizationBillingCSVExport",
+      [sessionId, signature, startDate, endDate],
+    );
+
+    if (existing?.exists) {
+      const choice = await ReportGenerator.confirmExistingReport(
+        existing.report,
+      );
+
+      if (choice?.cancelled) {
+        return { cancelled: true };
+      }
+
+      if (choice?.downloaded) {
+        return {
+          success: true,
+          downloaded: true,
+          reportType: "csv",
+          reportName: choice.reportName || existing.report.name,
+          reportUrl: existing.report.link,
+          fileId: existing.report.fileId,
+          startDate,
+          endDate,
+        };
+      }
+    }
+
+    // -------------------------------------------------------
+    // 2. START GENERATION
+    // -------------------------------------------------------
+
+    updateProgress("Generating organization billing CSV");
+
+    const sleep = (ms) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+
+    let generationSettled = false;
+
+    const generationPromise = callGScriptAsync(
+      "saveOrganizationBillingRecordsCSV",
+      [
+        sessionId,
+        signature,
+        startDate,
+        endDate,
+        requestId,
+      ],
+    ).then(
+      (result) => {
+        generationSettled = true;
+        return { result };
+      },
+      (error) => {
+        generationSettled = true;
+        return { error };
+      },
+    );
+
+    // -------------------------------------------------------
+    // 3. POLL BACKEND PROGRESS
+    // -------------------------------------------------------
+
+    while (!generationSettled) {
+      await sleep(3000);
+
+      if (generationSettled) {
+        break;
+      }
+
+      try {
+        const progress = await getProgress();
+        const stage = String(progress?.progress || "").trim();
+        const status = getStatus(progress);
+
+        if (stage) {
+          updateProgress(stage);
+        }
+
+        if (status === "COMPLETED") {
+          updateProgress("Organization billing CSV generated successfully");
+          break;
+        }
+
+        if (status === "FAILED" || status === "RETRYABLE") {
+          break;
+        }
+      } catch (error) {
+        console.warn(
+          "[Organization Billing CSV] Progress polling failed:",
+          error,
+        );
+      }
+    }
+
+    const outcome = await generationPromise;
+
+    const generationResult = outcome.result || null;
+    const generationError = outcome.error || null;
+
+    // -------------------------------------------------------
+    // 4. HANDLE CONFIRMED COMPLETION
+    // -------------------------------------------------------
+
+    if (getStatus(generationResult) === "COMPLETED") {
+      updateProgress("Organization billing CSV generated successfully");
+
+      return {
+        ...generationResult,
+        success: true,
+        requestId,
+        reportType: "csv",
+      };
+    }
+
+    // -------------------------------------------------------
+    // 5. VERIFY BACKEND STATUS
+    // -------------------------------------------------------
+
+    updateProgress("Verifying organization billing CSV generation");
+
+    let progress;
+
+    try {
+      progress = await getProgress();
+    } catch (error) {
+      const responseLostError = new Error(
+        "The organization CSV generation response was lost and its backend status could not be verified. Retry using the same request ID.",
+      );
+
+      responseLostError.cause = generationError || error;
+
+      throw responseLostError;
+    }
+
+    let status = getStatus(progress);
+
+    // -------------------------------------------------------
+    // 6. ATTEMPT RECOVERY
+    // -------------------------------------------------------
+
+    if (status === "PROCESSING") {
+      updateProgress("Checking organization CSV recovery");
+
+      try {
+        await reconcile();
+
+        progress = await getProgress();
+        status = getStatus(progress);
+      } catch (error) {
+        throw new Error(
+          "The organization CSV is still processing or its recovery could not be verified. Retry later using the same request ID.",
+          { cause: error },
+        );
+      }
+    }
+
+    // -------------------------------------------------------
+    // 7. HANDLE FINAL STATUS
+    // -------------------------------------------------------
+
+    if (status === "COMPLETED") {
+      updateProgress("Organization billing CSV generated successfully");
+
+      return {
+        ...(generationResult || {}),
+        ...progress,
+        success: true,
+        requestId,
+        reportType: "csv",
+        reportUrl: progress.reportUrl || generationResult?.reportUrl,
+      };
+    }
+
+    if (status === "RETRYABLE") {
+      throw new Error(
+        progress?.progress ||
+          "Organization billing CSV generation can be retried.",
+      );
+    }
+
+    if (status === "FAILED") {
+      throw new Error(
+        progress?.progress ||
+          "Organization billing CSV generation failed.",
+      );
+    }
+
+    if (status === "PROCESSING") {
+      throw new Error(
+        "The organization CSV is still processing. Please retry later using the same request ID.",
+      );
+    }
+
+    throw new Error(
+      generationError?.message ||
+        progress?.progress ||
+        "Organization billing CSV generation could not be confirmed.",
+      { cause: generationError || undefined },
+    );
   },
 );
 
@@ -769,6 +1308,138 @@ RequestManager.registerHandler(
   },
 );
 
+
+// update-client-record-status - Admin / Workforce
+RequestManager.registerHandler(
+  "update-admin-client-record-status",
+  async (payload, { requestId, updateProgress }) => {
+    const managerId = String(payload?.managerId || "").trim();
+    const operations = payload?.operations;
+
+    // Support both the new multi-client payload and legacy single-client requests.
+    const clientNames = [
+      ...new Set(
+        [
+          ...(Array.isArray(payload?.clientNames) ? payload.clientNames : []),
+          payload?.clientName,
+          ...(Array.isArray(operations)
+            ? operations.map((operation) => operation?.clientName)
+            : []),
+        ]
+          .map((name) => String(name || "").trim())
+          .filter(Boolean),
+      ),
+    ];
+
+    if (!managerId) {
+      throw new Error("A manager must be selected.");
+    }
+
+    if (!Array.isArray(operations) || !operations.length) {
+      throw new Error("At least one status update is required.");
+    }
+
+    // Every operation must identify its target client, unless the
+    // legacy top-level clientName can be used as a fallback.
+    const unresolvedOperations = operations.filter(
+      (operation) =>
+        !String(operation?.clientName || payload?.clientName || "").trim(),
+    );
+
+    if (unresolvedOperations.length) {
+      throw new Error(
+        `${unresolvedOperations.length} operation(s) are missing a client name.`,
+      );
+    }
+
+    updateProgress("Authorizing organization status updates");
+
+    const [sessionId, signature] = await getAuthArgs();
+
+    updateProgress(
+      `Updating ${operations.length} record(s) across ${clientNames.length} client(s)`,
+    );
+
+    const response = await callGScriptAsync(
+      "updateAdminClientRecordStatuses",
+      [
+        sessionId,
+        signature,
+        {
+          managerId,
+          clientNames,
+          operations,
+          requestId,
+
+          // Retain legacy fields when they exist.
+          ...(payload?.clientName
+            ? { clientName: payload.clientName }
+            : {}),
+          ...(payload?.sheetId !== null
+            ? { sheetId: payload.sheetId }
+            : {}),
+        },
+      ],
+    );
+
+    const results = response?.results || [];
+    const failed = results.filter((item) => !item.success);
+    const succeeded = results.length - failed.length;
+
+    // Refresh the page if at least one record was successfully updated.
+    // This also handles partially successful batches.
+    if (succeeded > 0) {
+      const updatedClientNames = [
+        ...new Set(
+          results
+            .filter((item) => item.success)
+            .map((item) => String(item.clientName || "").trim())
+            .filter(Boolean),
+        ),
+      ];
+
+      document.dispatchEvent(
+        new CustomEvent("gcb:admin-client-record-status-updated", {
+          detail: {
+            managerId,
+            clientNames: updatedClientNames.length
+              ? updatedClientNames
+              : clientNames,
+            // Retain singular clientName for existing listeners.
+            clientName:
+              updatedClientNames.length === 1
+                ? updatedClientNames[0]
+                : "",
+            results,
+          },
+        }),
+      );
+    }
+
+    if (!response?.success || failed.length) {
+      const error = new Error(
+        `${failed.length} of ${operations.length} status update(s) failed. ` +
+          "Review the operation results before retrying.",
+      );
+
+      error.results = results;
+      throw error;
+    }
+
+    updateProgress("Organization client statuses updated successfully");
+
+    return {
+      success: true,
+      managerId,
+      clientNames,
+      succeeded,
+      failed: 0,
+      results,
+    };
+  },
+);
+
+
 // formula-clone — Settings
 RequestManager.registerHandler(
   "formula-clone",
@@ -783,30 +1454,171 @@ RequestManager.registerHandler(
       throw new Error("Formula clone configuration is incomplete.");
     }
 
+    const operationId = String(requestId)
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 150);
+
     const [sessionId, signature] = await getAuthArgs();
 
-    updateProgress("Preparing formula clone deployment");
+    const BATCH_SIZE = 2;
+    let batchCount = 0;
 
-    const result = await callGScriptAsync("executeFormulaClone", [
-      sessionId,
-      signature,
-      target,
-      sheetName,
-      cloneMode,
-      true,
-    ]);
+    updateProgress("Initializing formula clone deployment");
 
-    if (!result || typeof result !== "object") {
-      throw new Error("The formula clone operation returned an invalid response.");
-    }
+    // -------------------------------------------------------
+    // 1. INITIALIZE
+    // -------------------------------------------------------
 
-    updateProgress(
-      result.success
-        ? "Formula clone deployment completed"
-        : "Formula clone deployment finished with errors",
+    const initialization = await callGScriptAsync(
+      "initializeFormulaCloneDeployment",
+      [
+        sessionId,
+        signature,
+        operationId,
+        target,
+        sheetName,
+        cloneMode,
+      ],
     );
 
-    return result;
+    if (!initialization || !initialization.success) {
+      throw new Error(
+        "Could not initialize the formula clone deployment.",
+      );
+    }
+
+    if (initialization.status === "backup_failed") {
+      throw new Error(
+        "This deployment has a previous backup failure. " +
+        "Review its deployment record before proceeding.",
+      );
+    }
+
+    // -------------------------------------------------------
+    // 2. PROCESS BACKUP + DEPLOYMENT BATCHES
+    // -------------------------------------------------------
+
+    while (true) {
+      batchCount++;
+
+      if (batchCount > 500) {
+        throw new Error(
+          "Formula clone exceeded the maximum batch count. " +
+            "The saved deployment can be inspected and resumed.",
+        );
+      }
+
+      const result = await callGScriptAsync(
+        "processFormulaCloneDeploymentBatch",
+        [sessionId, signature, operationId, BATCH_SIZE],
+      );
+
+      if (!result || typeof result !== "object") {
+        throw new Error(
+          "The formula clone batch returned an invalid response.",
+        );
+      }
+
+      if (result.phase === "backups") {
+        updateProgress(
+          `Creating backups: ${result.backupCompleted || 0} / ` +
+            `${result.totalDestinations || 0}`,
+        );
+
+        continue;
+      }
+
+      if (result.phase === "deployment") {
+        updateProgress(
+          `Deploying formulas: ${result.updated || 0} updated, ` +
+            `${result.failed || 0} failed`,
+        );
+
+        continue;
+      }
+
+      if (result.phase === "completed" && result.completed === true) {
+        break;
+      }
+
+      if (result.status === "backup_failed") {
+        throw new Error(
+          "Formula clone backup failed. No deployment was performed. " +
+            "Please review the saved backup record.",
+        );
+      }
+
+      throw new Error(
+        `Unexpected formula clone deployment state: ${result.phase || "unknown"}`,
+      );
+    }
+
+    // -------------------------------------------------------
+    // 3. RETRIEVE FINAL RESULTS
+    // -------------------------------------------------------
+
+    updateProgress("Retrieving formula clone deployment results");
+
+    const finalResult = await callGScriptAsync(
+      "getFormulaCloneDeploymentStatus",
+      [
+        sessionId,
+        signature,
+        operationId,
+      ],
+    );
+
+    if (!finalResult || !finalResult.success) {
+      throw new Error(
+        "Could not retrieve the final formula clone deployment results.",
+      );
+    }
+
+    const backups = (finalResult.destinations || [])
+      .filter((item) => item.backup)
+      .map((item) => ({
+        managerId: item.managerId,
+        spreadsheetName: item.spreadsheetName,
+        sheetName: item.sheetName,
+        ...item.backup,
+      }));
+
+    const txtBackups = (finalResult.destinations || [])
+      .filter((item) => item.txtBackup)
+      .map((item) => ({
+        managerId: item.managerId,
+        spreadsheetName: item.spreadsheetName,
+        ...item.txtBackup,
+      }));
+
+    updateProgress(
+      finalResult.failed > 0
+        ? "Formula clone completed with errors"
+        : "Formula clone deployment completed",
+    );
+
+    return {
+      success: finalResult.status === "completed" &&
+        finalResult.failed === 0,
+
+      operationId,
+      target: finalResult.target,
+      sheetName: finalResult.sheetName,
+      cloneMode: finalResult.cloneMode,
+
+      updated: finalResult.updated,
+      failed: finalResult.failed,
+
+      skipped: finalResult.skipped || [],
+      backups,
+      txtBackups,
+
+      results: finalResult.results || [],
+      destinations: finalResult.destinations || [],
+
+      status: finalResult.status,
+      phase: finalResult.phase,
+    };
   },
 );
 

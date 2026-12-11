@@ -100,11 +100,28 @@ const clientActivityPage = (() => {
 
     document.addEventListener("gcb:hours-recorded", handleHoursRecorded);
 
-    ClientDataService.renderClientDataByStatus(
-      "Client Tracker - Today",
-      "Activity Today",
-      "Activity Today"
-    );
+    // console.log("[ActivityToday] Page initialization started.");
+    DataTableModule.showInitialState("#table", {
+      icon: "pe-7s-clock",
+      title: "Activity Today",
+      message: "Today's client activities will appear here once available.",
+    });
+
+    ActivityToday.refreshSourceData((success) => {
+      // console.log("[ActivityToday] Initial source refresh result:", success);
+
+      if (!success) {
+        console.warn(
+          "[ActivityToday] Source refresh failed. Attempting normal table rendering.",
+        );
+      }
+
+      ClientDataService.renderClientDataByStatus(
+        "Client Tracker - Today",
+        "Activity Today",
+        "Activity Today",
+      );
+    });
 
     TableClientSelector.init();
 
