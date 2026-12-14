@@ -19,10 +19,6 @@ function doGet(e) {
   return template
     .evaluate()
     .setTitle("Go Crayons GS")
-    .addMetaTag(
-      "viewport",
-      "width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,shrink-to-fit=no",
-    )
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
