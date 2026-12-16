@@ -276,6 +276,11 @@
       return;
     }
 
+    console.log("[GCB Wrapper] Incoming GAS message:", {
+      type: event.data?.type,
+      origin: event.origin,
+    });
+
     // Temporary diagnostic: identify the exact incoming message.
     console.log("[GCB Wrapper] Incoming message:", {
       type: event.data?.type,
@@ -388,10 +393,17 @@
       "GCB_NAVIGATION"
     ) {
       console.warn(
-          "[GCB Wrapper] Unrecognized message type:",
-          event.data?.type,
-          event.data,
-        );
+        "[GCB Wrapper] Unrecognized message received:",
+        {
+          type: event.data?.type,
+          dataType: typeof event.data,
+          dataKeys:
+            event.data && typeof event.data === "object"
+              ? Object.keys(event.data)
+              : [],
+          data: event.data,
+        },
+      );
       return;
     }
 

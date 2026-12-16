@@ -248,7 +248,8 @@ const GcbLoginModule = (() => {
 
             if (result?.status === "success" && result.ticket) {
               polling = false;
-              // Notify the existing GitHub wrapper.
+
+              // 1. Send the one-time ticket to the GitHub wrapper.
               window.top.postMessage(
                 {
                   type: "GCB_AUTH_POPUP_SUCCESS",
@@ -260,6 +261,22 @@ const GcbLoginModule = (() => {
               console.log(
                 "[GCB Login] Authentication completed. Handoff sent to wrapper.",
               );
+
+              // 2. Close the popup from the original tab.
+              if (popup && !popup.closed) {
+                try {
+                  popup.close();
+
+                  console.log(
+                    "[GCB Login] Authentication popup close requested.",
+                  );
+                } catch (error) {
+                  console.warn(
+                    "[GCB Login] Unable to close authentication popup.",
+                    error,
+                  );
+                }
+              }
 
               setLoading(false);
               return;
