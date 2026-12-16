@@ -1181,7 +1181,13 @@ const ActivityToday = (() => {
         const clientName = String(row?.[0] || "").trim();
         const taskName = String(row?.[1] || "").trim();
 
+        // Open the Asana modal.
         ProfilePopoverModule.openAsanaModal(url, clientName, taskName);
+
+        // Prepare the Add Hours drawer with the selected client and task.
+        if (clientName) {
+          addClientHours(clientName, false, false, taskName);
+        }
       });
 
     document.addEventListener("click", handleActivityRefresh);

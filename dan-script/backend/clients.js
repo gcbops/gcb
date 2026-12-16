@@ -2236,6 +2236,294 @@ function getAdminActiveClientsPaidOwed(sessionId, signature) {
   return results;
 }
 
+/**
+ * Get homepage client insights for the authenticated manager.
+ */
+function getHomepageClientInsights(sessionId, signature) {
+  const { spreadsheet } = getManagerWorkspaceForCapability_(
+    sessionId,
+    signature,
+    "clients.view",
+  );
+
+  return buildHomepageClientInsights_(spreadsheet);
+}
+
+/**
+ * Get consolidated homepage client insights for Admin.
+ */
+function getAdminHomepageClientInsights(sessionId, signature) {
+  requireAdminSession_(sessionId, signature);
+
+  const managers = getAdminDashboardManagers_();
+
+  const results = managers.map((manager) => {
+    try {
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
+
+      return {
+        managerId: manager.managerId || "",
+        managerName: manager.managerName || "",
+        status: "success",
+        data: buildHomepageClientInsights_(spreadsheet),
+      };
+    } catch (error) {
+      console.error(
+        `Homepage insights failed for ${manager.managerName || manager.managerId}:`,
+        error,
+      );
+
+      return {
+        managerId: manager.managerId || "",
+        managerName: manager.managerName || "",
+        status: "failed",
+        error: error.message || String(error),
+        data: null,
+      };
+    }
+  });
+
+  const successful = results.filter(
+    (result) => result.status === "success",
+  );
+
+  const failed = results.filter(
+    (result) => result.status === "failed",
+  );
+
+  const combined = combineHomepageClientInsights_(successful);
+
+  return {
+    ...combined,
+    partial: failed.length > 0,
+    successfulManagers: successful.length,
+    failedManagers: failed.map((manager) => ({
+      managerId: manager.managerId,
+      managerName: manager.managerName,
+      error: manager.error,
+    })),
+  };
+}
+
+/**
+ * Read and calculate homepage insights from one manager spreadsheet.
+ */
+function buildHomepageClientInsights_(spreadsheet) {
+  const analyticsSheet = spreadsheet.getSheetByName("Client Analytics");
+  const paidOwedSheet = spreadsheet.getSheetByName("Paid & Owed Log");
+  const clientNamesSheet = spreadsheet.getSheetByName("Client Names");
+
+  if (!analyticsSheet || !paidOwedSheet || !clientNamesSheet) {
+    throw new Error("One or more required client analytics sheets are missing.");
+  }
+
+  const readRows = (sheet, column, width) => {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) return [];
+
+    return sheet
+      .getRange(2, column, lastRow - 1, width)
+      .getValues();
+  };
+
+  const number = (value) => Number(value) || 0;
+
+  // Client Analytics: A:H
+  const analyticsRows = readRows(analyticsSheet, 1, 8);
+
+  const clients = analyticsRows
+    .filter((row) => String(row[0] || "").trim())
+    .map((row) => ({
+      client: String(row[0]).trim(),
+      paid: number(row[1]),
+      owed: number(row[2]),
+      netPaid: number(row[3]),
+      collectionRate: number(row[4]),
+      hours: number(row[5]),
+      projects: number(row[6]),
+      debtExposure: number(row[7]),
+    }));
+
+  const totalPaid = clients.reduce((sum, client) => sum + client.paid, 0);
+  const totalOwed = clients.reduce((sum, client) => sum + client.owed, 0);
+  const totalHours = clients.reduce((sum, client) => sum + client.hours, 0);
+  const totalProjects = clients.reduce((sum, client) => sum + client.projects, 0);
+  const totalNetPaid = clients.reduce((sum, client) => sum + client.netPaid, 0);
+
+  const totalBilling = totalPaid + totalOwed;
+
+  // Paid & Owed Log: O:S
+  const activeRows = readRows(paidOwedSheet, 15, 5)
+    .filter((row) => String(row[0] || "").trim());
+
+  const activeClients = activeRows.map((row) => ({
+    client: String(row[0]).trim(),
+    totalOwed: number(row[1]),
+    currentMonthOwed: number(row[2]),
+    totalPaid: number(row[3]),
+    today: String(row[4] || "").trim(),
+  }));
+
+  const onlineClients = activeClients.filter(
+    (client) => client.today.toLowerCase() === "online",
+  ).length;
+
+  const idleClients = activeClients.filter(
+    (client) => client.today.toLowerCase() === "idle",
+  ).length;
+
+  const clientsWithOwedHours = activeClients.filter(
+    (client) => client.totalOwed > 0,
+  ).length;
+
+  // Client Names: A:E
+  const clientNameRows = readRows(clientNamesSheet, 1, 5);
+
+  const monthlyClients = clientNameRows
+    .filter((row) => String(row[0] || "").trim())
+    .map((row) => ({
+      client: String(row[0]).trim(),
+      dailyHours: number(row[1]),
+      monthlyHours: number(row[2]),
+      unpaid: String(row[3] || "").trim(),
+      projects: number(row[4]),
+    }));
+
+  const clientsWithMonthlyActivity = monthlyClients.filter(
+    (client) => client.monthlyHours > 0,
+  ).length;
+
+  const totalMonthlyHours = monthlyClients.reduce(
+    (sum, client) => sum + client.monthlyHours,
+    0,
+  );
+
+  return {
+    health: {
+      activeClients: activeClients.length,
+      onlineClients,
+      idleClients,
+      clientsWithOwedHours,
+      clientsWithMonthlyActivity,
+      totalMonthlyHours,
+    },
+
+    analytics: {
+      clientCount: clients.length,
+      totalPaid,
+      totalOwed,
+      totalNetPaid,
+      collectionRate: totalBilling > 0
+        ? (totalPaid / totalBilling) * 100
+        : 0,
+      debtExposure: totalBilling > 0
+        ? (totalOwed / totalBilling) * 100
+        : 0,
+      totalHours,
+      totalProjects,
+    },
+
+    rankings: {
+      highestOwed: [...clients]
+        .sort((a, b) => b.owed - a.owed)
+        .slice(0, 5),
+
+      highestHours: [...clients]
+        .sort((a, b) => b.hours - a.hours)
+        .slice(0, 5),
+    },
+  };
+}
+
+/**
+ * Combine successful manager insights.
+ */
+function combineHomepageClientInsights_(managerResults) {
+  const combined = {
+    health: {
+      activeClients: 0,
+      onlineClients: 0,
+      idleClients: 0,
+      clientsWithOwedHours: 0,
+      clientsWithMonthlyActivity: 0,
+      totalMonthlyHours: 0,
+    },
+
+    analytics: {
+      clientCount: 0,
+      totalPaid: 0,
+      totalOwed: 0,
+      totalNetPaid: 0,
+      collectionRate: 0,
+      debtExposure: 0,
+      totalHours: 0,
+      totalProjects: 0,
+    },
+
+    rankings: {
+      highestOwed: [],
+      highestHours: [],
+    },
+  };
+
+  managerResults.forEach((manager) => {
+    const data = manager.data;
+
+    if (!data) return;
+
+    Object.keys(combined.health).forEach((key) => {
+      combined.health[key] += Number(data.health[key]) || 0;
+    });
+
+    [
+      "clientCount",
+      "totalPaid",
+      "totalOwed",
+      "totalNetPaid",
+      "totalHours",
+      "totalProjects",
+    ].forEach((key) => {
+      combined.analytics[key] += Number(data.analytics[key]) || 0;
+    });
+
+    const attachManager = (client) => ({
+      ...client,
+      managerId: manager.managerId,
+      managerName: manager.managerName,
+    });
+
+    combined.rankings.highestOwed.push(
+      ...data.rankings.highestOwed.map(attachManager),
+    );
+
+    combined.rankings.highestHours.push(
+      ...data.rankings.highestHours.map(attachManager),
+    );
+  });
+
+  const totalBilling =
+    combined.analytics.totalPaid + combined.analytics.totalOwed;
+
+  combined.analytics.collectionRate = totalBilling > 0
+    ? (combined.analytics.totalPaid / totalBilling) * 100
+    : 0;
+
+  combined.analytics.debtExposure = totalBilling > 0
+    ? (combined.analytics.totalOwed / totalBilling) * 100
+    : 0;
+
+  combined.rankings.highestOwed = combined.rankings.highestOwed
+    .sort((a, b) => b.owed - a.owed)
+    .slice(0, 5);
+
+  combined.rankings.highestHours = combined.rankings.highestHours
+    .sort((a, b) => b.hours - a.hours)
+    .slice(0, 5);
+
+  return combined;
+}
+
 function getAdminClientRankings(sessionId, signature) {
   requireAdminSession_(sessionId, signature);
 

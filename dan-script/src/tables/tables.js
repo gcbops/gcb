@@ -399,14 +399,30 @@ const TableModule = (() => {
       const rows = api.rows({ page: "current" }).data().toArray();
       const pageInfo = api.page.info();
 
-      /*
-       * Detect whether the first AJAX response has arrived.
-       */
-      const response = api.ajax?.json?.();
+      const settings = api.settings()[0];
 
-      if (response && Array.isArray(response.data)) {
+      const isServerSide = Boolean(settings?.oFeatures?.bServerSide);
+      const hasAjaxResponse = Array.isArray(api.ajax?.json?.()?.data);
+
+      const hasConfiguredAjax = Boolean(
+        settings?.oInit?.ajax || settings?.sAjaxSource,
+      );
+
+      const isDomDataTable = !isServerSide && !hasConfiguredAjax;
+
+      if (hasAjaxResponse || isDomDataTable) {
         initialDataLoaded = true;
       }
+
+      // console.log("[MobileStack] Render state:", {
+      //   tableId: normalizedTableId,
+      //   isServerSide,
+      //   hasAjaxResponse,
+      //   initialDataLoaded,
+      //   totalRows: api.rows().count(),
+      //   currentPageRows: rows.length,
+      //   recordsDisplay: pageInfo.recordsDisplay,
+      // });
 
       /*
        * Initial state: the first server response is still pending.
@@ -459,7 +475,7 @@ const TableModule = (() => {
       if (bottomControls) {
         $controls
           .filter(".mobile-stack-controls-bottom")
-          .toggleClass("d-none", api.page.info().recordsDisplay <= 5);
+          .toggleClass("d-none", pageInfo.recordsDisplay <= 5);
       }
     }
 

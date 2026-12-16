@@ -70,6 +70,8 @@ const ClientRecordsPage = (() => {
 
   const visibleRecords = new Map();
 
+  const refreshedManagerClientIds = new Set();
+
   let hasInitialTableLoadCompleted = false;
 
   function escapeHtml(value) {
@@ -620,12 +622,15 @@ const ClientRecordsPage = (() => {
   async function loadManagerSummary() {
     if (!managerId || !clients.length) {
       resetManagerSummary();
+      setSummaryLoading("manager", false);
       return;
     }
 
     const requestVersion = ++managerSummaryRequestVersion;
     const requestManagerId = managerId;
     const dateRange = getSelectedDateRange();
+
+    setSummaryLoading("manager", true);
 
     try {
       const response = await callServer("getAdminClientRecordsManagerSummary", [
@@ -656,6 +661,13 @@ const ClientRecordsPage = (() => {
 
       console.error("[ClientRecords] Manager summary error:", error);
       resetManagerSummary();
+    } finally {
+      if (
+        requestVersion === managerSummaryRequestVersion &&
+        managerId === requestManagerId
+      ) {
+        setSummaryLoading("manager", false);
+      }
     }
   }
 
@@ -976,7 +988,7 @@ const ClientRecordsPage = (() => {
       console.error("[ClientRecords] Error:", error?.message || message);
     }
   }
-
+  
   async function loadManagerClients(selectedManagerId) {
     const version = ++fetchVersion;
 
@@ -990,9 +1002,9 @@ const ClientRecordsPage = (() => {
 
     managerId = String(selectedManagerId || "").trim();
 
-    const manager = managers.find(
-      (item) => String(item.managerId) === managerId,
-    );
+    const requestManagerId = managerId;
+
+    const manager = managers.find((item) => String(item.managerId) === managerId);
 
     managerName = manager?.managerName || "";
 
@@ -1011,7 +1023,6 @@ const ClientRecordsPage = (() => {
     pendingCells.clear();
 
     resetSelect(getElement("client-records-client"), "Select client", true);
-
     resetSelect(getElement("client-records-task"), "All projects and tasks");
 
     managerSummaryRequestVersion++;
@@ -1019,12 +1030,11 @@ const ClientRecordsPage = (() => {
 
     resetSummary();
     resetManagerSummary();
-    
+
     destroyTable();
     updateSheetLink();
 
     DataTableModule.showInitialState(TABLE_ID, TABLE_INITIAL_STATE);
-
     TableModule.showMobileStackInitialState(MOBILE_ID, TABLE_INITIAL_STATE);
 
     if (!managerId) {
@@ -1039,74 +1049,146 @@ const ClientRecordsPage = (() => {
       type: "info",
     });
 
+    const cacheKey = `adminClientRecords_managerClients_${requestManagerId}`;
+
+    // Refresh this manager's cache once per page load.
+    const shouldRefresh = !refreshedManagerClientIds.has(requestManagerId);
+
+    if (shouldRefresh) {
+      refreshedManagerClientIds.add(requestManagerId);
+    }
+
+    let lastClientDataKey = null;
+
     try {
-      const result = await callServer("getAdminManagerClientDetails", [
-        managerId,
-      ]);
+      AppUtils.cachedGScriptCall(
+        cacheKey,
+        "getAdminManagerClientDetails",
+        [requestManagerId],
 
-      if (destroyed || version !== fetchVersion) {
-        return;
-      }
+        // Called immediately with cached data, then again with fresh data.
+        (result) => {
+          if (
+            destroyed ||
+            version !== fetchVersion ||
+            managerId !== requestManagerId
+          ) {
+            return;
+          }
 
-      clients = Array.isArray(result?.clients)
-        ? result.clients
-            .filter((client) => client?.name)
-            .sort((a, b) => a.name.localeCompare(b.name))
-        : [];
+          const clientDataKey = JSON.stringify(result?.clients || []);
 
-      // Load manager-wide summaries independently of selected clients.
-      loadManagerSummary();
+          // Avoid rendering identical cached and fresh responses twice.
+          if (clientDataKey === lastClientDataKey) {
+            return;
+          }
 
-      const filteredClients = getFilteredClients();
+          lastClientDataKey = clientDataKey;
 
-      populateSelect(
-        getElement("client-records-client"),
-        filteredClients,
-        filteredClients.length ? "Select client" : "No matching clients",
-        (client) => client.name,
-        (client) => client.name,
+          clients = Array.isArray(result?.clients)
+            ? result.clients
+                .filter((client) => client?.name)
+                .sort((a, b) => a.name.localeCompare(b.name))
+            : [];
+
+          if (!clients.length) {
+            resetManagerSummary();
+
+            resetSelect(
+              getElement("client-records-client"),
+              "No clients available",
+              true,
+            );
+
+            AppUtils.showFeedback(`No clients were found for ${managerName}.`, {
+              target: "#client-records-feedback",
+              type: "info",
+            });
+
+            return;
+          }
+
+          // Load manager summary without delaying the client dropdown.
+          loadManagerSummary();
+
+          const filteredClients = getFilteredClients();
+
+          populateSelect(
+            getElement("client-records-client"),
+            filteredClients,
+            filteredClients.length ? "Select client" : "No matching clients",
+            (client) => client.name,
+            (client) => client.name,
+          );
+
+          renderActiveFilters();
+
+          AppUtils.showFeedback("", {
+            target: "#client-records-feedback",
+          });
+        },
+
+        false, // log
+        shouldRefresh, // reset: refresh on first visit this page load
+        24 * 60 * 60 * 1000, // cache expiry: 24 hours
+        null, // onFreshData: callback already handles fresh data
+
+        // Background refresh error handling.
+        (error) => {
+          refreshedManagerClientIds.delete(requestManagerId);
+
+          if (
+            destroyed ||
+            version !== fetchVersion ||
+            managerId !== requestManagerId
+          ) {
+            return;
+          }
+
+          if (clients.length) {
+            AppUtils.showFeedback(
+              "Showing saved client data. Unable to refresh the latest client list.",
+              {
+                target: "#client-records-feedback",
+                type: "error",
+              },
+            );
+          } else {
+            resetSelect(
+              getElement("client-records-client"),
+              "Unable to load clients",
+              true,
+            );
+
+            AppUtils.showFeedback("Unable to load the manager's clients.", {
+              target: "#client-records-feedback",
+              type: "error",
+            });
+          }
+
+          console.error(
+            "[ClientRecords] Error loading manager clients:",
+            error?.message || error,
+          );
+        },
       );
-
-      if (!clients.length) {
-        resetSelect(
-          getElement("client-records-client"),
-          "No clients available",
-          true,
-        );
-
-        AppUtils.showFeedback(`No clients were found for ${managerName}.`, {
-          target: "#client-records-feedback",
-          type: "info",
-        });
-
-        return;
-      }
-
-      renderActiveFilters();
-
-      AppUtils.showFeedback("", {
-        target: "#client-records-feedback",
-      });
     } catch (error) {
+      refreshedManagerClientIds.delete(requestManagerId);
 
-      if (destroyed || version !== fetchVersion) {
+      if (
+        destroyed ||
+        version !== fetchVersion ||
+        managerId !== requestManagerId
+      ) {
         return;
       }
 
-      resetSelect(
-        getElement("client-records-client"),
-        "Unable to load clients",
-        true,
-      );
-
-      const message = "Unable to load the manager's clients.";
-
-      AppUtils.showFeedback(message, {
+      AppUtils.showFeedback("Unable to load the manager's clients.", {
         target: "#client-records-feedback",
         type: "error",
       });
-      
-      console.error("[ClientRecords] Error:", error?.message || message);
+
+      console.error("[ClientRecords] Error:", error?.message || error);
     }
   }
 
@@ -1179,6 +1261,20 @@ const ClientRecordsPage = (() => {
 
       console.error("[ClientRecords] Error:", error?.message || message);
     }
+  }
+
+  function setSummaryLoading(type, loading) {
+    const id =
+      type === "manager"
+        ? "client-records-manager-summary-loading"
+        : "client-records-summary-loading";
+
+    const element = getElement(id);
+
+    if (!element) {return;}
+
+    element.classList.toggle("d-none", !loading);
+    element.classList.toggle("d-flex", loading);
   }
 
   function clearRecordCache() {
@@ -1385,6 +1481,8 @@ const ClientRecordsPage = (() => {
       sheetUrl = response.sheetUrl;
       updateSheetLink();
     }
+
+    setSummaryLoading("client", true);
 
     DataTableModule.clearLoaderDelay(TABLE_ID, MOBILE_ID);
     TableModule.hideMobileStackLoader(MOBILE_ID);
@@ -1737,7 +1835,11 @@ const ClientRecordsPage = (() => {
           isCurrent: isCurrentCache,
 
           onCacheMiss: () => {
-            if (hasInitialTableLoadCompleted) {return;}
+            setSummaryLoading("client", true);
+
+            if (hasInitialTableLoadCompleted) {
+              return;
+            }
 
             DataTableModule.showLoaderDelayed(TABLE_ID, {
               delay: 3000,
@@ -1749,14 +1851,19 @@ const ClientRecordsPage = (() => {
           onCachedData: (response) => {
             hasInitialTableLoadCompleted = true;
             handleCachedResponse(response);
+            setSummaryLoading("client", false);
           },
 
           onFreshData: (response, context, request, isBackground) => {
             hasInitialTableLoadCompleted = true;
             handleCachedResponse(response);
+            setSummaryLoading("client", false);
           },
 
-          onError: handleTableError,
+          onError: (error) => {
+            setSummaryLoading("client", false);
+            handleTableError(error);
+          },
 
           errorResponse: {
             data: [],

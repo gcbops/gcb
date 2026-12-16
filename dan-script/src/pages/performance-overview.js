@@ -326,7 +326,6 @@ const performanceOverviewPage = (() => {
         searching: false,
         order: [[0, "desc"]],
 
-        hideAllControls: true,
         scrollY: "450px",
 
         columns: [

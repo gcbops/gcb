@@ -321,7 +321,7 @@ const DataTableModule = (() => {
     const priorityColumns = priorityMap[cleanTitle] || [];
 
     // Start with an empty columnDefs array
-    tableOptions.columnDefs = [];
+    tableOptions.columnDefs = tableOptions.columnDefs || [];
 
     // 1) Responsive priorities (if any)
     if (priorityColumns.length) {

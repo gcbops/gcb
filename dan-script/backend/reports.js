@@ -5,7 +5,8 @@ function cleanupOldReports() {
     const result = cleanupOldReportsInternal();
     const completedAt = Date.now();
 
-    const failed = result.missing + result.managerErrors;
+    const failed =
+      result.missing + result.managerErrors + result.organizationErrors;
 
     recordGcbOperationLog_({
       startedAt,
@@ -25,7 +26,8 @@ function cleanupOldReports() {
       message:
         `Deleted ${result.deleted}; kept ${result.kept}; ` +
         `file errors ${result.missing}; ` +
-        `manager errors ${result.managerErrors}.`,
+        `manager errors ${result.managerErrors}; ` +
+        `organization folder errors ${result.organizationErrors}.`,
     });
 
     return result;
@@ -62,6 +64,7 @@ function cleanupOldReportsInternal() {
   let kept = 0;
   let missing = 0;
   let managerErrors = 0;
+  let organizationErrors = 0;
 
   // Prevent duplicate processing if folders are accidentally shared.
   const processedFileIds = new Set();
@@ -148,12 +151,95 @@ function cleanupOldReportsInternal() {
     }
   });
 
+  // ---------------------------------------------------------
+  // ORGANIZATION REPORTS FOLDER
+  // ---------------------------------------------------------
+
+  const organizationStartedAt = Date.now();
+
+  try {
+    const organizationFolder = getOrganizationReportFolder_();
+    const files = organizationFolder.getFiles();
+
+    while (files.hasNext()) {
+      const file = files.next();
+
+      const startedAt = Date.now();
+
+      try {
+        if (file.isTrashed()) {
+          continue;
+        }
+
+        const fileId = file.getId();
+
+        if (processedFileIds.has(fileId)) {
+          continue;
+        }
+
+        processedFileIds.add(fileId);
+        processed++;
+
+        if (file.getDateCreated() < cutoff) {
+          file.setTrashed(true);
+          deleted++;
+        } else {
+          kept++;
+        }
+      } catch (error) {
+        const completedAt = Date.now();
+        missing++;
+
+        recordGcbOperationLog_({
+          startedAt,
+          completedAt,
+          durationMs: Math.max(0, completedAt - startedAt),
+
+          category: "REPORT",
+          operation: "CLEANUP_ORGANIZATION_REPORT_FILE",
+          status: "FAILED",
+          trigger: "SCHEDULED_OR_MANUAL",
+
+          processed: 1,
+          failed: 1,
+
+          target: "ORGANIZATION",
+          message:
+            "Unable to process a file in the organization Reports Folder.",
+          error: String(error?.message || error),
+        });
+      }
+    }
+  } catch (error) {
+    const completedAt = Date.now();
+    organizationErrors++;
+
+    recordGcbOperationLog_({
+      startedAt: organizationStartedAt,
+      completedAt,
+      durationMs: Math.max(0, completedAt - organizationStartedAt),
+
+      category: "REPORT",
+      operation: "CLEANUP_ORGANIZATION_REPORTS",
+      status: "FAILED",
+      trigger: "SCHEDULED_OR_MANUAL",
+
+      processed: 1,
+      failed: 1,
+
+      target: "ORGANIZATION",
+      message: "Unable to clean up the organization Reports Folder.",
+      error: String(error?.message || error),
+    });
+  }
+
   const result = {
     processed,
     deleted,
     kept,
     missing,
     managerErrors,
+    organizationErrors,
   };
 
   Logger.log(JSON.stringify(result));

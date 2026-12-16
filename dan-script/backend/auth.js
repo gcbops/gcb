@@ -3,9 +3,22 @@ const GCB_SESSION_PROPERTY_PREFIX = "GCB_SESSION_RECORD_";
 
 function handleGcbOAuthCallback(e) {
   const startedAt = Date.now();
-  const state = String(e?.parameter?.state || "").trim();
+  // const state = String(e?.parameter?.state || "").trim();
+  // let authStage = "INITIALIZATION";
 
-  if (!validateGcbOAuthState_(state)) {
+  // authStage = "VALIDATE_OAUTH_STATE";
+
+  // if (!validateGcbOAuthState_(state)) {
+
+  const state = String(e?.parameter?.state || "").trim();
+  let authStage = "INITIALIZATION";
+  let oauthState = null;
+
+  authStage = "VALIDATE_OAUTH_STATE";
+
+  oauthState = consumeGcbOAuthState_(state);
+
+  if (!oauthState) {
     logGcbAuthEvent_({
       operation: "LOGIN",
       status: "FAILED",
@@ -37,7 +50,30 @@ function handleGcbOAuthCallback(e) {
   }
 
   try {
+    // =====================================================
+    // CHECK APPS SCRIPT SERVICE AUTHORIZATION
+    // =====================================================
+
+    authStage = "CHECK_APPS_SCRIPT_AUTHORIZATION";
+
+    const authorizationInfo = ScriptApp.getAuthorizationInfo(
+      ScriptApp.AuthMode.FULL,
+    );
+
+    if (
+      authorizationInfo.getAuthorizationStatus() ===
+      ScriptApp.AuthorizationStatus.REQUIRED
+    ) {
+      console.warn("[GCB Auth] Apps Script authorization is required.");
+
+      return buildGcbReauthorizationPage_();
+    }
+
+    authStage = "EXCHANGE_GOOGLE_CODE";
+
     const identity = authenticateGcbGoogleCode_(code);
+
+    authStage = "LOOKUP_AUTHORIZED_USER";
 
     const authorizedUser = getAuthorizedUserByGoogleIdentity_(
       identity.email,
@@ -79,10 +115,22 @@ function handleGcbOAuthCallback(e) {
       });
     }
 
+    authStage = "CREATE_GCB_SESSION";
+
     const gcbSession = createGcbSession_(authorizedUser);
+
+    authStage = "CREATE_SESSION_HANDOFF";
 
     const handoffTicket = createGcbSessionHandoff_(gcbSession);
 
+    if (oauthState.popupMode && oauthState.loginAttemptKey) {
+      authStage = "PUBLISH_LOGIN_RESULT";
+
+      publishGcbOAuthLoginResult_(oauthState.loginAttemptKey, handoffTicket);
+    }
+
+    authStage = "WRITE_LOGIN_SUCCESS_LOG";
+    
     logGcbAuthEvent_({
       operation: "LOGIN",
       status: "SUCCESS",
@@ -102,27 +150,83 @@ function handleGcbOAuthCallback(e) {
     //   redirectUrl,
     // );
 
+    // return buildGcbAuthResultPage({
+    //   type: "success",
+    //   title: "Authentication successful",
+    //   message:
+    //     "Your Google account has been verified. Continue to Go Crayons GS to open the dashboard.",
+    //   buttonText: "Continue to Go Crayons GS",
+    //   buttonUrl: redirectUrl,
+    //   note: "You can close this tab after continuing.",
+    // });
+
+    console.log("[GCB Auth] OAuth state diagnostics:", {
+      popupMode: oauthState.popupMode,
+      openerOrigin: oauthState.openerOrigin,
+      hasHandoffTicket: !!handoffTicket,
+      ...oauthState.diagnostic,
+    });
+
     return buildGcbAuthResultPage({
       type: "success",
       title: "Authentication successful",
-      message:
-        "Your Google account has been verified. Continue to Go Crayons GS to open the dashboard.",
-      buttonText: "Continue to Go Crayons GS",
-      buttonUrl: redirectUrl,
-      note: "You can close this tab after continuing.",
+
+      message: oauthState.popupMode
+        ? "Your Google account has been verified. You can now return to your original Go Crayons GS tab."
+        : "Your Google account has been verified. Continue to Go Crayons GS to open the dashboard.",
+
+      buttonText: oauthState.popupMode ? "" : "Continue to Go Crayons GS",
+
+      buttonUrl: oauthState.popupMode ? "" : redirectUrl,
+
+      note: oauthState.popupMode
+        ? "If this window does not close automatically, please close it manually and return to your original Go Crayons GS tab."
+        : "You can close this window after continuing.",
+
+      popupMode: oauthState.popupMode,
+      openerOrigin: oauthState.openerOrigin,
+      handoffTicket,
     });
   } catch (error) {
-    console.error(
-      "[GCB Auth] OAuth callback failed:",
-      error?.message || "Unknown error",
-    );
+    
+    const errorMessage = String(error?.message || error || "Unknown error");
+
+    const isMissingAppsScriptPermission =
+      /You do not have permission to call/.test(errorMessage) &&
+      /Required permissions:/.test(errorMessage);
+
+    if (isMissingAppsScriptPermission) {
+      console.warn("[GCB Auth] Missing Apps Script permission detected.");
+
+      try {
+        return buildGcbReauthorizationPage_();
+      } catch (reauthorizationError) {
+        console.error(
+          "[GCB Auth] Could not build authorization recovery page:",
+          reauthorizationError?.message,
+        );
+      }
+    }
+
+    const errorDetails = [
+      `Stage: ${authStage}`,
+      `Error: ${errorMessage}`,
+      `Name: ${error?.name || "Error"}`,
+    ].join(" | ");
+
+    console.error("[GCB Auth] OAuth callback failed.", {
+      stage: authStage,
+      message: errorMessage,
+      name: error?.name,
+      stack: error?.stack,
+    });
 
     logGcbAuthEvent_({
       operation: "LOGIN",
       status: "FAILED",
       startedAt,
-      message: "OAuth callback failed.",
-      error: error?.message || "Unknown authentication error",
+      message: `OAuth callback failed during ${authStage}.`,
+      error: errorDetails,
     });
 
     return buildGcbAuthResultPage({
@@ -134,6 +238,15 @@ function handleGcbOAuthCallback(e) {
   }
 }
 
+// function buildGcbAuthResultPage({
+//   type = "error",
+//   title = "Authentication failed",
+//   message = "",
+//   buttonText = "",
+//   buttonUrl = "",
+//   note = "",
+// } = {}) {
+
 function buildGcbAuthResultPage({
   type = "error",
   title = "Authentication failed",
@@ -141,6 +254,9 @@ function buildGcbAuthResultPage({
   buttonText = "",
   buttonUrl = "",
   note = "",
+  popupMode = false,
+  openerOrigin = "",
+  handoffTicket = "",
 } = {}) {
   const isSuccess = type === "success";
 
@@ -148,19 +264,34 @@ function buildGcbAuthResultPage({
 
   const iconClass = isSuccess ? "gcb-auth-icon-success" : "gcb-auth-icon-error";
 
+  // const buttonHtml =
+  //   buttonUrl && buttonText
+  //     ? `
+  //       <a
+  //         id="gcb-auth-button"
+  //         class="gcb-auth-button"
+  //         href="${escapeHtml(buttonUrl)}"
+  //         target="_blank"
+  //         rel="noopener noreferrer"
+  //       >
+  //         ${escapeHtml(buttonText)}
+  //       </a>
+  //     `
+  //     : "";
+
   const buttonHtml =
-    buttonUrl && buttonText
+    buttonUrl && buttonText && !(isSuccess && popupMode)
       ? `
-        <a
-          id="gcb-auth-button"
-          class="gcb-auth-button"
-          href="${escapeHtml(buttonUrl)}"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          ${escapeHtml(buttonText)}
-        </a>
-      `
+      <a
+        id="gcb-auth-button"
+        class="gcb-auth-button"
+        href="${escapeHtml(buttonUrl)}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        ${escapeHtml(buttonText)}
+      </a>
+    `
       : "";
 
   const noteHtml = note
@@ -171,13 +302,51 @@ function buildGcbAuthResultPage({
       `
     : "";
 
+    const openerOriginValid = isValidGcbOAuthOpenerOrigin_(openerOrigin);
+
+    // Always run on successful authentication, even when popupMode is false.
+    const popupDiagnosticScript = isSuccess
+      ? `
+    <script>
+      console.log("[GCB Auth] Authentication result:", {
+        popupMode: ${JSON.stringify(popupMode)},
+        handoffTicketAvailable: ${JSON.stringify(!!handoffTicket)}
+      });
+    </script>
+  `
+      : "";
+
+    const popupHandoffScript =
+      isSuccess && popupMode === true && openerOriginValid && handoffTicket
+        ? `
+      <script>
+        (function () {
+          console.log(
+            "[GCB Auth Popup] Authentication successful. Closing popup."
+          );
+
+          setTimeout(function () {
+            try {
+              window.close();
+            } catch (error) {
+              console.warn(
+                "[GCB Auth Popup] Automatic close was blocked.",
+                error
+              );
+            }
+          }, 800);
+        })();
+      </script>
+    `
+        : "";
+
   return HtmlService.createHtmlOutput(
     `
     <!DOCTYPE html>
     <html lang="en">
 
     <head>
-      <base target="_blank">
+      <base target="${popupMode ? "_self" : "_blank"}">
 
       <meta charset="UTF-8">
 
@@ -371,12 +540,17 @@ function buildGcbAuthResultPage({
         }
 
         .gcb-auth-note {
-          margin-top: 14px;
+          margin-top: 18px;
+          padding: 12px 14px;
 
-          color: #98a2b3;
+          color: #667085;
+          background: #f8fafc;
 
-          font-size: 11px;
-          line-height: 1.5;
+          border: 1px solid #eaecf0;
+          border-radius: 8px;
+
+          font-size: 12px;
+          line-height: 1.6;
         }
 
         .gcb-auth-footer {
@@ -443,6 +617,8 @@ function buildGcbAuthResultPage({
         </div>
 
       </div>
+    ${popupDiagnosticScript}
+    ${popupHandoffScript}
     </body>
 
     </html>
@@ -451,9 +627,239 @@ function buildGcbAuthResultPage({
     .setTitle("Go Crayons GS")
     .addMetaTag(
       "viewport",
-      "width=device-width, initial-scale=1.0, viewport-fit=cover",
+      "width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,shrink-to-fit=no",
     )
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function buildGcbReauthorizationPage_() {
+  const authInfo = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL);
+
+  const authorizationUrl = authInfo.getAuthorizationUrl();
+
+  if (!authorizationUrl) {
+    return buildGcbAuthResultPage({
+      type: "error",
+      title: "Authentication failed",
+      message:
+        "We couldn't generate an authorization link. Please contact your GCB administrator.",
+    });
+  }
+
+  const escapeHtml = (value) =>
+    String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+  const safeAuthorizationUrl = escapeHtml(authorizationUrl);
+  const loginUrl = "https://gcbops.github.io/gcb/";
+
+  return HtmlService.createHtmlOutput(
+    `
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <base target="_top">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+
+        <title>GCB - Authorization Required</title>
+
+        <style>
+          :root {
+            /* Match these to your dashboard's --gc-* tokens */
+            --gc-main-color: #0d9488;
+            --gc-main-dark: #0f766e;
+            --gc-main-subtle: #effaf8;
+            --gc-main-border: #ccece7;
+            --gc-border-color: #dce3eb;
+            --gc-text: #334155;
+            --gc-muted: #64748b;
+            --gc-faint: #94a3b8;
+            --gc-bg: #f8fafc;
+            --gc-warning-bg: #fff7e6;
+            --gc-warning-border: #fde4b0;
+            --gc-warning-text: #a66b00;
+          }
+
+          * { box-sizing: border-box; }
+
+          body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background: var(--gc-bg);
+            color: var(--gc-text);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto,
+              "Helvetica Neue", Arial, sans-serif;
+            -webkit-font-smoothing: antialiased;
+          }
+
+          .container {
+            width: 100%;
+            max-width: 440px;
+            padding: 36px 30px 28px;
+            background: #fff;
+            border: 1px solid var(--gc-border-color);
+            border-radius: 12px;
+            text-align: center;
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+          }
+
+          .icon {
+            width: 54px;
+            height: 54px;
+            margin: 0 auto 20px;
+            display: grid;
+            place-items: center;
+            border: 1px solid var(--gc-warning-border);
+            border-radius: 50%;
+            background: var(--gc-warning-bg);
+            color: var(--gc-warning-text);
+            font-size: 24px;
+            font-weight: 700;
+          }
+
+          h2 {
+            margin: 0 0 12px;
+            color: #1e293b;
+            font-size: 1.3rem;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+          }
+
+          p {
+            margin: 0 0 18px;
+            color: var(--gc-muted);
+            font-size: 0.88rem;
+            line-height: 1.65;
+          }
+
+          .notice {
+            margin: 20px 0 22px;
+            padding: 12px 14px;
+            border: 1px solid var(--gc-main-border);
+            border-left: 3px solid var(--gc-main-color);
+            border-radius: 8px;
+            background: var(--gc-main-subtle);
+            color: var(--gc-main-dark);
+            font-size: 0.78rem;
+            line-height: 1.6;
+            text-align: left;
+          }
+
+          .button {
+            display: block;
+            width: 100%;
+            padding: 12px 18px;
+            margin-top: 10px;
+            border: 1px solid var(--gc-main-color);
+            border-radius: 10px;
+            background: var(--gc-main-color);
+            color: #fff;
+            font-size: 0.88rem;
+            font-weight: 600;
+            text-decoration: none;
+            transition:
+              background-color 0.18s ease,
+              border-color 0.18s ease,
+              box-shadow 0.18s ease,
+              transform 0.18s ease;
+          }
+
+          .button:hover {
+            background: var(--gc-main-dark);
+            border-color: var(--gc-main-dark);
+            box-shadow: 0 4px 12px rgba(13, 148, 136, 0.25);
+            transform: translateY(-1px);
+          }
+
+          .button:active {
+            transform: none;
+            box-shadow: none;
+          }
+
+          .button:focus-visible {
+            outline: 0;
+            box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.25);
+          }
+
+          .button.secondary {
+            background: #fff;
+            border-color: var(--gc-border-color);
+            color: var(--gc-text);
+          }
+
+          .button.secondary:hover {
+            background: var(--gc-main-subtle);
+            border-color: var(--gc-main-color);
+            color: var(--gc-main-dark);
+            box-shadow: none;
+          }
+
+          .footer {
+            margin-top: 26px;
+            padding-top: 16px;
+            border-top: 1px solid #eef2f6;
+            color: var(--gc-faint);
+            font-size: 0.72rem;
+          }
+
+          @media (prefers-reduced-motion: reduce) {
+            .button { transition: none; }
+            .button:hover { transform: none; }
+          }
+        </style>
+      </head>
+
+      <body>
+        <main class="container">
+          <div class="icon" aria-hidden="true">!</div>
+
+          <h2>Authorization Required</h2>
+
+          <p>
+            GCB needs additional Google permissions to continue.
+            The deployment owner's authorization must be renewed
+            before sign-in can proceed.
+          </p>
+
+          <div class="notice">
+            <strong>Important:</strong> Only the Google account
+            that deploys the GCB web app should authorize these
+            permissions. Authorizing another account will not
+            resolve this issue.
+          </div>
+
+          <a
+            class="button"
+            href="${safeAuthorizationUrl}"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Authorize GCB
+          </a>
+
+          <a
+            class="button secondary"
+            href="${loginUrl}"
+            target="_top"
+          >
+            Return to GCB sign-in
+          </a>
+
+          <div class="footer">
+            Go Crayons GS · GCB Operations Dashboard
+          </div>
+        </main>
+      </body>
+    </html>
+  `,
+  ).setTitle("GCB - Authorization Required");
 }
 
 function getAuthorizedUserByGoogleIdentity_(googleEmail, googleSub) {
@@ -891,6 +1297,46 @@ function validateGcbSession_(sessionId, signature) {
   };
 }
 
+// function isValidGcbOAuthOpenerOrigin_(origin) {
+//   const value = String(origin || "").trim();
+
+//   if (!value) {
+//     return false;
+//   }
+
+//   try {
+//     const url = new URL(value);
+
+//     if (url.protocol !== "https:" || url.origin !== value) {
+//       return false;
+//     }
+
+//     const hostname = url.hostname.toLowerCase();
+
+//     return (
+//       hostname === "script.google.com" ||
+//       hostname.endsWith("-script.googleusercontent.com")
+//     );
+//   } catch (error) {
+//     return false;
+//   }
+// }
+
+function isValidGcbOAuthOpenerOrigin_(origin) {
+  const value = String(origin || "").trim();
+
+  if (!value) {
+    return false;
+  }
+
+  // Accept only the exact HTTPS origins used by the GCB iframe.
+  // No paths, query strings, ports, or trailing slashes.
+  const validOriginPattern =
+    /^https:\/\/(?:script\.google\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/i;
+
+  return validOriginPattern.test(value);
+}
+
 function cleanupExpiredGcbSessions_(maxDeletes = 20) {
   const props = PropertiesService.getScriptProperties();
   const allProperties = props.getProperties();
@@ -929,26 +1375,206 @@ function cleanupExpiredGcbSessions_(maxDeletes = 20) {
   return deleted;
 }
 
-function createGcbOAuthState_() {
+// function createGcbOAuthState_() {
+//   const state = Utilities.getUuid() + "-" + Utilities.getUuid();
+
+//   const cacheKey = `gcb_oauth_state_${state}`;
+
+//   CacheService.getScriptCache().put(
+//     cacheKey,
+//     JSON.stringify({
+//       state,
+//       createdAt: Date.now(),
+//     }),
+//     600, // 10 minutes
+//   );
+
+//   return state;
+// }
+
+function createGcbOAuthState_(openerOrigin = "", loginAttemptKey = "") {
   const state = Utilities.getUuid() + "-" + Utilities.getUuid();
+
+  const originValid = isValidGcbOAuthOpenerOrigin_(openerOrigin);
+  const popupMode = originValid;
+
+  // Only popup login attempts need a polling key.
+  const normalizedAttemptKey = String(loginAttemptKey || "").trim();
+  const validAttemptKey = /^[A-Za-z0-9_-]{43}$/.test(normalizedAttemptKey);
+
+  if (popupMode && !validAttemptKey) {
+    throw new Error(
+      "A valid login-attempt key is required for popup authentication.",
+    );
+  }
 
   const cacheKey = `gcb_oauth_state_${state}`;
 
-  CacheService.getScriptCache().put(
-    cacheKey,
-    JSON.stringify({
-      state,
-      createdAt: Date.now(),
-    }),
-    600, // 10 minutes
-  );
+  const stateData = {
+    state,
+    createdAt: Date.now(),
+    popupMode,
+    openerOrigin: popupMode ? openerOrigin : "",
+    loginAttemptKey: popupMode ? normalizedAttemptKey : "",
+  };
+
+  CacheService.getScriptCache().put(cacheKey, JSON.stringify(stateData), 600);
 
   return state;
 }
 
-function createGcbLoginUrl() {
-  const props = PropertiesService.getScriptProperties();
+// function createGcbLoginUrl() {
+//   const props = PropertiesService.getScriptProperties();
 
+//   const clientId = props.getProperty("GCB_OAUTH_CLIENT_ID");
+
+//   if (!clientId) {
+//     throw new Error("GCB_OAUTH_CLIENT_ID is not configured.");
+//   }
+
+//   const redirectUri =
+//     "https://script.google.com/macros/s/AKfycbwdipuZqlldoU7utdQ6gAK0XLsog96TMCg02MUYvNz8ix6LWsOt-cqX5R5YCvsQ4OnT/exec";
+
+//   const state = createGcbOAuthState_();
+
+//   const params = {
+//     client_id: clientId,
+//     redirect_uri: redirectUri,
+//     response_type: "code",
+//     scope: "openid email profile",
+//     state,
+//     prompt: "select_account",
+//   };
+
+//   const query = Object.entries(params)
+//     .map(
+//       ([key, value]) =>
+//         `${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
+//     )
+//     .join("&");
+
+//   const url = `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
+
+//   // Logger.log("[GCB Auth] Login URL: %s", url);
+
+//   return url;
+// }
+
+function consumeGcbOAuthState_(state) {
+  if (!state) {
+    return null;
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(5000)) {
+    return null;
+  }
+
+  try {
+    const cache = CacheService.getScriptCache();
+    const cacheKey = `gcb_oauth_state_${state}`;
+    const cachedState = cache.get(cacheKey);
+
+    if (!cachedState) {
+      return null;
+    }
+
+    console.log("[GCB OAuth] State retrieval:", {
+      stateProvided: !!state,
+      cacheEntryFound: !!cachedState,
+    });
+
+    Logger.log(
+      "[GCB OAuth] State retrieval: " +
+        JSON.stringify({
+          stateProvided: !!state,
+          cacheEntryFound: !!cachedState,
+        }),
+    );
+
+    let data;
+
+    try {
+      data = JSON.parse(cachedState);
+    } catch (error) {
+      cache.remove(cacheKey);
+      return null;
+    }
+
+    if (!data || data.state !== state || !Number.isFinite(data.createdAt)) {
+      cache.remove(cacheKey);
+      return null;
+    }
+
+    const STATE_LIFETIME = 10 * 60 * 1000;
+    const age = Date.now() - data.createdAt;
+
+    if (age < 0 || age > STATE_LIFETIME) {
+      cache.remove(cacheKey);
+      return null;
+    }
+
+    // Consume before returning metadata.
+    cache.remove(cacheKey);
+
+    const storedOriginValid = isValidGcbOAuthOpenerOrigin_(data.openerOrigin);
+
+    const popupMode = data.popupMode === true && storedOriginValid;
+
+    const loginAttemptKey = popupMode
+      ? String(data.loginAttemptKey || "").trim()
+      : "";
+
+    if (popupMode && !/^[A-Za-z0-9_-]{43}$/.test(loginAttemptKey)) {
+      return null;
+    }
+
+    return {
+      popupMode,
+      openerOrigin: popupMode ? data.openerOrigin : "",
+      loginAttemptKey,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// function createGcbLoginUrl(openerOrigin = "") {
+//   const props = PropertiesService.getScriptProperties();
+
+//   const clientId = props.getProperty("GCB_OAUTH_CLIENT_ID");
+
+//   if (!clientId) {
+//     throw new Error("GCB_OAUTH_CLIENT_ID is not configured.");
+//   }
+
+//   const redirectUri =
+//     "https://script.google.com/macros/s/AKfycbwdipuZqlldoU7utdQ6gAK0XLsog96TMCg02MUYvNz8ix6LWsOt-cqX5R5YCvsQ4OnT/exec";
+
+//   const state = createGcbOAuthState_(openerOrigin);
+
+//   const params = {
+//     client_id: clientId,
+//     redirect_uri: redirectUri,
+//     response_type: "code",
+//     scope: "openid email profile",
+//     state,
+//     prompt: "select_account",
+//   };
+
+//   const query = Object.entries(params)
+//     .map(
+//       ([key, value]) =>
+//         `${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
+//     )
+//     .join("&");
+
+//   return `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
+// }
+
+function createGcbLoginUrl(openerOrigin = "", loginAttemptKey = "") {
+  const props = PropertiesService.getScriptProperties();
   const clientId = props.getProperty("GCB_OAUTH_CLIENT_ID");
 
   if (!clientId) {
@@ -958,7 +1584,7 @@ function createGcbLoginUrl() {
   const redirectUri =
     "https://script.google.com/macros/s/AKfycbwdipuZqlldoU7utdQ6gAK0XLsog96TMCg02MUYvNz8ix6LWsOt-cqX5R5YCvsQ4OnT/exec";
 
-  const state = createGcbOAuthState_();
+  const state = createGcbOAuthState_(openerOrigin, loginAttemptKey);
 
   const params = {
     client_id: clientId,
@@ -976,11 +1602,7 @@ function createGcbLoginUrl() {
     )
     .join("&");
 
-  const url = `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
-
-  // Logger.log("[GCB Auth] Login URL: %s", url);
-
-  return url;
+  return `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
 }
 
 function createGcbSessionHandoff_(session) {
@@ -1094,57 +1716,61 @@ function requireAllCapabilities(sessionId, signature, requiredCapabilities) {
   return session;
 }
 
+// function validateGcbOAuthState_(state) {
+//   if (!state) {
+//     return false;
+//   }
+
+//   const lock = LockService.getScriptLock();
+
+//   if (!lock.tryLock(5000)) {
+//     return false;
+//   }
+
+//   try {
+//     const cache = CacheService.getScriptCache();
+
+//     const cacheKey = `gcb_oauth_state_${state}`;
+
+//     const cachedState = cache.get(cacheKey);
+
+//     if (!cachedState) {
+//       return false;
+//     }
+
+//     let data;
+
+//     try {
+//       data = JSON.parse(cachedState);
+//     } catch (error) {
+//       cache.remove(cacheKey);
+//       return false;
+//     }
+
+//     if (!data || data.state !== state || !Number.isFinite(data.createdAt)) {
+//       cache.remove(cacheKey);
+//       return false;
+//     }
+
+//     const STATE_LIFETIME = 10 * 60 * 1000;
+//     const age = Date.now() - data.createdAt;
+
+//     if (age < 0 || age > STATE_LIFETIME) {
+//       cache.remove(cacheKey);
+//       return false;
+//     }
+
+//     // Consume the state so it cannot be reused.
+//     cache.remove(cacheKey);
+
+//     return true;
+//   } finally {
+//     lock.releaseLock();
+//   }
+// }
+
 function validateGcbOAuthState_(state) {
-  if (!state) {
-    return false;
-  }
-
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(5000)) {
-    return false;
-  }
-
-  try {
-    const cache = CacheService.getScriptCache();
-
-    const cacheKey = `gcb_oauth_state_${state}`;
-
-    const cachedState = cache.get(cacheKey);
-
-    if (!cachedState) {
-      return false;
-    }
-
-    let data;
-
-    try {
-      data = JSON.parse(cachedState);
-    } catch (error) {
-      cache.remove(cacheKey);
-      return false;
-    }
-
-    if (!data || data.state !== state || !Number.isFinite(data.createdAt)) {
-      cache.remove(cacheKey);
-      return false;
-    }
-
-    const STATE_LIFETIME = 10 * 60 * 1000;
-    const age = Date.now() - data.createdAt;
-
-    if (age < 0 || age > STATE_LIFETIME) {
-      cache.remove(cacheKey);
-      return false;
-    }
-
-    // Consume the state so it cannot be reused.
-    cache.remove(cacheKey);
-
-    return true;
-  } finally {
-    lock.releaseLock();
-  }
+  return consumeGcbOAuthState_(state) !== null;
 }
 
 function authenticateGcbGoogleCode_(code) {
@@ -1184,7 +1810,20 @@ function authenticateGcbGoogleCode_(code) {
   Logger.log("[GCB Auth] Token response status: %s", status);
 
   if (status < 200 || status >= 300) {
-    throw new Error(`OAuth token exchange failed. Status: ${status}`);
+    let oauthError = {};
+
+    try {
+      oauthError = JSON.parse(body);
+    } catch (error) {
+      // Keep the response details unavailable.
+    }
+
+    throw new Error(
+      `OAuth token exchange failed. ` +
+        `HTTP ${status}. ` +
+        `Google error: ${oauthError.error || "unknown"}. ` +
+        `Description: ${oauthError.error_description || "Not provided"}.`,
+    );
   }
 
   let tokenData;
@@ -1341,6 +1980,257 @@ function exchangeGcbSessionHandoff(ticket) {
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
   };
+}
+
+/**
+ * Creates a non-reversible cache key for a login-attempt secret.
+ * The original secret is never used directly as a cache key.
+ */
+function getGcbOAuthLoginAttemptHash_(loginAttemptKey) {
+  const key = String(loginAttemptKey || "").trim();
+
+  // 32 random bytes encoded as unpadded base64url = 43 characters.
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) {
+    throw new Error("Invalid authentication attempt.");
+  }
+
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    key,
+    Utilities.Charset.UTF_8,
+  );
+
+  return Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
+}
+
+/**
+ * Publishes the one-time handoff ticket for the original login tab.
+ * Called by the OAuth callback after creating the GCB session.
+ */
+function publishGcbOAuthLoginResult_(
+  loginAttemptKey,
+  handoffTicket,
+) {
+  const attemptHash =
+    getGcbOAuthLoginAttemptHash_(loginAttemptKey);
+
+  const ticket = String(handoffTicket || "").trim();
+
+  if (!ticket) {
+    throw new Error("Authentication handoff ticket is required.");
+  }
+
+  const cache = CacheService.getScriptCache();
+  const cacheKey = `gcb_oauth_login_result_${attemptHash}`;
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(5000)) {
+    throw new Error("Authentication service is busy.");
+  }
+
+  try {
+    // Never overwrite an existing result for the same attempt.
+    if (cache.get(cacheKey)) {
+      throw new Error("Authentication result already exists.");
+    }
+
+    cache.put(
+      cacheKey,
+      JSON.stringify({
+        ticket,
+        createdAt: Date.now(),
+      }),
+      120,
+    );
+  } finally {
+    lock.releaseLock();
+  }
+
+  return true;
+}
+
+/**
+ * Retrieves and consumes the completed OAuth result.
+ * The ticket is returned only once.
+ */
+function getGcbOAuthLoginResult(loginAttemptKey) {
+  const attemptHash =
+    getGcbOAuthLoginAttemptHash_(loginAttemptKey);
+
+  const cache = CacheService.getScriptCache();
+  const resultKey = `gcb_oauth_login_result_${attemptHash}`;
+  const pollKey = `gcb_oauth_login_poll_${attemptHash}`;
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(5000)) {
+    throw new Error("Authentication service is busy. Please try again.");
+  }
+
+  try {
+    // Limit polling to approximately one request per second per attempt.
+    const lastPoll = Number(cache.get(pollKey) || 0);
+    const now = Date.now();
+
+    if (lastPoll && now - lastPoll < 1000) {
+      return { status: "pending" };
+    }
+
+    cache.put(pollKey, String(now), 120);
+
+    const cached = cache.get(resultKey);
+
+    if (!cached) {
+      return { status: "pending" };
+    }
+
+    let result;
+
+    try {
+      result = JSON.parse(cached);
+    } catch (error) {
+      cache.remove(resultKey);
+      throw new Error("Authentication result is invalid.");
+    }
+
+    if (
+      !result ||
+      typeof result.ticket !== "string" ||
+      !result.ticket ||
+      !Number.isFinite(result.createdAt) ||
+      now - result.createdAt < 0 ||
+      now - result.createdAt > 120000
+    ) {
+      cache.remove(resultKey);
+      throw new Error("Authentication result is invalid or expired.");
+    }
+
+    // Consume before returning the ticket.
+    cache.remove(resultKey);
+
+    return {
+      status: "success",
+      ticket: result.ticket,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Hashes a login-attempt key before using it as a cache-key component.
+ * The original key is never written to the result cache key.
+ */
+function hashGcbLoginAttemptKey_(loginAttemptKey) {
+  const key = String(loginAttemptKey || "").trim();
+
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) {
+    throw new Error("Invalid login-attempt key.");
+  }
+
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    key,
+    Utilities.Charset.UTF_8,
+  );
+
+  return Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
+}
+
+/**
+ * Publishes the existing one-time handoff ticket for the original tab.
+ */
+function publishGcbOAuthLoginResult_(loginAttemptKey, ticket) {
+  const keyHash = hashGcbLoginAttemptKey_(loginAttemptKey);
+  const normalizedTicket = String(ticket || "").trim();
+
+  if (!normalizedTicket) {
+    throw new Error("A valid handoff ticket is required.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(5000)) {
+    throw new Error("Authentication service is busy.");
+  }
+
+  try {
+    const cache = CacheService.getScriptCache();
+    const cacheKey = `gcb_oauth_login_result_${keyHash}`;
+
+    // Do not overwrite an existing result for the same attempt.
+    if (cache.get(cacheKey)) {
+      throw new Error("A login result already exists for this attempt.");
+    }
+
+    cache.put(
+      cacheKey,
+      JSON.stringify({
+        ticket: normalizedTicket,
+        createdAt: Date.now(),
+      }),
+      120,
+    );
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Retrieves and consumes the result exactly once.
+ * Called by the original iframe while waiting for popup authentication.
+ */
+function getGcbOAuthLoginResult(loginAttemptKey) {
+  const keyHash = hashGcbLoginAttemptKey_(loginAttemptKey);
+  const cacheKey = `gcb_oauth_login_result_${keyHash}`;
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(5000)) {
+    return { status: "pending" };
+  }
+
+  try {
+    const cache = CacheService.getScriptCache();
+    const cached = cache.get(cacheKey);
+
+    if (!cached) {
+      return { status: "pending" };
+    }
+
+    let result;
+
+    try {
+      result = JSON.parse(cached);
+    } catch (error) {
+      cache.remove(cacheKey);
+      return { status: "invalid" };
+    }
+
+    const age = Date.now() - Number(result?.createdAt);
+
+    if (
+      !result ||
+      typeof result.ticket !== "string" ||
+      !result.ticket ||
+      !Number.isFinite(result.createdAt) ||
+      age < 0 ||
+      age > 120 * 1000
+    ) {
+      cache.remove(cacheKey);
+      return { status: "expired" };
+    }
+
+    // Consume before returning the ticket.
+    cache.remove(cacheKey);
+
+    return {
+      status: "success",
+      ticket: result.ticket,
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function logoutGcbSession(sessionId, signature) {
@@ -1926,3 +2816,4 @@ function authorizeTriggerManagement() {
     );
   }
 }
+

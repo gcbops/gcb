@@ -28,6 +28,8 @@ const ClientDataService = (() => {
   const ADMIN_PAID_OWED_CACHE_PREFIX = "adminPaidOwedClientsTable";
   const ADMIN_PAID_OWED_CACHE_EXPIRY = 5 * 60 * 1000;
 
+  const HOMEPAGE_INSIGHTS_CACHE_EXPIRY = 5 * 60 * 1000;
+
   const adminPaidOwedRequestVersion = 0;
   let adminPaidOwedLatestCacheIdentity = null;
   let forceAdminPaidOwedRefresh = false;
@@ -213,6 +215,7 @@ const ClientDataService = (() => {
         processing: true,
         serverSide: false,
         searching: true,
+        scrollY: "620px",
         order: [[1, "asc"]],
 
         layout: {
@@ -1177,6 +1180,208 @@ const ClientDataService = (() => {
     });
   }
 
+  async function loadHomepageClientInsights(isAdmin = false, reset = false) {
+    try {
+      const [sessionId, signature] = await getAuthArgs();
+
+      const cacheKey = isAdmin
+        ? "adminHomepageClientInsights"
+        : "homepageClientInsights";
+
+      const functionName = isAdmin
+        ? "getAdminHomepageClientInsights"
+        : "getHomepageClientInsights";
+
+      AppUtils.cachedGScriptCall(
+        cacheKey,
+        functionName,
+        [sessionId, signature],
+        (response) => {
+          if (!response || !response.health || !response.analytics) {
+            showHomepageInsightsError("Invalid client insights response.");
+            return;
+          }
+
+          renderHomepageClientInsights(response);
+        },
+        false,
+        reset,
+        HOMEPAGE_INSIGHTS_CACHE_EXPIRY,
+      );
+    } catch (error) {
+      if (handleInvalidSessionError(error)) {return;}
+
+      showHomepageInsightsError(
+        error?.message || "Unable to load client insights.",
+      );
+    }
+  }
+
+  function renderHomepageClientInsights(response) {
+    const health = response.health;
+    const analytics = response.analytics;
+
+    const setValue = (selector, value) => {
+      const element = document.querySelector(selector);
+      if (element) {element.textContent = value;}
+    };
+
+    const formatNumber = (value, decimals = 0) =>
+      (Number(value) || 0).toLocaleString("en-PH", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      });
+
+    const formatPercent = (value) => `${formatNumber(value, 2)}%`;
+
+    // Client Health
+    setValue(
+      '[data-homepage-health="active-clients"]',
+      formatNumber(health.activeClients),
+    );
+
+    setValue(
+      '[data-homepage-health="online-clients"]',
+      formatNumber(health.onlineClients),
+    );
+
+    setValue(
+      '[data-homepage-health="idle-clients"]',
+      formatNumber(health.idleClients),
+    );
+
+    setValue(
+      '[data-homepage-health="owed-clients"]',
+      formatNumber(health.clientsWithOwedHours),
+    );
+
+    setValue(
+      '[data-homepage-health="monthly-active-clients"]',
+      formatNumber(health.clientsWithMonthlyActivity),
+    );
+
+    setValue(
+      '[data-homepage-health="monthly-hours"]',
+      `${formatNumber(health.totalMonthlyHours, 1)} hrs`,
+    );
+
+    // Client Analytics
+    setValue(
+      '[data-homepage-analytics="total-paid"]',
+      `${formatNumber(analytics.totalPaid, 2)} hrs`,
+    );
+
+    setValue(
+      '[data-homepage-analytics="total-owed"]',
+      `${formatNumber(analytics.totalOwed, 2)} hrs`,
+    );
+
+    setValue(
+      '[data-homepage-analytics="collection-rate"]',
+      formatPercent(analytics.collectionRate),
+    );
+
+    setValue(
+      '[data-homepage-analytics="debt-exposure"]',
+      formatPercent(analytics.debtExposure),
+    );
+
+    setValue(
+      '[data-homepage-analytics="total-hours"]',
+      `${formatNumber(analytics.totalHours, 1)} hrs`,
+    );
+
+    setValue(
+      '[data-homepage-analytics="total-projects"]',
+      formatNumber(analytics.totalProjects),
+    );
+
+    renderHomepageClientRankings(response.rankings || {});
+
+    const statusElement = document.querySelector(
+      "[data-homepage-insights-status]",
+    );
+
+    if (statusElement) {
+      const failedCount = response.failedManagers?.length || 0;
+
+      statusElement.hidden = !response.partial;
+
+      statusElement.textContent = response.partial
+        ? `Partial organization data: ${failedCount} manager source(s) could not be loaded.`
+        : "";
+    }
+  }
+
+  function renderHomepageClientRankings(rankings) {
+    const renderList = (selector, clients, metric, suffix) => {
+      const container = document.querySelector(selector);
+      if (!container) {return;}
+
+      if (!Array.isArray(clients) || !clients.length) {
+        container.innerHTML = `
+        <div class="text-muted small text-center py-3">
+          No client data available.
+        </div>
+      `;
+        return;
+      }
+
+      container.innerHTML = clients
+        .map((client, index) => {
+          const name = AppUtils.escapeHtml(String(client.client || "").trim());
+
+          const manager = client.managerName
+            ? `<div class="text-muted font-size-xs">${AppUtils.escapeHtml(client.managerName)}</div>`
+            : "";
+
+          const value = formatAmount(client[metric]);
+
+          return `
+        <div class="d-flex justify-content-between align-items-center gap-3 py-2 ${index ? "border-top" : ""}">
+          <div class="min-w-0">
+            <div class="font-weight-bold text-truncate">${name}</div>
+            ${manager}
+          </div>
+          <div class="font-weight-bold text-nowrap">${value} ${suffix}</div>
+        </div>
+      `;
+        })
+        .join("");
+    };
+
+    renderList(
+      '[data-homepage-ranking="highest-owed"]',
+      rankings.highestOwed,
+      "owed",
+      "hrs",
+    );
+
+    renderList(
+      '[data-homepage-ranking="highest-hours"]',
+      rankings.highestHours,
+      "hours",
+      "hrs",
+    );
+  }
+
+  function showHomepageInsightsError(message) {
+    const statusElement = document.querySelector(
+      "[data-homepage-insights-status]",
+    );
+
+    if (statusElement) {
+      statusElement.hidden = false;
+      statusElement.textContent = message;
+    }
+
+    document
+      .querySelectorAll("[data-homepage-health], [data-homepage-analytics]")
+      .forEach((element) => {
+        element.textContent = "—";
+      });
+  }
+
   // admin
 
   async function renderAdminActivePaidOwedClients(
@@ -1286,6 +1491,7 @@ const ClientDataService = (() => {
         searching: true,
         order: [[1, "asc"]],
         scrollX: false,
+        scrollY: "620px",
 
         layout: {
           topStart: null,
@@ -1800,7 +2006,8 @@ const ClientDataService = (() => {
     renderActivePaidOwedClients,
     renderActiveClients,
     renderAdminActivePaidOwedClients,
-    destroy
+    loadHomepageClientInsights,
+    destroy,
   };
 })();
 

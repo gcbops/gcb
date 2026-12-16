@@ -77,8 +77,9 @@ function getAdminRegistrySpreadsheet_() {
  * Operational spreadsheet IDs are read only from the trusted registry.
  */
 function getAdminDashboardManagers_() {
-  const registryId = PropertiesService.getScriptProperties()
-    .getProperty("MANAGER_REGISTRY_SPREADSHEET_ID");
+  const registryId = PropertiesService.getScriptProperties().getProperty(
+    "MANAGER_REGISTRY_SPREADSHEET_ID",
+  );
 
   if (!registryId) {
     throw new Error("Manager registry spreadsheet ID is not configured.");
@@ -113,13 +114,13 @@ function getAdminDashboardManagers_() {
     );
   }
 
-  return values.slice(1)
+  return values
+    .slice(1)
     .filter((row) => {
       const enabled = row[column.enabled];
 
       return (
-        enabled === true ||
-        String(enabled).trim().toUpperCase() === "TRUE"
+        enabled === true || String(enabled).trim().toUpperCase() === "TRUE"
       );
     })
     .map((row) => ({
@@ -127,10 +128,9 @@ function getAdminDashboardManagers_() {
       managerName: String(row[column.managerName] || "").trim(),
       spreadsheetId: String(row[column.spreadsheetId] || "").trim(),
     }))
-    .filter((manager) =>
-      manager.managerId &&
-      manager.managerName &&
-      manager.spreadsheetId
+    .filter(
+      (manager) =>
+        manager.managerId && manager.managerName && manager.spreadsheetId,
     );
 }
 
@@ -460,18 +460,28 @@ function getAdminAuthorizedUsers(sessionId, signature) {
  *   limit: 100
  * }
  */
+
 function getAdminAuditLogs(sessionId, signature, filters = {}) {
   requireAdminSession_(sessionId, signature);
 
   filters = filters && typeof filters === "object" ? filters : {};
+
+  const draw = Math.max(0, Math.floor(Number(filters.draw) || 0));
+  const start = Math.max(0, Math.floor(Number(filters.start) || 0));
+  const length = Math.min(
+    100,
+    Math.max(1, Math.floor(Number(filters.length) || 25)),
+  );
 
   const records = getAdminRegistryRecords_(
     GCB_ADMIN_SHEETS.AUDIT_LOG,
     GCB_ADMIN_AUDIT_HEADERS,
   );
 
+  const recordsTotal = records.length;
+
   const normalize = (value) =>
-    String(value || "")
+    String(value ?? "")
       .trim()
       .toLowerCase();
 
@@ -490,7 +500,6 @@ function getAdminAuditLogs(sessionId, signature, filters = {}) {
 
     const date = new Date(year, month - 1, day);
 
-    // Reject invalid calendar dates.
     if (
       date.getFullYear() !== year ||
       date.getMonth() !== month - 1 ||
@@ -515,42 +524,39 @@ function getAdminAuditLogs(sessionId, signature, filters = {}) {
     throw new Error("The audit log start date cannot be after the end date.");
   }
 
-  const requestedLimit = Number(filters.limit);
-  const limit =
-    Number.isFinite(requestedLimit) && requestedLimit > 0
-      ? Math.min(Math.floor(requestedLimit), 200)
-      : 100;
+  const globalSearch = normalize(filters.search);
 
-  const filtered = records.filter((record) => {
+  const actorEmailFilter = normalize(filters.actorEmail);
+  const actionFilter = normalize(filters.action);
+  const outcomeFilter =
+    normalize(filters.outcome) === "all" ? "" : normalize(filters.outcome);
+  const managerIdFilter = normalize(filters.managerId);
+  const targetEmailFilter = normalize(filters.targetEmail);
+
+  let filtered = records.filter((record) => {
     const actorEmail = normalize(record["Actor Email"]);
     const action = normalize(record["Action"]);
     const outcome = normalize(record["Outcome"]);
     const managerId = normalize(record["Target Manager ID"]);
     const targetEmail = normalize(record["Target Email"]);
 
-    if (
-      filters.actorEmail &&
-      !actorEmail.includes(normalize(filters.actorEmail))
-    ) {
+    if (actorEmailFilter && !actorEmail.includes(actorEmailFilter)) {
       return false;
     }
 
-    if (filters.action && action !== normalize(filters.action)) {
+    if (actionFilter && action !== actionFilter) {
       return false;
     }
 
-    if (filters.outcome && outcome !== normalize(filters.outcome)) {
+    if (outcomeFilter && outcome !== outcomeFilter) {
       return false;
     }
 
-    if (filters.managerId && managerId !== normalize(filters.managerId)) {
+    if (managerIdFilter && managerId !== managerIdFilter) {
       return false;
     }
 
-    if (
-      filters.targetEmail &&
-      !targetEmail.includes(normalize(filters.targetEmail))
-    ) {
+    if (targetEmailFilter && !targetEmail.includes(targetEmailFilter)) {
       return false;
     }
 
@@ -559,27 +565,91 @@ function getAdminAuditLogs(sessionId, signature, filters = {}) {
         ? record["Timestamp"]
         : new Date(record["Timestamp"]);
 
-    if (!Number.isNaN(timestamp.getTime())) {
-      if (startDate && timestamp < startDate) return false;
-      if (endDate && timestamp > endDate) return false;
-    } else if (startDate || endDate) {
-      return false;
+    if (startDate || endDate) {
+      if (Number.isNaN(timestamp.getTime())) {
+        return false;
+      }
+
+      if (startDate && timestamp < startDate) {
+        return false;
+      }
+
+      if (endDate && timestamp > endDate) {
+        return false;
+      }
+    }
+
+    if (globalSearch) {
+      const searchableValues = [
+        record["Timestamp"],
+        record["Actor Email"],
+        record["Actor Role"],
+        record["Action"],
+        record["Target Manager ID"],
+        record["Target Email"],
+        record["Resource Type"],
+        record["Resource ID"],
+        record["Outcome"],
+        record["Details"],
+        record["Request ID"],
+      ];
+
+      const matchesSearch = searchableValues.some((value) =>
+        normalize(value).includes(globalSearch),
+      );
+
+      if (!matchesSearch) {
+        return false;
+      }
     }
 
     return true;
   });
 
-  // Newest audit records first.
-  filtered.sort((a, b) => {
-    const dateA = new Date(a["Timestamp"]).getTime() || 0;
-    const dateB = new Date(b["Timestamp"]).getTime() || 0;
+  const recordsFiltered = filtered.length;
 
-    return dateB - dateA;
+  // Match the Audit Logs table column order:
+  // 0 Timestamp, 1 Administrator, 2 Action,
+  // 3 Target, 4 Resource, 5 Outcome, 6 Details.
+  const sortableColumns = [
+    (record) => {
+      const value = record["Timestamp"];
+      const timestamp = value instanceof Date ? value : new Date(value);
+
+      return timestamp.getTime() || 0;
+    },
+    (record) => record["Actor Email"],
+    (record) => record["Action"],
+    (record) => record["Target Email"] || record["Target Manager ID"],
+    (record) =>
+      `${record["Resource Type"] || ""} ${record["Resource ID"] || ""}`,
+    (record) => record["Outcome"],
+    (record) => record["Details"],
+  ];
+
+  const orderColumn = Math.floor(Number(filters.orderColumn) || 0);
+  const orderDirection =
+    String(filters.orderDirection || "desc").toLowerCase() === "asc" ? 1 : -1;
+
+  const getSortValue = sortableColumns[orderColumn] || sortableColumns[0];
+
+  filtered.sort((a, b) => {
+    const valueA = getSortValue(a);
+    const valueB = getSortValue(b);
+
+    if (typeof valueA === "number" && typeof valueB === "number") {
+      return (valueA - valueB) * orderDirection;
+    }
+
+    return (
+      String(valueA ?? "").localeCompare(String(valueB ?? ""), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      }) * orderDirection
+    );
   });
 
-  const total = filtered.length;
-
-  const logs = filtered.slice(0, limit).map((record) => ({
+  const data = filtered.slice(start, start + length).map((record) => ({
     timestamp: serializeAdminValue_(record["Timestamp"]),
     actorEmail: String(record["Actor Email"] || "").trim(),
     actorRole: String(record["Actor Role"] || "").trim(),
@@ -594,14 +664,13 @@ function getAdminAuditLogs(sessionId, signature, filters = {}) {
   }));
 
   return {
-    success: true,
-    logs,
-    total,
-    returned: logs.length,
-    limit,
-    hasMore: total > logs.length,
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data,
   };
 }
+
 
 /**
  * Returns summary metrics for the Admin dashboard.
@@ -716,13 +785,13 @@ function getAdminOnlineUserEmails_() {
   return onlineEmails;
 }
 
-// Allow changing a manager's Enabled status, capabilities, and notes. 
-// Keep their role as manager. 
-// Synchronize their Enabled value in both AUTHORIZED_USERS and Managers. 
-// Update the manager's Updated At timestamp. 
-// Don't allow promoting an ordinary account to manager through Edit User, because that would bypass Drive provisioning. 
+// Allow changing a manager's Enabled status, capabilities, and notes.
+// Keep their role as manager.
+// Synchronize their Enabled value in both AUTHORIZED_USERS and Managers.
+// Update the manager's Updated At timestamp.
+// Don't allow promoting an ordinary account to manager through Edit User, because that would bypass Drive provisioning.
 // Don't allow demoting a manager through this function, because that needs a coordinated manager deactivation/demotion workflow.
-function updateAdminAuthorizedUser(sessionId, signature, payload) {
+function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
   const session = requireAdminSession_(sessionId, signature);
 
   if (!payload || typeof payload !== "object") {
@@ -1048,14 +1117,22 @@ function updateAdminAuthorizedUser(sessionId, signature, payload) {
 
   try {
     recordAdminAuditLog_(session, {
-      action: "UPDATE_AUTHORIZED_USER",
+      action: managerUpdate
+        ? "UPDATE_MANAGER_ACCESS"
+        : "UPDATE_AUTHORIZED_USER",
       targetManagerId: managerUpdate ? managerUpdate.managerId : "",
       targetEmail: email,
       resourceType: "AUTHORIZED_USER",
       resourceId: email,
       outcome: "SUCCESS",
       details: JSON.stringify({
-        previous: previousUser,
+        previous: {
+          email: previousUser.email,
+          enabled: previousUser.enabled,
+          role: previousUser.role,
+          capabilities: previousUser.capabilities,
+          notes: previousUser.notes,
+        },
         updated: {
           email,
           enabled,
@@ -1100,11 +1177,19 @@ function updateAdminAuthorizedUser(sessionId, signature, payload) {
  * - Reports folder
  * - Managers registry record
  */
-function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
+function createAdminAuthorizedUserInternal_(
+  sessionId,
+  signature,
+  payload = {},
+) {
   const session = requireAdminSession_(sessionId, signature);
 
-  const email = String(payload.email || "").trim().toLowerCase();
-  const role = String(payload.role || "").trim().toLowerCase();
+  const email = String(payload.email || "")
+    .trim()
+    .toLowerCase();
+  const role = String(payload.role || "")
+    .trim()
+    .toLowerCase();
   const enabled = payload.enabled !== false;
   const capabilities = Array.isArray(payload.capabilities)
     ? [
@@ -1189,16 +1274,16 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
 
     requiredUserHeaders.forEach((header) => {
       if (userColumn[header] === undefined) {
-        throw new Error(
-          `AUTHORIZED_USERS is missing the "${header}" column.`,
-        );
+        throw new Error(`AUTHORIZED_USERS is missing the "${header}" column.`);
       }
     });
 
     const existingUser = usersValues.slice(1).some((row) => {
-      return String(row[userColumn.Email] || "")
-        .trim()
-        .toLowerCase() === email;
+      return (
+        String(row[userColumn.Email] || "")
+          .trim()
+          .toLowerCase() === email
+      );
     });
 
     if (existingUser) {
@@ -1241,16 +1326,16 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
 
       requiredManagerHeaders.forEach((header) => {
         if (managerColumn[header] === undefined) {
-          throw new Error(
-            `Managers is missing the "${header}" column.`,
-          );
+          throw new Error(`Managers is missing the "${header}" column.`);
         }
       });
 
       const existingManager = managerValues.slice(1).some((row) => {
-        return String(row[managerColumn["Login Email"]] || "")
-          .trim()
-          .toLowerCase() === email;
+        return (
+          String(row[managerColumn["Login Email"]] || "")
+            .trim()
+            .toLowerCase() === email
+        );
       });
 
       if (existingManager) {
@@ -1263,9 +1348,7 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
       let highestId = 0;
 
       managerValues.slice(1).forEach((row) => {
-        const currentId = String(
-          row[managerColumn["Manager ID"]] || "",
-        ).trim();
+        const currentId = String(row[managerColumn["Manager ID"]] || "").trim();
 
         const match = currentId.match(/^MGR-(\d+)$/i);
 
@@ -1279,18 +1362,10 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
       // Read required Drive configuration.
       const properties = PropertiesService.getScriptProperties();
 
-      const operationalRootId = properties.getProperty(
-        "MAIN_SHEETS_FOLDER_ID",
-      );
-      const backupRootId = properties.getProperty(
-        "MAIN_BACKUPS_FOLDER_ID",
-      );
-      const reportsRootId = properties.getProperty(
-        "MAIN_REPORTS_FOLDER_ID",
-      );
-      const templateId = properties.getProperty(
-        "MAIN_SHEET_TEMPLATE_ID",
-      );
+      const operationalRootId = properties.getProperty("MAIN_SHEETS_FOLDER_ID");
+      const backupRootId = properties.getProperty("MAIN_BACKUPS_FOLDER_ID");
+      const reportsRootId = properties.getProperty("MAIN_REPORTS_FOLDER_ID");
+      const templateId = properties.getProperty("MAIN_SHEET_TEMPLATE_ID");
 
       if (
         !operationalRootId ||
@@ -1316,8 +1391,7 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
       }
 
       // Folder names.
-      const operationalFolderName =
-        `${managerId} — ${managerName.toUpperCase()}`;
+      const operationalFolderName = `${managerId} — ${managerName.toUpperCase()}`;
 
       const backupFolderName = `${managerId} — Backups`;
       const reportsFolderName = `${managerId} — Reports`;
@@ -1329,28 +1403,23 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
       createdDriveResources.push(operationalFolder);
 
       // Create empty External Sheets folder.
-      const externalFolder = operationalFolder.createFolder(
-        "External Sheets",
-      );
+      const externalFolder = operationalFolder.createFolder("External Sheets");
       createdDriveResources.push(externalFolder);
 
       // Create backup folder.
-      const backupFolder = backupRoot.createFolder(
-        backupFolderName,
-      );
+      const backupFolder = backupRoot.createFolder(backupFolderName);
       createdDriveResources.push(backupFolder);
 
       // Create reports folder.
-      const reportsFolder = reportsRoot.createFolder(
-        reportsFolderName,
-      );
+      const reportsFolder = reportsRoot.createFolder(reportsFolderName);
       createdDriveResources.push(reportsFolder);
 
       // Convert the manager name to title case for the spreadsheet filename.
-      const spreadsheetName = managerName
-        .toLowerCase()
-        .replace(/\b\w/g, (character) => character.toUpperCase())
-        + " - Manual Sheets";
+      const spreadsheetName =
+        managerName
+          .toLowerCase()
+          .replace(/\b\w/g, (character) => character.toUpperCase()) +
+        " - Manual Sheets";
 
       // Clone the blank operational template into the manager folder.
       const copiedSpreadsheet = templateFile.makeCopy(
@@ -1384,18 +1453,14 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
       const managerRow = new Array(managerHeaders.length).fill("");
 
       managerRow[managerColumn["Manager ID"]] = managerId;
-      managerRow[managerColumn["Manager Name"]] =
-        managerName.toUpperCase();
+      managerRow[managerColumn["Manager Name"]] = managerName.toUpperCase();
       managerRow[managerColumn["Login Email"]] = email;
       managerRow[managerColumn.Enabled] = enabled;
-      managerRow[managerColumn["Operational Spreadsheet ID"]] =
-        spreadsheetId;
+      managerRow[managerColumn["Operational Spreadsheet ID"]] = spreadsheetId;
       managerRow[managerColumn["External Sheets Folder ID"]] =
         externalFolder.getId();
-      managerRow[managerColumn["Backup Folder ID"]] =
-        backupFolder.getId();
-      managerRow[managerColumn["Reports Folder ID"]] =
-        reportsFolder.getId();
+      managerRow[managerColumn["Backup Folder ID"]] = backupFolder.getId();
+      managerRow[managerColumn["Reports Folder ID"]] = reportsFolder.getId();
       managerRow[managerColumn["Operational Folder ID"]] =
         operationalFolder.getId();
       managerRow[managerColumn.Notes] = notes;
@@ -1477,21 +1542,16 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
   // Audit only after releasing the ScriptLock.
   try {
     recordAdminAuditLog_(session, {
-      action: role === "manager"
-        ? "CREATE_MANAGER"
-        : "CREATE_AUTHORIZED_USER",
+      action: role === "manager" ? "CREATE_MANAGER" : "CREATE_AUTHORIZED_USER",
       targetManagerId: managerId,
       targetEmail: email,
-      resourceType: role === "manager"
-        ? "MANAGER"
-        : "AUTHORIZED_USER",
-      resourceId: role === "manager"
-        ? managerId
-        : email,
+      resourceType: role === "manager" ? "MANAGER" : "AUTHORIZED_USER",
+      resourceId: role === "manager" ? managerId : email,
       outcome: "SUCCESS",
-      details: role === "manager"
-        ? `Created manager workspace and account. Operational Spreadsheet: ${managerWorkspace.spreadsheetId}`
-        : `Created ${role} account.`,
+      details:
+        role === "manager"
+          ? `Created manager workspace and account. Operational Spreadsheet: ${managerWorkspace.spreadsheetId}`
+          : `Created ${role} account.`,
     });
   } catch (auditError) {
     console.error("Admin audit logging failed:", auditError);
@@ -1501,6 +1561,96 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
   }
 
   return result;
+}
+
+/**
+ * Public endpoint: update authorized-user access.
+ *
+ * Records failed attempts without replacing the original error.
+ * Successful operations are audited by the internal function.
+ */
+function updateAdminAuthorizedUser(sessionId, signature, payload) {
+  const session = requireAdminSession_(sessionId, signature);
+
+  try {
+    return updateAdminAuthorizedUserInternal_(sessionId, signature, payload);
+  } catch (error) {
+    try {
+      recordAdminAuditLog_(session, {
+        action: "UPDATE_AUTHORIZED_USER",
+        targetEmail: String(payload?.email || "")
+          .trim()
+          .toLowerCase(),
+        resourceType: "AUTHORIZED_USER",
+        resourceId: String(payload?.email || "")
+          .trim()
+          .toLowerCase(),
+        outcome: "FAILED",
+        requestId: String(payload?.requestId || ""),
+        details: `User access update failed: ${String(
+          error?.message || error,
+        ).slice(0, 1500)}`,
+      });
+    } catch (auditError) {
+      console.error(
+        "[GCB Admin] Failed to audit unsuccessful user update:",
+        auditError,
+      );
+    }
+
+    throw error;
+  }
+}
+
+/**
+ * Public endpoint: create authorized user or manager.
+ *
+ * Records failed attempts, including failed manager provisioning.
+ * Successful operations are audited by the internal function.
+ */
+function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
+  const session = requireAdminSession_(sessionId, signature);
+
+  try {
+    return createAdminAuthorizedUserInternal_(sessionId, signature, payload);
+  } catch (error) {
+    const role = String(payload?.role || "")
+      .trim()
+      .toLowerCase();
+
+    const isManager = role === "manager";
+
+    try {
+      recordAdminAuditLog_(session, {
+        action: isManager ? "CREATE_MANAGER" : "CREATE_AUTHORIZED_USER",
+
+        targetEmail: String(payload?.email || "")
+          .trim()
+          .toLowerCase(),
+
+        resourceType: isManager ? "MANAGER" : "AUTHORIZED_USER",
+
+        resourceId: String(payload?.email || "")
+          .trim()
+          .toLowerCase(),
+
+        outcome: "FAILED",
+
+        requestId: String(payload?.requestId || ""),
+
+        details: `${isManager ? "Manager" : "User"} creation failed: ${String(
+          error?.message || error,
+        ).slice(0, 1500)}`,
+      });
+    } catch (auditError) {
+      console.error(
+        "[GCB Admin] Failed to audit unsuccessful account creation:",
+        auditError,
+      );
+    }
+
+    throw error;
+  }
 }
 
 /**
@@ -1515,7 +1665,9 @@ function isOrganizationReportManagerEnabled_(value) {
   }
 
   return ["true", "1", "yes"].includes(
-    String(value || "").trim().toLowerCase(),
+    String(value || "")
+      .trim()
+      .toLowerCase(),
   );
 }
 
@@ -1539,10 +1691,7 @@ function getOrganizationReportManagers_() {
     "Operational Spreadsheet ID",
   ];
 
-  const records = getAdminRegistryRecords_(
-    "Managers",
-    requiredHeaders,
-  );
+  const records = getAdminRegistryRecords_("Managers", requiredHeaders);
 
   const enabledRecords = records.filter((record) =>
     isOrganizationReportManagerEnabled_(record["Enabled"]),
@@ -1629,9 +1778,7 @@ function getOrganizationReportManagers_() {
 
   validatedManagers.forEach((manager) => {
     try {
-      const spreadsheet = openSpreadsheetById(
-        manager.spreadsheetId,
-      );
+      const spreadsheet = openSpreadsheetById(manager.spreadsheetId);
 
       if (!spreadsheet) {
         throw new Error("Spreadsheet could not be opened.");
@@ -1663,4 +1810,966 @@ function getOrganizationReportManagers_() {
   }
 
   return managers;
+}
+
+/**
+ * Retrieves administrative audit history.
+ *
+ * Admin-only.
+ * Returns newest records first.
+ */
+function getAdminAuditLogHistory(sessionId, signature, limit = 300) {
+  requireRole(sessionId, signature, "admin");
+
+  const maxRecords = Math.min(
+    500,
+    Math.max(1, Math.floor(Number(limit) || 300)),
+  );
+
+  const sheet = getAdminAuditLogSheet_();
+
+  const lastRow = sheet.getLastRow();
+  const lastColumn = sheet.getLastColumn();
+
+  if (lastRow < 2 || lastColumn < 1) {
+    return {
+      success: true,
+      logs: [],
+      total: 0,
+      limit: maxRecords,
+    };
+  }
+
+  const headers = sheet
+    .getRange(1, 1, 1, lastColumn)
+    .getValues()[0]
+    .map((header) => String(header || "").trim());
+
+  const missingHeaders = GCB_ADMIN_AUDIT_HEADERS.filter(
+    (header) => !headers.includes(header),
+  );
+
+  if (missingHeaders.length) {
+    throw new Error(
+      `Audit_Log is missing required columns: ${missingHeaders.join(", ")}`,
+    );
+  }
+
+  const columns = {};
+
+  headers.forEach((header, index) => {
+    columns[header] = index;
+  });
+
+  const availableRecords = lastRow - 1;
+  const recordsToRead = Math.min(availableRecords, maxRecords);
+  const startRow = lastRow - recordsToRead + 1;
+
+  const values = sheet
+    .getRange(startRow, 1, recordsToRead, lastColumn)
+    .getValues()
+    .reverse();
+
+  const logs = values.map((row) => {
+    const timestamp = row[columns["Timestamp"]];
+
+    return {
+      timestamp:
+        timestamp instanceof Date
+          ? timestamp.toISOString()
+          : String(timestamp || ""),
+
+      actorEmail: String(row[columns["Actor Email"]] || ""),
+      actorRole: String(row[columns["Actor Role"]] || ""),
+
+      action: String(row[columns.Action] || ""),
+
+      targetManagerId: String(row[columns["Target Manager ID"]] || ""),
+
+      targetEmail: String(row[columns["Target Email"]] || ""),
+
+      resourceType: String(row[columns["Resource Type"]] || ""),
+
+      resourceId: String(row[columns["Resource ID"]] || ""),
+
+      outcome: String(row[columns.Outcome] || "UNKNOWN").toUpperCase(),
+
+      details: String(row[columns.Details] || ""),
+
+      requestId: String(row[columns["Request ID"]] || ""),
+    };
+  });
+
+  return {
+    success: true,
+    logs,
+    total: availableRecords,
+    limit: maxRecords,
+    truncated: availableRecords > recordsToRead,
+  };
+}
+
+const GCB_ACCOUNT_DELETION_CONFIG = {
+  OTP_EXPIRY_MS: 5 * 60 * 1000,
+  OTP_MAX_ATTEMPTS: 5,
+  OTP_MAX_REQUESTS: 3,
+  OTP_REQUEST_WINDOW_MS: 15 * 60 * 1000,
+  DELETION_TOKEN_EXPIRY_MS: 5 * 60 * 1000,
+  PROPERTY_PREFIX: "GCB_ACCOUNT_DELETION_",
+  AUTHORIZED_USER_HEADERS: ["Email", "Google Sub", "Enabled", "Role"],
+  MANAGER_HEADERS: ["Manager ID", "Login Email", "Enabled", "Updated At"],
+};
+
+/**
+ * Creates a SHA-256 hash.
+ */
+function hashAdminDeletionValue_(value) {
+  const bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(value),
+    Utilities.Charset.UTF_8,
+  );
+
+  return bytes
+    .map((byte) => {
+      const unsignedByte = byte < 0 ? byte + 256 : byte;
+      return unsignedByte.toString(16).padStart(2, "0");
+    })
+    .join("");
+}
+
+/**
+ * Generates an OTP using the random UUID source provided by Apps Script.
+ * The UUID is not stored or sent to the user.
+ */
+function generateAdminDeletionOTP_() {
+  const uuid = Utilities.getUuid().replace(/-/g, "");
+  const number = parseInt(uuid.substring(0, 8), 16);
+
+  return String(number % 100000000).padStart(8, "0");
+}
+
+/**
+ * Generates a high-entropy deletion authorization token.
+ */
+function generateAdminDeletionToken_() {
+  return (
+    Utilities.getUuid().replace(/-/g, "") +
+    Utilities.getUuid().replace(/-/g, "")
+  );
+}
+
+/**
+ * Returns the state property key for an administrator.
+ */
+function getAdminDeletionStateKey_(googleSub) {
+  const identityHash = hashAdminDeletionValue_(googleSub);
+
+  return GCB_ACCOUNT_DELETION_CONFIG.PROPERTY_PREFIX + identityHash;
+}
+
+/**
+ * Safely reads temporary deletion state.
+ */
+function getAdminDeletionState_(googleSub) {
+  const properties = PropertiesService.getScriptProperties();
+  const key = getAdminDeletionStateKey_(googleSub);
+  const raw = properties.getProperty(key);
+
+  if (!raw) return null;
+
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    properties.deleteProperty(key);
+    return null;
+  }
+}
+
+/**
+ * Safely saves temporary deletion state.
+ */
+function saveAdminDeletionState_(googleSub, state) {
+  PropertiesService.getScriptProperties().setProperty(
+    getAdminDeletionStateKey_(googleSub),
+    JSON.stringify(state),
+  );
+}
+
+/**
+ * Converts common spreadsheet boolean values to a boolean.
+ */
+function isAdminDeletionEnabled_(value) {
+  return value === true || String(value).trim().toLowerCase() === "true";
+}
+
+/**
+ * Returns a normalized email.
+ */
+function normalizeAdminDeletionEmail_(email) {
+  return String(email || "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Adds an audit record without allowing audit failures to replace
+ * the actual operation result.
+ */
+function safeAdminDeletionAudit_(session, entry) {
+  try {
+    recordAdminAuditLog_(session, entry);
+    return null;
+  } catch (error) {
+    console.error("[AccountDeletion] Audit failure:", error.message);
+
+    return error.message;
+  }
+}
+
+/**
+ * Returns a column index using a sheet header name.
+ */
+function getAdminDeletionColumnIndex_(sheet, headerName) {
+  const lastColumn = sheet.getLastColumn();
+
+  if (!lastColumn) {
+    throw new Error("The registry sheet has no headers.");
+  }
+
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0];
+
+  const index = headers.findIndex(
+    (header) => String(header).trim() === headerName,
+  );
+
+  if (index === -1) {
+    throw new Error(`Required column "${headerName}" was not found.`);
+  }
+
+  return index + 1;
+}
+
+/**
+ * Requests an account-deletion OTP.
+ *
+ * OTP is sent to the authenticated administrator's email.
+ * A new request invalidates any previously issued OTP.
+ */
+function requestAdminAccountDeletionOTP(sessionId, signature, targetEmail) {
+  let session = null;
+  let normalizedTargetEmail = normalizeAdminDeletionEmail_(targetEmail);
+
+  try {
+    session = requireAdminSession_(sessionId, signature);
+
+    const adminEmail = normalizeAdminDeletionEmail_(session.email);
+    const securityEmail = getAccountDeletionSecurityEmail_();
+    const googleSub = String(session.googleSub || "").trim();
+
+    if (!normalizedTargetEmail) {
+      throw new Error("A target account email is required.");
+    }
+
+    if (normalizedTargetEmail === adminEmail) {
+      throw new Error("You cannot delete your own administrator account.");
+    }
+
+    const lock = LockService.getScriptLock();
+
+    if (!lock.tryLock(10000)) {
+      throw new Error(
+        "The account deletion service is busy. Please try again.",
+      );
+    }
+
+    let otp;
+    let state;
+
+    try {
+      const now = Date.now();
+      const existing = getAdminDeletionState_(googleSub);
+
+      let requestWindowStart = existing
+        ? Number(existing.requestWindowStart || 0)
+        : 0;
+
+      let requestCount = existing ? Number(existing.requestCount || 0) : 0;
+
+      if (
+        !requestWindowStart ||
+        now - requestWindowStart >=
+          GCB_ACCOUNT_DELETION_CONFIG.OTP_REQUEST_WINDOW_MS
+      ) {
+        requestWindowStart = now;
+        requestCount = 0;
+      }
+
+      if (requestCount >= GCB_ACCOUNT_DELETION_CONFIG.OTP_MAX_REQUESTS) {
+        throw new Error(
+          "You have reached the OTP request limit. Please try again later.",
+        );
+      }
+
+      otp = generateAdminDeletionOTP_();
+
+      const salt = Utilities.getUuid();
+
+      state = {
+        targetEmail: normalizedTargetEmail,
+        adminEmail: adminEmail,
+        sessionHash: hashAdminDeletionValue_(String(sessionId)),
+        salt: salt,
+
+        otpHash: hashAdminDeletionValue_(
+          salt + "|" + otp + "|" + googleSub + "|" + normalizedTargetEmail,
+        ),
+
+        otpExpiresAt: now + GCB_ACCOUNT_DELETION_CONFIG.OTP_EXPIRY_MS,
+
+        attempts: 0,
+
+        requestWindowStart: requestWindowStart,
+        requestCount: requestCount + 1,
+
+        deletionTokenHash: "",
+        deletionTokenExpiresAt: 0,
+      };
+
+      saveAdminDeletionState_(googleSub, state);
+    } finally {
+      lock.releaseLock();
+    }
+
+    MailApp.sendEmail({
+      to: securityEmail,
+      subject: "GCB Account Deletion Verification Code",
+      body:
+        "You requested to permanently remove an account's access " +
+        "from the GCB administration system.\n\n" +
+        "Your verification code is: " +
+        otp +
+        "\n\n" +
+        "Target account: " +
+        normalizedTargetEmail +
+        "\n\n" +
+        "This code expires in 5 minutes and can only be used once.\n" +
+        "If you did not initiate this request, you can ignore this email.",
+      htmlBody:
+        '<div style="font-family:Arial,sans-serif;max-width:520px;">' +
+        "<h2>Account Deletion Verification</h2>" +
+        "<p>A request was made to remove an account from the GCB " +
+        "administration system.</p>" +
+        "<p><strong>Target account:</strong> " +
+        normalizedTargetEmail +
+        "</p>" +
+        "<p>Your verification code is:</p>" +
+        '<div style="font-size:28px;font-weight:bold;' +
+        "letter-spacing:6px;padding:16px;background:#f3f4f6;" +
+        'display:inline-block;border-radius:8px;">' +
+        otp +
+        "</div>" +
+        "<p>This code expires in 5 minutes and can only be used once.</p>" +
+        "<p>If you did not initiate this request, ignore this email.</p>" +
+        "</div>",
+    });
+
+    const auditWarning = safeAdminDeletionAudit_(session, {
+      action: "REQUEST_ACCOUNT_DELETION_OTP",
+      targetEmail: normalizedTargetEmail,
+      resourceType: "AUTHORIZED_USER",
+      resourceId: normalizedTargetEmail,
+      outcome: "SUCCESS",
+      details: JSON.stringify({
+        message: "Account deletion OTP requested.",
+      }),
+    });
+
+    return {
+      success: true,
+      message:
+        "A verification code has been sent to your configured security email.",
+      expiresInSeconds: 300,
+      auditWarning: auditWarning || undefined,
+    };
+  } catch (error) {
+    if (session) {
+      safeAdminDeletionAudit_(session, {
+        action: "REQUEST_ACCOUNT_DELETION_OTP",
+        targetEmail: normalizedTargetEmail,
+        resourceType: "AUTHORIZED_USER",
+        resourceId: normalizedTargetEmail,
+        outcome: "FAILED",
+        details: JSON.stringify({
+          error: error.message,
+        }),
+      });
+    }
+
+    return {
+      success: false,
+      message: error.message || "Unable to request a verification code.",
+    };
+  }
+}
+
+/**
+ * Verifies the account-deletion OTP.
+ *
+ * On success, returns a short-lived deletion authorization token.
+ * The OTP itself becomes invalid immediately.
+ */
+function verifyAdminAccountDeletionOTP(sessionId, signature, targetEmail, otp) {
+  let session = null;
+  let normalizedTargetEmail = normalizeAdminDeletionEmail_(targetEmail);
+  let result = null;
+  let auditOutcome = "FAILED";
+  let auditDetails = {};
+
+  try {
+    session = requireAdminSession_(sessionId, signature);
+
+    const googleSub = String(session.googleSub || "").trim();
+    const adminEmail = normalizeAdminDeletionEmail_(session.email);
+    const normalizedOTP = String(otp || "").trim();
+
+    if (!normalizedTargetEmail || !normalizedOTP) {
+      throw new Error("The target email and verification code are required.");
+    }
+
+    if (!/^\d{8}$/.test(normalizedOTP)) {
+      throw new Error("Enter the valid 8-digit verification code.");
+    }
+
+    const lock = LockService.getScriptLock();
+
+    if (!lock.tryLock(10000)) {
+      throw new Error("The verification service is busy. Please try again.");
+    }
+
+    try {
+      const state = getAdminDeletionState_(googleSub);
+      const now = Date.now();
+
+      if (!state || !state.otpHash) {
+        throw new Error(
+          "No active verification code was found. Request a new code.",
+        );
+      }
+
+      if (
+        state.adminEmail !== adminEmail ||
+        state.targetEmail !== normalizedTargetEmail ||
+        state.sessionHash !== hashAdminDeletionValue_(String(sessionId))
+      ) {
+        throw new Error(
+          "The verification request does not match this account or session.",
+        );
+      }
+
+      if (now > Number(state.otpExpiresAt || 0)) {
+        state.otpHash = "";
+        state.deletionTokenHash = "";
+        saveAdminDeletionState_(googleSub, state);
+
+        throw new Error(
+          "The verification code has expired. Request a new code.",
+        );
+      }
+
+      if (
+        Number(state.attempts || 0) >=
+        GCB_ACCOUNT_DELETION_CONFIG.OTP_MAX_ATTEMPTS
+      ) {
+        state.otpHash = "";
+        saveAdminDeletionState_(googleSub, state);
+
+        throw new Error(
+          "The maximum verification attempts have been reached. Request a new code.",
+        );
+      }
+
+      const submittedHash = hashAdminDeletionValue_(
+        state.salt +
+          "|" +
+          normalizedOTP +
+          "|" +
+          googleSub +
+          "|" +
+          normalizedTargetEmail,
+      );
+
+      if (submittedHash !== state.otpHash) {
+        state.attempts = Number(state.attempts || 0) + 1;
+
+        if (state.attempts >= GCB_ACCOUNT_DELETION_CONFIG.OTP_MAX_ATTEMPTS) {
+          state.otpHash = "";
+        }
+
+        saveAdminDeletionState_(googleSub, state);
+
+        throw new Error(
+          state.attempts >= GCB_ACCOUNT_DELETION_CONFIG.OTP_MAX_ATTEMPTS
+            ? "The maximum verification attempts have been reached. Request a new code."
+            : "Incorrect verification code.",
+        );
+      }
+
+      const deletionToken = generateAdminDeletionToken_();
+
+      state.otpHash = "";
+      state.deletionTokenHash = hashAdminDeletionValue_(
+        state.salt +
+          "|" +
+          deletionToken +
+          "|" +
+          googleSub +
+          "|" +
+          normalizedTargetEmail,
+      );
+
+      state.deletionTokenExpiresAt =
+        now + GCB_ACCOUNT_DELETION_CONFIG.DELETION_TOKEN_EXPIRY_MS;
+
+      saveAdminDeletionState_(googleSub, state);
+
+      result = {
+        success: true,
+        message:
+          "Verification successful. You may now confirm account deletion.",
+        deletionToken: deletionToken,
+        expiresInSeconds: 300,
+      };
+
+      auditOutcome = "SUCCESS";
+      auditDetails = {
+        message: "Account deletion OTP verified.",
+      };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (error) {
+    result = {
+      success: false,
+      message: error.message || "Unable to verify the code.",
+    };
+
+    auditDetails = {
+      error: error.message,
+    };
+  }
+
+  if (session) {
+    const auditWarning = safeAdminDeletionAudit_(session, {
+      action: "VERIFY_ACCOUNT_DELETION_OTP",
+      targetEmail: normalizedTargetEmail,
+      resourceType: "AUTHORIZED_USER",
+      resourceId: normalizedTargetEmail,
+      outcome: auditOutcome,
+      details: JSON.stringify(auditDetails),
+    });
+
+    if (auditWarning && result) {
+      result.auditWarning = auditWarning;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Permanently removes an account's authorization.
+ *
+ * Manager:
+ * - Removes AUTHORIZED_USERS row.
+ * - Sets Managers.Enabled to FALSE.
+ * - Updates Managers.Updated At.
+ * - Preserves all manager resources and historical data.
+ *
+ * Non-manager:
+ * - Removes AUTHORIZED_USERS row only.
+ *
+ * Requires a valid, single-use deletion token.
+ */
+function deleteAdminAuthorizedUser(
+  sessionId,
+  signature,
+  targetEmail,
+  deletionToken,
+  confirmationEmail,
+) {
+  let session = null;
+
+  const normalizedTargetEmail = normalizeAdminDeletionEmail_(targetEmail);
+
+  const normalizedConfirmationEmail =
+    normalizeAdminDeletionEmail_(confirmationEmail);
+
+  let targetUser = null;
+  let targetManager = null;
+  let targetGoogleSub = "";
+  let managerSheet = null;
+  let managerRowNumber = 0;
+  let previousManagerEnabled;
+  let previousManagerUpdatedAt;
+  let managerWasUpdated = false;
+  let mutationCommitted = false;
+  let lock = null;
+
+  try {
+    session = requireAdminSession_(sessionId, signature);
+
+    const adminEmail = normalizeAdminDeletionEmail_(session.email);
+
+    const adminGoogleSub = String(session.googleSub || "").trim();
+
+    if (
+      !normalizedTargetEmail ||
+      !normalizedConfirmationEmail ||
+      !deletionToken
+    ) {
+      throw new Error(
+        "Target email, confirmation email, and deletion authorization are required.",
+      );
+    }
+
+    if (normalizedConfirmationEmail !== normalizedTargetEmail) {
+      throw new Error(
+        "The confirmation email does not match the target account.",
+      );
+    }
+
+    if (normalizedTargetEmail === adminEmail) {
+      throw new Error("You cannot delete your own administrator account.");
+    }
+
+    lock = LockService.getScriptLock();
+
+    if (!lock.tryLock(10000)) {
+      throw new Error(
+        "The account deletion service is busy. Please try again.",
+      );
+    }
+
+    try {
+      const state = getAdminDeletionState_(adminGoogleSub);
+      const now = Date.now();
+
+      if (!state || !state.deletionTokenHash) {
+        throw new Error(
+          "No valid deletion authorization was found. Verify your email again.",
+        );
+      }
+
+      if (
+        state.adminEmail !== adminEmail ||
+        state.targetEmail !== normalizedTargetEmail ||
+        state.sessionHash !== hashAdminDeletionValue_(String(sessionId))
+      ) {
+        throw new Error(
+          "The deletion authorization does not match this account or session.",
+        );
+      }
+
+      if (now > Number(state.deletionTokenExpiresAt || 0)) {
+        state.deletionTokenHash = "";
+        saveAdminDeletionState_(adminGoogleSub, state);
+
+        throw new Error(
+          "The deletion authorization has expired. Verify your email again.",
+        );
+      }
+
+      const submittedTokenHash = hashAdminDeletionValue_(
+        state.salt +
+          "|" +
+          String(deletionToken) +
+          "|" +
+          adminGoogleSub +
+          "|" +
+          normalizedTargetEmail,
+      );
+
+      if (submittedTokenHash !== state.deletionTokenHash) {
+        throw new Error("Invalid deletion authorization.");
+      }
+
+      // Consume authorization before changing registry records.
+      state.deletionTokenHash = "";
+      state.deletionTokenExpiresAt = 0;
+      state.otpHash = "";
+      state.consumedAt = now;
+
+      saveAdminDeletionState_(adminGoogleSub, state);
+
+      // Read the current authorization records while holding the lock.
+      const authorizedUsers = getAdminRegistryRecords_(
+        GCB_ADMIN_SHEETS.AUTHORIZED_USERS,
+        GCB_ACCOUNT_DELETION_CONFIG.AUTHORIZED_USER_HEADERS,
+      );
+
+      targetUser = authorizedUsers.find(
+        (user) =>
+          normalizeAdminDeletionEmail_(user.Email) === normalizedTargetEmail,
+      );
+
+      if (!targetUser) {
+        throw new Error("The target account was not found.");
+      }
+
+      targetGoogleSub = String(targetUser["Google Sub"] || "").trim();
+
+      const targetRole = String(targetUser.Role || "")
+        .trim()
+        .toLowerCase();
+
+      const targetEnabled = isAdminDeletionEnabled_(targetUser.Enabled);
+
+      // Check both email and Google identity to prevent self-deletion.
+      if (
+        normalizedTargetEmail === adminEmail ||
+        (targetGoogleSub && targetGoogleSub === adminGoogleSub)
+      ) {
+        throw new Error("You cannot delete your own account.");
+      }
+
+      // Protect the last enabled administrator.
+      if (targetRole === "admin" && targetEnabled) {
+        const enabledAdmins = authorizedUsers.filter(
+          (user) =>
+            String(user.Role || "")
+              .trim()
+              .toLowerCase() === "admin" &&
+            isAdminDeletionEnabled_(user.Enabled),
+        );
+
+        if (enabledAdmins.length <= 1) {
+          throw new Error("The last enabled administrator cannot be deleted.");
+        }
+      }
+
+      // Manager records are retained, but their access is disabled.
+      if (targetRole === "manager") {
+        const managers = getAdminRegistryRecords_(
+          GCB_ADMIN_SHEETS.MANAGERS,
+          GCB_ACCOUNT_DELETION_CONFIG.MANAGER_HEADERS,
+        );
+
+        const matchingManagers = managers.filter(
+          (manager) =>
+            normalizeAdminDeletionEmail_(manager["Login Email"]) ===
+            normalizedTargetEmail,
+        );
+
+        if (matchingManagers.length === 0) {
+          throw new Error(
+            "The manager registry record could not be found. No account changes were made.",
+          );
+        }
+
+        if (matchingManagers.length > 1) {
+          throw new Error(
+            "Multiple manager records use this login email. No account changes were made.",
+          );
+        }
+
+        targetManager = matchingManagers[0];
+        managerRowNumber = Number(targetManager._rowNumber);
+
+        managerSheet = getAdminRegistrySheet_(GCB_ADMIN_SHEETS.MANAGERS);
+
+        const enabledColumn = getAdminDeletionColumnIndex_(
+          managerSheet,
+          "Enabled",
+        );
+
+        const updatedAtColumn = getAdminDeletionColumnIndex_(
+          managerSheet,
+          "Updated At",
+        );
+
+        previousManagerEnabled = managerSheet
+          .getRange(managerRowNumber, enabledColumn)
+          .getValue();
+
+        previousManagerUpdatedAt = managerSheet
+          .getRange(managerRowNumber, updatedAtColumn)
+          .getValue();
+
+        managerSheet.getRange(managerRowNumber, enabledColumn).setValue(false);
+
+        managerSheet
+          .getRange(managerRowNumber, updatedAtColumn)
+          .setValue(new Date());
+
+        managerWasUpdated = true;
+      }
+
+      // Remove the authorization row using its actual row number.
+      const authorizedUsersSheet = getAdminRegistrySheet_(
+        GCB_ADMIN_SHEETS.AUTHORIZED_USERS,
+      );
+
+      authorizedUsersSheet.deleteRow(Number(targetUser._rowNumber));
+
+      mutationCommitted = true;
+    } catch (error) {
+      // Restore the manager record if authorization removal failed.
+      if (managerWasUpdated && !mutationCommitted) {
+        try {
+          const enabledColumn = getAdminDeletionColumnIndex_(
+            managerSheet,
+            "Enabled",
+          );
+
+          const updatedAtColumn = getAdminDeletionColumnIndex_(
+            managerSheet,
+            "Updated At",
+          );
+
+          managerSheet
+            .getRange(managerRowNumber, enabledColumn)
+            .setValue(previousManagerEnabled);
+
+          managerSheet
+            .getRange(managerRowNumber, updatedAtColumn)
+            .setValue(previousManagerUpdatedAt);
+        } catch (rollbackError) {
+          console.error(
+            "[AccountDeletion] Manager rollback failed:",
+            rollbackError.message,
+          );
+        }
+      }
+
+      throw error;
+    } finally {
+      lock.releaseLock();
+      lock = null;
+    }
+
+    // Mutation is committed. Temporary authorization can be removed.
+    try {
+      const state = getAdminDeletionState_(adminGoogleSub);
+
+      if (state) {
+        // Clear sensitive authorization data but retain rate-limit counters.
+        state.targetEmail = "";
+        state.adminEmail = "";
+        state.sessionHash = "";
+        state.salt = "";
+        state.otpHash = "";
+        state.otpExpiresAt = 0;
+        state.deletionTokenHash = "";
+        state.deletionTokenExpiresAt = 0;
+        state.attempts = 0;
+
+        saveAdminDeletionState_(adminGoogleSub, state);
+      }
+    } catch (cleanupError) {
+      console.error(
+        "[AccountDeletion] Temporary state cleanup failed:",
+        cleanupError.message,
+      );
+    }
+
+    // Revoke sessions only after the registry mutation has committed.
+    let sessionRevocationWarning = null;
+
+    if (targetGoogleSub) {
+      try {
+        revokeGcbSessionsForGoogleSub_(targetGoogleSub);
+      } catch (revokeError) {
+        sessionRevocationWarning = revokeError.message;
+
+        console.error(
+          "[AccountDeletion] Session revocation failed:",
+          revokeError.message,
+        );
+      }
+    }
+
+    const isManager =
+      String(targetUser.Role || "")
+        .trim()
+        .toLowerCase() === "manager";
+
+    const auditWarning = safeAdminDeletionAudit_(session, {
+      action: isManager ? "DELETE_MANAGER_ACCESS" : "DELETE_AUTHORIZED_USER",
+      targetManagerId: targetManager ? targetManager["Manager ID"] : "",
+      targetEmail: normalizedTargetEmail,
+      resourceType: isManager ? "MANAGER" : "AUTHORIZED_USER",
+      resourceId: isManager
+        ? targetManager["Manager ID"]
+        : normalizedTargetEmail,
+      outcome: "SUCCESS",
+      details: JSON.stringify({
+        previousRole: targetUser.Role,
+        previousEnabled: targetUser.Enabled,
+        managerAccessDisabled: isManager,
+        operationalDataPreserved: true,
+        sessionRevocationWarning: sessionRevocationWarning,
+      }),
+    });
+
+    return {
+      success: true,
+      message: isManager
+        ? "Manager access was removed. The manager record and operational data were preserved."
+        : "The authorized user account was permanently removed.",
+      deletedEmail: normalizedTargetEmail,
+      managerAccessDisabled: isManager,
+      operationalDataPreserved: true,
+      sessionRevocationWarning: sessionRevocationWarning || undefined,
+      auditWarning: auditWarning || undefined,
+    };
+  } catch (error) {
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (releaseError) {
+        console.error(releaseError);
+      }
+    }
+
+    if (session) {
+      safeAdminDeletionAudit_(session, {
+        action: "DELETE_AUTHORIZED_USER",
+        targetManagerId: targetManager ? targetManager["Manager ID"] : "",
+        targetEmail: normalizedTargetEmail,
+        resourceType: "AUTHORIZED_USER",
+        resourceId: normalizedTargetEmail,
+        outcome: "FAILED",
+        details: JSON.stringify({
+          error: error.message,
+          mutationCommitted: mutationCommitted,
+        }),
+      });
+    }
+
+    return {
+      success: false,
+      message: error.message || "Unable to delete the account.",
+    };
+  }
+}
+
+function getAccountDeletionSecurityEmail_() {
+  const email = PropertiesService.getScriptProperties().getProperty(
+    "GCB_ACCOUNT_DELETION_SECURITY_EMAIL",
+  );
+
+  const normalizedEmail = String(email || "")
+    .trim()
+    .toLowerCase();
+
+  if (!normalizedEmail) {
+    throw new Error("Account deletion security email is not configured.");
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    throw new Error("Account deletion security email is invalid.");
+  }
+
+  return normalizedEmail;
 }

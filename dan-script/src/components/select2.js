@@ -131,6 +131,47 @@ const Select2Module = (() => {
       $selection.append($summary);
     }
 
+    // Make the Select2 selection keyboard-focusable.
+    $selection.attr("tabindex", "0");
+
+    $container
+      .off("keydown.select2CompactType")
+      .on(
+        "keydown.select2CompactType",
+        ".select2-selection--multiple",
+        function (e) {
+          // Ignore special keys and modifier shortcuts.
+          if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) {
+            return;
+          }
+
+          // Don't interfere if the dropdown is already open.
+          if ($container.hasClass("select2-container--open")) {
+            return;
+          }
+
+          e.preventDefault();
+
+          const firstCharacter = e.key;
+
+          // Open Select2 and send the typed character to its search field.
+          $el.select2("open");
+
+          setTimeout(function () {
+            const $search = $(
+              ".select2-container--open .select2-search__field",
+            ).last();
+
+            if (!$search.length) {
+              return;
+            }
+
+            $search.val(firstCharacter).trigger("input").trigger("keyup");
+            $search.trigger("focus");
+          }, 0);
+        },
+      );
+
     function updateSummary() {
       const selectedCount = $el.find("option:selected").filter(function () {
         return this.value !== "";

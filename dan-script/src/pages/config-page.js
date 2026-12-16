@@ -1,28 +1,48 @@
 import { RouterModule } from "../routers.js";
 import { AppUtils } from "../utils/utils.js";
 import { ValidationModule } from "../utils/validations.js";
+import { GcbAuthModule } from "../auth/auth";
 import {
   getAuthArgs,
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { DataTableModule } from "../components/data-table.js";
 import { RequestManager } from "../requests/request-manager.js";
+import { TableModule } from "../tables/tables.js";
 
 const settingsConfigurationPage = (() => {
   let initialized = false;
   const MODAL_ID = "#app-modal";
 
   const BACKUP_HISTORY_CACHE_KEY = "backup_history";
-  const BACKUP_HISTORY_TABLE_ID = "backup-history-table";
+  const BACKUP_HISTORY_TABLE_ID = "#backup-history-table";
   const BACKUP_HISTORY_TABLE_BODY_ID = "backup-history-body";
   const BACKUP_HISTORY_TABLE_TITLE = "Backup History";
 
   const OPERATION_LOGS_CACHE_KEY = "operationLogs";
-  const OPERATION_LOGS_TABLE_ID = "operation-logs-table";
+  const OPERATION_LOGS_TABLE_ID = "#operation-logs-table";
   const OPERATION_LOGS_TABLE_TITLE = "Operation Logs";
   const OPERATION_LOGS_TABLE_BODY_ID = "operation-logs-body";
-  const OPERATION_LOGS_LIMIT = 200;
-  let operationLogsAllRecords = [];
+
+  const AUDIT_LOGS_CACHE_KEY = "adminAuditLogs";
+  const AUDIT_LOGS_TABLE_ID = "#audit-logs-table";
+  const AUDIT_LOGS_TABLE_BODY_ID = "audit-logs-body";
+  const AUDIT_LOGS_TABLE_TITLE = "Audit Logs";
+
+  let operationLogsInitialLoad = true;
+  let operationLogsLatestDraw = -1;
+  let operationLogsLatestCacheIdentity = null;
+  let operationLogsRequestVersion = 0;
+  let forceOperationLogsRefresh = false;
+
+  let auditLogsInitialLoad = true;
+  let auditLogsLatestDraw = -1;
+  let auditLogsLatestCacheIdentity = null;
+  let auditLogsRequestVersion = 0;
+  let forceAuditLogsRefresh = false;
+
+  let operationLogsLoaded = false;
+  let auditLogsLoaded = false;
 
   const SETTINGS_CLICK_SELECTOR = [
     "[data-settings-action]",
@@ -34,18 +54,22 @@ const settingsConfigurationPage = (() => {
     "#btnRefreshOperationLogs",
     "#btnOpenFormulaInjection",
     "#btnExportFormulaList",
+    "#btnRefreshAuditLogs",
   ].join(", ");
 
   const tabHandlers = {
     "#backups-tab-content": loadBackupHistory,
     "#logs-tab-content": loadOperationLogs,
+
+    // Nested Logs tabs
+    "#audit-logs-content": loadAuditLogs,
   };
 
   function handleClick(e) {
     if (RouterModule.getCurrentPage() !== "settingsConfiguration") {
       return;
     }
-    
+
     const btn = e.target.closest(SETTINGS_CLICK_SELECTOR);
 
     if (!btn) {
@@ -133,6 +157,10 @@ const settingsConfigurationPage = (() => {
         refreshOperationLogs($(btn));
         break;
 
+      case "btnRefreshAuditLogs":
+        refreshAuditLogs($(btn));
+        break;
+
       case "sync-backup-history":
         refreshBackupHistory($(btn));
         break;
@@ -155,7 +183,7 @@ const settingsConfigurationPage = (() => {
     AppUtils.showDashboardToast("App cache cleared successfully!", "success");
 
     AppUtils.closeModal(MODAL_ID);
-    
+
     loading.setSuccess("Cleared Cache");
   }
 
@@ -343,7 +371,11 @@ const settingsConfigurationPage = (() => {
       return;
     }
 
-    DataTableModule.showLoader(BACKUP_HISTORY_TABLE_ID);
+    DataTableModule.showLoaderDelayed(BACKUP_HISTORY_TABLE_ID, {
+      delay: 3000,
+      message: "Loading backup history...",
+      mobileContainerId: "#backup-history-table-mobile",
+    });
 
     fetchBackupHistory();
   }
@@ -357,9 +389,6 @@ const settingsConfigurationPage = (() => {
         "getBackupHistory",
         [sessionId, signature],
         (result) => {
-          // console.log("[BackupHistory] Backend result:", result);
-          // console.log("[BackupHistory] Result success:", result?.success);
-          // console.log("[BackupHistory] Backups:", result?.backups?.length);
 
           if (!result?.success || !Array.isArray(result.backups)) {
             AppUtils.showDashboardToast(
@@ -385,69 +414,215 @@ const settingsConfigurationPage = (() => {
   }
 
   function renderBackupHistory(backups, callback = null) {
+    // Cancel any pending delayed loader before rendering.
+    DataTableModule.clearLoaderDelay(BACKUP_HISTORY_TABLE_ID);
+
     const tbody = document.getElementById(BACKUP_HISTORY_TABLE_BODY_ID);
     const message = document.getElementById("backup-history-message");
 
     if (!tbody || !message) {
-      console.error("[BackupHistory] Required DOM elements missing:", {
-        tbodyId: BACKUP_HISTORY_TABLE_BODY_ID,
-        tbodyFound: Boolean(tbody),
-        messageFound: Boolean(message),
-        tableFound: Boolean(document.getElementById(BACKUP_HISTORY_TABLE_ID)),
-      });
+      console.error("[BackupHistory] Required DOM elements missing.");
       return;
     }
 
-    // console.log("[BackupHistory] Rendering", backups?.length, "records");
+    const records = Array.isArray(backups) ? backups : [];
+
+    TableModule.destroyMobileStackControls(BACKUP_HISTORY_TABLE_ID);
+    DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
 
     DataTableModule.hideLoader(BACKUP_HISTORY_TABLE_ID);
 
-    updateBackupSummary(backups);
+    updateBackupSummary(records);
 
-    // Destroy only if already initialized
-    if ($.fn.DataTable.isDataTable("#" + BACKUP_HISTORY_TABLE_ID)) {
-      DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
-    }
+    tbody.replaceChildren();
+    document.getElementById("backup-history-table-mobile")?.replaceChildren();
 
-    tbody.innerHTML = "";
+    message.textContent = records.length
+      ? `${records.length} backup(s) found across all destinations.`
+      : "No backup records found.";
 
-    if (!Array.isArray(backups) || backups.length === 0) {
-      DataTableModule.showEmpty(
-        BACKUP_HISTORY_TABLE_ID,
-        "No backups have been created yet.",
-      );
-      message.textContent = "No backup records found.";
-      return;
-    }
-
-    message.textContent = `${backups.length} backup(s) found across all destinations.`;
-
-    backups.forEach((backup) => {
+    records.forEach((backup) => {
       tbody.appendChild(createBackupHistoryRow(backup));
     });
 
-    // Initialize the table with a small delay to ensure the tab is visible
-    // and DataTables can properly calculate dimensions
-    setTimeout(() => {
-      DataTableModule.init({
-        title: BACKUP_HISTORY_TABLE_TITLE,
-        tableId: "#" + BACKUP_HISTORY_TABLE_ID,
-        debug: false,
-        options: {
-          paging: false,
-          scrollY: "420px",
-          layout: {
-            topStart: null,
-            topEnd: null,
-            bottomStart: ["info"],
-            bottomEnd: ["search"],
-          },
-          columnAlignments: {
-            0: "left",
-          },
+    DataTableModule.init({
+      title: BACKUP_HISTORY_TABLE_TITLE,
+      tableId: BACKUP_HISTORY_TABLE_ID,
+      debug: false,
+
+      options: {
+        paging: true,
+        pageLength: 10,
+        lengthMenu: [10, 25, 50, 100],
+
+        processing: false,
+        searching: true,
+        searchDelay: 350,
+
+        ordering: true,
+        orderMulti: false,
+        order: [[0, "desc"]],
+
+        responsive: false,
+        deferRender: true,
+
+        language: {
+          loadingRecords: "",
         },
-      });
-    }, 50);
+
+        columnDefs: [
+          {
+            targets: 0,
+            type: "string",
+          },
+          {
+            targets: [2, 3],
+            orderable: false,
+            searchable: false,
+          },
+        ],
+
+        emptyState: {
+          icon: "pe-7s-cloud",
+          title: "No backups found",
+          message: "There are no backup records available yet.",
+        },
+      },
+    });
+
+    TableModule.initMobileStackControls({
+      tableId: BACKUP_HISTORY_TABLE_ID,
+      containerId: "#backup-history-table-mobile",
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+      bottomControls: true,
+
+      pageSizes: [10, 25, 50],
+
+      sortColumns: [
+        { column: 0, label: "Backup Date" },
+        { column: 1, label: "Backup Name" },
+      ],
+
+      defaultSortColumn: 0,
+      defaultSortDirection: "desc",
+
+      onRender: (rows) => renderBackupHistoryMobile(rows),
+    });
+
+    DataTableModule.hideLoader(BACKUP_HISTORY_TABLE_ID);
+
+    if (typeof callback === "function") {
+      callback();
+    }
+  }
+  
+  function renderBackupHistoryMobile(rows = []) {
+
+    const container = document.getElementById("backup-history-table-mobile");
+
+    if (!container) {
+      console.error("[BackupHistory] Mobile container not found.");
+      return;
+    }
+
+    container.replaceChildren();
+
+    if (!rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "admin-client-empty";
+
+      const icon = document.createElement("i");
+      icon.className = "fa fa-cloud";
+
+      const title = document.createElement("strong");
+      title.textContent = "No backups found";
+
+      const description = document.createElement("span");
+      description.textContent = "There are no backup records available yet.";
+
+      empty.append(icon, title, description);
+      container.appendChild(empty);
+
+      return;
+    }
+
+    rows.forEach((row) => {
+      // Support DOM rows and DataTables array-based row data.
+      const getCell = (index) => {
+        const value = row?.cells ? row.cells[index] : row?.[index];
+
+        if (value === null || value === undefined) {
+          return null;
+        }
+
+        if (value instanceof HTMLElement) {
+          return value;
+        }
+
+        const element = document.createElement("div");
+        element.innerHTML = String(value);
+
+        return element;
+      };
+
+      const getText = (index) => getCell(index)?.textContent?.trim() || "";
+
+      const date = getText(0) || "—";
+      const name = getText(1) || "Unnamed backup";
+      const fileCount = getText(2) || "0";
+
+      const actionCell = getCell(3);
+      const originalLink = actionCell?.querySelector("a");
+
+      const card = document.createElement("div");
+      card.className = "table-details-mobile-stack-card";
+
+      const heading = document.createElement("div");
+      heading.className = "table-details-mobile-stack-heading";
+
+      const identity = document.createElement("div");
+      identity.className = "table-details-mobile-stack-identity";
+
+      const backupName = document.createElement("strong");
+      backupName.textContent = name;
+
+      const backupFiles = document.createElement("small");
+      backupFiles.textContent = `${fileCount} file(s)`;
+
+      identity.append(backupName, backupFiles);
+
+      const actions = document.createElement("div");
+      actions.className = "text-end";
+
+      if (originalLink) {
+        actions.appendChild(originalLink.cloneNode(true));
+      }
+
+      heading.append(identity, actions);
+
+      const details = document.createElement("div");
+      details.className = "table-details-mobile-stack-details";
+
+      const dateRow = document.createElement("div");
+      dateRow.className = "d-flex align-items-center justify-content-between";
+
+      const dateLabel = document.createElement("span");
+      dateLabel.className = "text-muted font-size-xs";
+      dateLabel.textContent = "Backup Date";
+
+      const dateValue = document.createElement("span");
+      dateValue.className = "font-size-xs";
+      dateValue.textContent = date;
+
+      dateRow.append(dateLabel, dateValue);
+      details.appendChild(dateRow);
+
+      card.append(heading, details);
+      container.appendChild(card);
+    });
   }
 
   function createBackupHistoryRow(backup) {
@@ -465,13 +640,13 @@ const settingsConfigurationPage = (() => {
     const actionsCell = document.createElement("td");
     actionsCell.className = "action-btn-group";
 
-    actionsCell.appendChild(createBackupDownloadAction(backup));;
+    actionsCell.appendChild(createBackupDownloadAction(backup));
 
     row.append(dateCell, nameCell, filesCell, actionsCell);
 
     return row;
   }
-  
+
   function createBackupDownloadAction(backup) {
     const link = document.createElement("a");
     const zipUrl = backup.zipDownloadUrl || backup.zipUrl;
@@ -479,12 +654,20 @@ const settingsConfigurationPage = (() => {
     link.className = "btn btn-link p-0 border-0";
 
     if (zipUrl) {
-      // Existing ZIP backup.
       link.href = zipUrl;
       link.title = "Download backup ZIP";
-      link.setAttribute("aria-label", `Download ${backup.name || "backup ZIP"}`);
+      link.setAttribute(
+        "aria-label",
+        `Download ${backup.name || "backup ZIP"}`,
+      );
+
+      link.addEventListener("click", () => {
+        AppUtils.showDashboardToast(
+          "Preparing your backup download. Please wait...",
+          "info",
+        );
+      });
     } else if (backup.folderUrl) {
-      // Native Drive backup: open its folder.
       link.href = backup.folderUrl;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -498,9 +681,7 @@ const settingsConfigurationPage = (() => {
     }
 
     const icon = document.createElement("i");
-
     icon.className = zipUrl ? "pe-7s-download" : "pe-7s-folder";
-
     icon.setAttribute("aria-hidden", "true");
 
     link.appendChild(icon);
@@ -629,185 +810,921 @@ const settingsConfigurationPage = (() => {
       console.error("[BackupHistory] Background refresh failed:", error);
     }
   }
-
-  function loadOperationLogs(forceRefresh = false, button = null) {
-    const cached = getCachedOperationLogs();
-
-    if (!forceRefresh && cached) {
-      renderOperationLogs(cached);
-      return;
-    }
-
-    if (forceRefresh) {
-      AppUtils.cacheClear(OPERATION_LOGS_CACHE_KEY);
-    }
-
+  
+  function loadAuditLogs(forceRefresh = false, button = null) {
     const loading = button?.length
       ? AppUtils.setButtonLoading(button[0], false, true)
       : null;
 
-    DataTableModule.showLoader(OPERATION_LOGS_TABLE_ID);
+    const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
 
-    getAuthArgs()
-      .then(([sessionId, signature]) => {
-        AppUtils.cachedGScriptCall(
-          OPERATION_LOGS_CACHE_KEY,
-          "getOperationLogHistory",
-          [sessionId, signature, OPERATION_LOGS_LIMIT],
-          (result) => {
-            loading?.restore();
+    if (table) {
+      if (forceRefresh) {
+        forceAuditLogsRefresh = true;
 
-            if (!result?.success || !Array.isArray(result.logs)) {
-              AppUtils.showDashboardToast(
-                "Unable to load operation logs.",
-                "error",
-              );
+        table.ajax.reload(() => {
+          loading?.restore();
+        }, false);
+      } else {
+        loading?.restore();
+      }
+
+      return;
+    }
+
+    auditLogsInitialLoad = true;
+    auditLogsLatestDraw = -1;
+    auditLogsLatestCacheIdentity = null;
+    auditLogsRequestVersion++;
+
+    initializeAuditLogFilters();
+    initializeAuditLogsTable(loading);
+  }
+
+  function refreshAuditLogs(button = null) {
+    loadAuditLogs(true, button);
+  }
+
+  function applyAuditLogsResponse(response) {
+    DataTableModule.clearLoaderDelay(
+      AUDIT_LOGS_TABLE_ID,
+      "#audit-logs-table-mobile",
+    );
+
+    auditLogsInitialLoad = false;
+    auditLogsLoaded = true;
+
+    const message = document.getElementById("audit-log-message");
+
+    if (message) {
+      const count = Number(response?.recordsFiltered) || 0;
+      const total = Number(response?.recordsTotal) || 0;
+
+      message.textContent = count
+        ? `${count.toLocaleString()} audit log(s) found.`
+        : total
+          ? "No audit logs match the current filters."
+          : "No audit logs available.";
+    }
+  }
+
+  function initializeAuditLogsTable() {
+    TableModule.destroyMobileStackControls(AUDIT_LOGS_TABLE_ID);
+    DataTableModule.destroy(AUDIT_LOGS_TABLE_ID);
+
+    document.getElementById(AUDIT_LOGS_TABLE_BODY_ID)?.replaceChildren();
+    document.getElementById("audit-logs-table-mobile")?.replaceChildren();
+
+    DataTableModule.init({
+      title: AUDIT_LOGS_TABLE_TITLE,
+      tableId: AUDIT_LOGS_TABLE_ID,
+      debug: false,
+
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        ordering: true,
+        orderMulti: false,
+        deferRender: true,
+
+        responsive: false,
+        order: [[0, "desc"]],
+
+        columns: [
+          {
+            data: null,
+            render: (_data, type, log) => {
+              if (type === "sort" || type === "type") {
+                return new Date(log.timestamp).getTime() || 0;
+              }
+
+              return createAuditLogRow(log).cells[0].innerHTML;
+            },
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[1].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[2].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[3].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[4].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[5].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createAuditLogRow(log).cells[6].innerHTML,
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: "getAdminAuditLogs",
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: 60 * 1000,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const requestVersion = auditLogsRequestVersion;
+
+            const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+
+            if (!initialized || requestVersion !== auditLogsRequestVersion) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            request.outcome =
+              document.getElementById("audit-log-outcome")?.value || "ALL";
+
+            request.startDate =
+              document.getElementById("audit-log-date-from")?.value || "";
+
+            request.endDate =
+              document.getElementById("audit-log-date-to")?.value || "";
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              AUDIT_LOGS_CACHE_KEY,
+              [sessionId, signature],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+                outcome: request.outcome,
+                startDate: request.startDate,
+                endDate: request.endDate,
+              },
+            );
+
+            if (request.draw >= auditLogsLatestDraw) {
+              auditLogsLatestDraw = request.draw;
+              auditLogsLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            initialized &&
+            context.requestVersion === auditLogsRequestVersion &&
+            context.request.draw === auditLogsLatestDraw &&
+            context.cacheIdentity === auditLogsLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceAuditLogsRefresh;
+            forceAuditLogsRefresh = false;
+
+            return shouldBypass;
+          },
+
+          onCacheMiss: (context) => {
+            if (!context) {
               return;
             }
 
-            renderOperationLogs(result.logs);
+            const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
+            const hasExistingRows = table && table.rows().any();
+
+            if (!hasExistingRows && auditLogsInitialLoad) {
+              DataTableModule.showLoaderDelayed(AUDIT_LOGS_TABLE_ID, {
+                delay: 3000,
+                message: "Loading audit logs...",
+                mobileContainerId: "#audit-logs-table-mobile",
+              });
+            }
           },
-          false,
-          true,
-        );
-      })
-      .catch((error) => {
-        loading?.restore();
 
-        if (handleInvalidSessionError(error)) {
-          return;
-        }
+          onCachedData: (response) => {
+            applyAuditLogsResponse(response);
+          },
 
-        AppUtils.showError(error?.message || "Failed to load operation logs.");
+          onFreshData: (response) => {
+            applyAuditLogsResponse(response);
+          },
+
+          onError: (error, context, request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            DataTableModule.clearLoaderDelay(
+              AUDIT_LOGS_TABLE_ID,
+              "#audit-logs-table-mobile",
+            );
+
+            auditLogsInitialLoad = false;
+
+            if (!handleInvalidSessionError(error)) {
+              const message = error?.message || "Unable to load audit logs.";
+
+              TableModule.showRegularTableError(AUDIT_LOGS_TABLE_ID, message);
+
+              AppUtils.errorDataMobileLoader(
+                message,
+                "#audit-logs-table-mobile",
+              );
+
+              AppUtils.showError(message);
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+
+        emptyState: {
+          icon: "pe-7s-notebook",
+          title: "No audit logs found",
+          message: "There are no administrative records matching your filters.",
+        },
+
+        initialState: {
+          icon: "pe-7s-notebook",
+          title: "Audit logs",
+          message:
+            "Your administrative records will appear here once available.",
+        },
+      },
+    });
+
+    TableModule.initMobileStackControls({
+      tableId: AUDIT_LOGS_TABLE_ID,
+      containerId: "#audit-logs-table-mobile",
+
+      searchable: false,
+      sortable: true,
+      pagination: true,
+      bottomControls: true,
+
+      pageSizes: [25, 50, 100],
+
+      sortColumns: [
+        { column: 0, label: "Timestamp" },
+        { column: 1, label: "Administrator" },
+        { column: 2, label: "Action" },
+        { column: 5, label: "Outcome" },
+      ],
+
+      defaultSortColumn: 0,
+      defaultSortDirection: "desc",
+
+      onRender: (rows) => renderAuditLogsMobile(rows),
+    });
+  }
+
+  function createAuditLogRow(log) {
+    const row = document.createElement("tr");
+
+    // Timestamp
+    const timestampCell = document.createElement("td");
+
+    timestampCell.textContent = formatOperationLogTimestamp(log.timestamp);
+
+    const timestamp = new Date(log.timestamp).getTime();
+
+    timestampCell.setAttribute(
+      "data-order",
+      Number.isFinite(timestamp) ? String(timestamp) : "0",
+    );
+
+    // Administrator
+    const actorCell = document.createElement("td");
+
+    const actorEmail = document.createElement("div");
+    actorEmail.textContent = log.actorEmail || "Unknown";
+
+    const actorRole = document.createElement("div");
+    actorRole.className = "small text-muted";
+    actorRole.textContent = log.actorRole || "—";
+
+    actorCell.append(actorEmail, actorRole);
+
+    // Action
+    const actionCell = document.createElement("td");
+    actionCell.textContent = log.action || "UNKNOWN";
+
+    // Target
+    const targetCell = document.createElement("td");
+
+    const targetEmail = document.createElement("div");
+    targetEmail.textContent = log.targetEmail || "—";
+
+    targetCell.appendChild(targetEmail);
+
+    if (log.targetManagerId) {
+      const managerId = document.createElement("div");
+      managerId.className = "small text-muted";
+      managerId.textContent = log.targetManagerId;
+
+      targetCell.appendChild(managerId);
+    }
+
+    // Resource
+    const resourceCell = document.createElement("td");
+
+    const resourceType = document.createElement("div");
+    resourceType.textContent = log.resourceType || "—";
+
+    const resourceId = document.createElement("div");
+    resourceId.className = "small text-muted";
+    resourceId.textContent = log.resourceId || "";
+
+    resourceCell.append(resourceType, resourceId);
+
+    // Outcome
+    const outcomeCell = document.createElement("td");
+    const badge = document.createElement("span");
+
+    const outcome = String(log.outcome || "UNKNOWN").toUpperCase();
+
+    const outcomeClasses = {
+      SUCCESS: "bg-success",
+      FAILED: "bg-danger",
+      PARTIAL: "bg-warning text-dark",
+    };
+
+    badge.className = `badge ${outcomeClasses[outcome] || "bg-secondary"}`;
+    badge.textContent = outcome;
+
+    outcomeCell.appendChild(badge);
+
+    // Details
+    const detailsCell = document.createElement("td");
+    detailsCell.className = "text-wrap";
+
+    if (log.details) {
+      const details = document.createElement("details");
+      details.className = "audit-log-details";
+
+      const summary = document.createElement("summary");
+      summary.className = "text-gc";
+      summary.textContent = "View details";
+
+      const detailsContent = document.createElement("div");
+      detailsContent.className = "audit-log-details-content mt-2";
+
+      renderAuditLogDetails(detailsContent, log.details);
+
+      details.append(summary, detailsContent);
+      detailsCell.appendChild(details);
+    } else {
+      detailsCell.textContent = "—";
+    }
+
+    if (log.requestId) {
+      const requestId = document.createElement("div");
+      requestId.className = "text-muted small mt-2";
+      requestId.textContent = `Request ID: ${log.requestId}`;
+
+      detailsCell.appendChild(requestId);
+    }
+
+    row.append(
+      timestampCell,
+      actorCell,
+      actionCell,
+      targetCell,
+      resourceCell,
+      outcomeCell,
+      detailsCell,
+    );
+
+    return row;
+  }
+
+  function renderAuditLogDetails(container, rawDetails) {
+    let parsed = rawDetails;
+
+    if (typeof rawDetails === "string") {
+      try {
+        parsed = JSON.parse(rawDetails);
+      } catch {
+        // Non-JSON details should remain readable as plain text.
+        const message = document.createElement("div");
+        message.className = "audit-log-detail-message";
+        message.textContent = rawDetails;
+
+        container.appendChild(message);
+        return;
+      }
+    }
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      const message = document.createElement("div");
+      message.textContent = formatAuditLogDetailValue(parsed);
+
+      container.appendChild(message);
+      return;
+    }
+
+    Object.entries(parsed).forEach(([key, value]) => {
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value)
+      ) {
+        const section = document.createElement("div");
+        section.className = "audit-log-detail-section";
+
+        const heading = document.createElement("div");
+        heading.className = "audit-log-detail-heading";
+        heading.textContent = formatAuditLogDetailLabel(key);
+
+        const fields = document.createElement("div");
+        fields.className = "audit-log-detail-fields";
+
+        Object.entries(value).forEach(([nestedKey, nestedValue]) => {
+          appendAuditLogDetailField(fields, nestedKey, nestedValue);
+        });
+
+        section.append(heading, fields);
+        container.appendChild(section);
+
+        return;
+      }
+
+      if (Array.isArray(value)) {
+        const section = document.createElement("div");
+        section.className = "audit-log-detail-section";
+
+        const heading = document.createElement("div");
+        heading.className = "audit-log-detail-heading";
+        heading.textContent = formatAuditLogDetailLabel(key);
+
+        const list = document.createElement("ul");
+        list.className = "audit-log-detail-list";
+
+        value.forEach((item) => {
+          const listItem = document.createElement("li");
+          listItem.textContent =
+            typeof item === "object" && item !== null
+              ? JSON.stringify(item)
+              : formatAuditLogDetailValue(item);
+
+          list.appendChild(listItem);
+        });
+
+        section.append(heading, list);
+        container.appendChild(section);
+
+        return;
+      }
+
+      appendAuditLogDetailField(container, key, value);
+    });
+  }
+
+  function appendAuditLogDetailField(container, key, value) {
+    const row = document.createElement("div");
+    row.className = "audit-log-detail-field";
+
+    const label = document.createElement("span");
+    label.className = "audit-log-detail-label";
+    label.textContent = formatAuditLogDetailLabel(key);
+
+    const content = document.createElement("span");
+    content.className = "audit-log-detail-value";
+    content.textContent = formatAuditLogDetailValue(value);
+
+    row.append(label, content);
+    container.appendChild(row);
+  }
+
+  function formatAuditLogDetailLabel(key) {
+    const labels = {
+      message: "Message",
+      error: "Error",
+      previous: "Previous information",
+      updated: "Updated information",
+      previousRole: "Previous role",
+      previousEnabled: "Previous account status",
+      managerAccessDisabled: "Manager access disabled",
+      operationalDataPreserved: "Operational data preserved",
+      sessionRevocationWarning: "Session revocation warning",
+      managerRegistrySynchronized: "Manager registry synchronized",
+      notes: "Notes",
+      email: "Email",
+      enabled: "Account status",
+      role: "Role",
+      capabilities: "Capabilities",
+      managerId: "Manager ID",
+    };
+
+    if (labels[key]) {
+      return labels[key];
+    }
+
+    return String(key)
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (character) => character.toUpperCase());
+  }
+
+  function formatAuditLogDetailValue(value) {
+    if (value === null || value === undefined || value === "") {
+      return "—";
+    }
+
+    if (typeof value === "boolean") {
+      return value ? "Yes" : "No";
+    }
+
+    if (Array.isArray(value)) {
+      return value.length
+        ? value.map(formatAuditLogDetailValue).join(", ")
+        : "None";
+    }
+
+    if (typeof value === "object") {
+      return JSON.stringify(value);
+    }
+
+    return String(value);
+  }
+  
+  function initializeAuditLogFilters() {
+    const fromElement = document.getElementById("audit-log-date-from");
+    const toElement = document.getElementById("audit-log-date-to");
+
+    [fromElement, toElement].filter(Boolean).forEach((element) => {
+      if (element._flatpickr) {
+        return;
+      }
+
+      window.flatpickr(element, {
+        dateFormat: "Y-m-d",
+        altInput: true,
+        altFormat: "F j, Y",
+        allowInput: true,
+        disableMobile: true,
+        onChange: applyAuditLogFilters,
       });
+    });
+  }
+
+  function applyAuditLogFilters() {
+    const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
+
+    if (!table) {
+      return;
+    }
+
+    table.ajax.reload(null, true);
+  }
+  
+  function loadOperationLogs(forceRefresh = false, button = null) {
+    const loading = button?.length
+      ? AppUtils.setButtonLoading(button[0], false, true)
+      : null;
+
+    const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
+
+    if (table) {
+      if (forceRefresh) {
+        forceOperationLogsRefresh = true;
+
+        table.ajax.reload(() => {
+          loading?.restore();
+        }, false);
+      } else {
+        loading?.restore();
+      }
+
+      return;
+    }
+
+    operationLogsInitialLoad = true;
+    operationLogsLatestDraw = -1;
+    operationLogsLatestCacheIdentity = null;
+    operationLogsRequestVersion++;
+
+    initializeOperationLogsTable(loading);
   }
 
   function refreshOperationLogs(button = null) {
     loadOperationLogs(true, button);
   }
 
-  function renderOperationLogs(logs) {
-    operationLogsAllRecords = Array.isArray(logs) ? [...logs] : [];
+  function applyOperationLogsResponse(response) {
+    DataTableModule.clearLoaderDelay(
+      OPERATION_LOGS_TABLE_ID,
+      "#operation-logs-table-mobile",
+    );
 
-    const tbody = document.getElementById(OPERATION_LOGS_TABLE_BODY_ID);
+    operationLogsInitialLoad = false;
+    operationLogsLoaded = true;
+
     const message = document.getElementById("operation-log-message");
 
-    if (!tbody || !message || !Array.isArray(logs)) {
-      console.error("[OperationLogs] Cannot render logs:", {
-        tbodyFound: Boolean(tbody),
-        messageFound: Boolean(message),
-        logsIsArray: Array.isArray(logs),
-      });
-      return;
+    if (message) {
+      const count = Number(response?.recordsFiltered) || 0;
+      const total = Number(response?.recordsTotal) || 0;
+
+      message.textContent = count
+        ? `${count.toLocaleString()} operation log(s) found.`
+        : total
+          ? "No operation logs match the current filters."
+          : "No operation logs available.";
     }
+  }
 
-    const tableSelector = `#${OPERATION_LOGS_TABLE_ID}`;
+  function initializeOperationLogsTable() {
+    TableModule.destroyMobileStackControls(OPERATION_LOGS_TABLE_ID);
+    DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
 
-    DataTableModule.hideLoader(OPERATION_LOGS_TABLE_ID);
+    document.getElementById(OPERATION_LOGS_TABLE_BODY_ID)?.replaceChildren();
+    document.getElementById("operation-logs-table-mobile")?.replaceChildren();
 
-    if ($.fn.DataTable.isDataTable(tableSelector)) {
-      DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
-    }
+    DataTableModule.init({
+      title: OPERATION_LOGS_TABLE_TITLE,
+      tableId: OPERATION_LOGS_TABLE_ID,
+      debug: false,
 
-    tbody.replaceChildren();
+      options: {
+        serverSide: true,
+        processing: true,
+        searching: true,
+        searchDelay: 350,
+        ordering: true,
+        orderMulti: false,
+        deferRender: true,
 
-    logs.forEach((log) => {
-      tbody.appendChild(createOperationLogRow(log));
+        responsive: false,
+        order: [[0, "desc"]],
+
+        columns: [
+          {
+            data: null,
+            render: (_data, type, log) => {
+              if (type === "sort" || type === "type") {
+                return new Date(log.timestamp).getTime() || 0;
+              }
+
+              return createOperationLogRow(log).cells[0].innerHTML;
+            },
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createOperationLogRow(log).cells[1].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createOperationLogRow(log).cells[2].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createOperationLogRow(log).cells[3].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createOperationLogRow(log).cells[4].innerHTML,
+          },
+          {
+            data: null,
+            render: (_data, _type, log) =>
+              createOperationLogRow(log).cells[5].innerHTML,
+          },
+        ],
+
+        ajax: (request, done, settings, context, fail) => {
+          AppUtils.gScriptRun({
+            gscriptFunc: "getOperationLogHistory",
+            args: [context.sessionId, context.signature, context.request],
+            staleCheck: true,
+            onSuccess: done,
+            onError: fail,
+          });
+        },
+
+        batchCache: {
+          enabled: true,
+          expiry: 60 * 1000,
+          backgroundRefresh: true,
+
+          getKey: async (dtRequest) => {
+            const requestVersion = operationLogsRequestVersion;
+
+            const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+
+            if (
+              !initialized ||
+              requestVersion !== operationLogsRequestVersion
+            ) {
+              return null;
+            }
+
+            const request = DataTableModule.normalizeRequest(dtRequest);
+
+            request.category =
+              document.getElementById("operation-log-category")?.value || "ALL";
+
+            request.status =
+              document.getElementById("operation-log-status")?.value || "ALL";
+
+            const cacheIdentity = DataTableModule.createCacheIdentity(
+              OPERATION_LOGS_CACHE_KEY,
+              [sessionId, signature],
+              {
+                start: request.start,
+                length: request.length,
+                search: request.search,
+                orderColumn: request.orderColumn,
+                orderDirection: request.orderDirection,
+                category: request.category,
+                status: request.status,
+              },
+            );
+
+            if (request.draw >= operationLogsLatestDraw) {
+              operationLogsLatestDraw = request.draw;
+              operationLogsLatestCacheIdentity = cacheIdentity;
+            }
+
+            return {
+              key: cacheIdentity,
+
+              context: {
+                sessionId,
+                signature,
+                request,
+                requestVersion,
+                cacheIdentity,
+              },
+            };
+          },
+
+          isCurrent: (context) =>
+            !!context &&
+            initialized &&
+            context.requestVersion === operationLogsRequestVersion &&
+            context.request.draw === operationLogsLatestDraw &&
+            context.cacheIdentity === operationLogsLatestCacheIdentity,
+
+          shouldBypassCache: () => {
+            const shouldBypass = forceOperationLogsRefresh;
+            forceOperationLogsRefresh = false;
+
+            return shouldBypass;
+          },
+
+          onCacheMiss: (context) => {
+            if (!context) {
+              return;
+            }
+
+            const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
+            const hasExistingRows = table && table.rows().any();
+
+            if (!hasExistingRows && operationLogsInitialLoad) {
+              DataTableModule.showLoaderDelayed(OPERATION_LOGS_TABLE_ID, {
+                delay: 3000,
+                message: "Loading operation logs...",
+                mobileContainerId: "#operation-logs-table-mobile",
+              });
+            }
+          },
+
+          onCachedData: (response) => {
+            applyOperationLogsResponse(response);
+          },
+
+          onFreshData: (response) => {
+            applyOperationLogsResponse(response);
+          },
+
+          onError: (error, context, request, isBackground) => {
+            if (isBackground) {
+              return;
+            }
+
+            DataTableModule.clearLoaderDelay(
+              OPERATION_LOGS_TABLE_ID,
+              "#operation-logs-table-mobile",
+            );
+
+            operationLogsInitialLoad = false;
+
+            if (!handleInvalidSessionError(error)) {
+              const message =
+                error?.message || "Unable to load operation logs.";
+
+              TableModule.showRegularTableError(
+                OPERATION_LOGS_TABLE_ID,
+                message,
+              );
+
+              AppUtils.errorDataMobileLoader(
+                message,
+                "#operation-logs-table-mobile",
+              );
+
+              AppUtils.showError(message);
+            }
+          },
+
+          errorResponse: (request) => ({
+            draw: request.draw,
+            recordsTotal: 0,
+            recordsFiltered: 0,
+            data: [],
+          }),
+        },
+
+        emptyState: {
+          icon: "pe-7s-notebook",
+          title: "No operation logs found",
+          message: "There are no operation records matching your filters.",
+        },
+
+        initialState: {
+          icon: "pe-7s-notebook",
+          title: "Operation logs",
+          message: "Your operation records will appear here once available.",
+        },
+      },
     });
 
-    message.textContent = `${logs.length} record(s) loaded.`;
+    TableModule.initMobileStackControls({
+      tableId: OPERATION_LOGS_TABLE_ID,
+      containerId: "#operation-logs-table-mobile",
 
-    setTimeout(() => {
-      const tableElement = document.getElementById(OPERATION_LOGS_TABLE_ID);
+      searchable: false,
+      sortable: true,
+      pagination: true,
+      bottomControls: true,
 
-      if (!tableElement?.isConnected) {
-        console.warn("[OperationLogs] Table is no longer in the document.");
-        return;
-      }
+      pageSizes: [25, 50, 100],
 
-      const instance = DataTableModule.init({
-        title: OPERATION_LOGS_TABLE_TITLE,
-        tableId: tableSelector,
-        debug: false,
-        options: {
-          paging: false,
-          scrollY: "80vh",
-          order: [[0, "desc"]],
-          layout: {
-            topStart: null,
-            topEnd: null,
-            bottomStart: ["info"],
-            bottomEnd: ["search"],
-          },
-        },
-      });
+      sortColumns: [
+        { column: 0, label: "Timestamp" },
+        { column: 1, label: "Category" },
+        { column: 2, label: "Operation" },
+        { column: 3, label: "Status" },
+      ],
 
-      if (instance) {
-        applyOperationLogFilters();
-      }
-    }, 50);
+      defaultSortColumn: 0,
+      defaultSortDirection: "desc",
+
+      onRender: (rows) => renderOperationLogsMobile(rows),
+    });
   }
 
   function applyOperationLogFilters() {
-    const categoryElement = document.getElementById("operation-log-category");
-    const statusElement = document.getElementById("operation-log-status");
-    const message = document.getElementById("operation-log-message");
+    const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
 
-    const table = DataTableModule.getInstance(`#${OPERATION_LOGS_TABLE_ID}`);
-
-    if (!categoryElement || !statusElement || !table) {
-      console.warn("[OperationLogs] Filter dependencies missing.");
+    if (!table) {
       return;
     }
 
-    const selectedCategory = categoryElement.value.trim().toUpperCase();
-    const selectedStatus = statusElement.value.trim().toUpperCase();
-
-    const category = selectedCategory === "ALL" ? "" : selectedCategory;
-    const status = selectedStatus === "ALL" ? "" : selectedStatus;
-
-    const filteredLogs = operationLogsAllRecords.filter((log) => {
-      const logCategory = String(log.category ?? "")
-        .trim()
-        .toUpperCase();
-      const logStatus = String(log.status ?? "")
-        .trim()
-        .toUpperCase();
-
-      return (
-        (!category || logCategory === category) &&
-        (!status || logStatus === status)
-      );
-    });
-
-    // Replace the table's data without reinitializing DataTables.
-    table.clear();
-
-    filteredLogs.forEach((log) => {
-      table.row.add(createOperationLogRow(log));
-    });
-
-    table.draw();
-
-    if (message) {
-      message.textContent = filteredLogs.length
-        ? `${filteredLogs.length} record(s) shown from ${operationLogsAllRecords.length} loaded.`
-        : `No logs match the selected filters. ${operationLogsAllRecords.length} record(s) loaded.`;
-    }
-  }
-
-  function getCachedOperationLogs() {
-    const cached = AppUtils.cacheGet(OPERATION_LOGS_CACHE_KEY);
-
-    if (Array.isArray(cached)) {
-      return cached;
-    }
-
-    if (Array.isArray(cached?.logs)) {
-      return cached.logs;
-    }
-
-    return null;
+    table.ajax.reload(null, true);
   }
 
   function createOperationLogRow(log) {
@@ -904,15 +1821,146 @@ const settingsConfigurationPage = (() => {
     return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
   }
 
+  function renderOperationLogsMobile(rows = []) {
+    const $container = $("#operation-logs-table-mobile");
+
+    if (!$container.length) {
+      return;
+    }
+
+    if (!rows.length) {
+      $container.html(`
+        <div class="admin-client-empty">
+          <i class="fa fa-clipboard-list"></i>
+          <strong>No operation logs found</strong>
+          <span>There are no operation records matching the current filters.</span>
+        </div>
+      `);
+
+      return;
+    }
+
+    const cards = rows.map((log) => {
+      const cells = createOperationLogRow(log).cells;
+
+      return `
+        <div class="table-details-mobile-stack-card">
+
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>${cells[2].innerHTML}</strong>
+              <small>${cells[1].innerHTML}</small>
+            </div>
+
+            <div class="text-end">
+              ${cells[3].innerHTML}
+            </div>
+          </div>
+
+          <div class="table-details-mobile-stack-details">
+
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <span class="text-muted font-size-xs">Timestamp</span>
+              <span class="font-size-xs">${cells[0].innerHTML}</span>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Target</span>
+              <strong class="font-size-sm">${cells[4].innerHTML}</strong>
+            </div>
+
+            <div class="operation-log-mobile-details">
+              ${cells[5].innerHTML}
+            </div>
+
+          </div>
+        </div>
+      `;
+    });
+
+    $container.html(cards.join(""));
+  }
+  
+  function renderAuditLogsMobile(rows = []) {
+    const $container = $("#audit-logs-table-mobile");
+
+    if (!$container.length) {
+      return;
+    }
+
+    if (!rows.length) {
+      $container.html(`
+        <div class="admin-client-empty">
+          <i class="fa fa-clipboard-list"></i>
+          <strong>No audit logs found</strong>
+          <span>There are no administrative records matching the current filters.</span>
+        </div>
+      `);
+
+      return;
+    }
+
+    const cards = rows.map((log) => {
+      const cells = createAuditLogRow(log).cells;
+
+      return `
+        <div class="table-details-mobile-stack-card">
+
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>${cells[2].innerHTML}</strong>
+              <small>${cells[1].innerHTML}</small>
+            </div>
+
+            <div class="text-end">
+              ${cells[5].innerHTML}
+            </div>
+          </div>
+
+          <div class="table-details-mobile-stack-details">
+
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <span class="text-muted font-size-xs">Timestamp</span>
+              <span class="font-size-xs">${cells[0].innerHTML}</span>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Target</span>
+              <strong class="font-size-sm">${cells[3].innerHTML}</strong>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Resource</span>
+              <strong class="font-size-sm">${cells[4].innerHTML}</strong>
+            </div>
+
+            <div class="audit-log-mobile-details">
+              ${cells[6].innerHTML}
+            </div>
+
+          </div>
+        </div>
+      `;
+    });
+
+    $container.html(cards.join(""));
+  }
+
   function handleIntegrationListClick(e) {
     const item = e.target.closest(".integration-list-item");
-    if (!item) {return;}
+    if (!item) {
+      return;
+    }
 
     // Ignore "Coming soon" item
-    if (item.classList.contains("integration-list-item-coming")) {return;}
+    if (item.classList.contains("integration-list-item-coming")) {
+      return;
+    }
 
     const integration = item.getAttribute("data-integration");
-    if (!integration) {return;}
+    if (!integration) {
+      return;
+    }
 
     // Store which integration was clicked
     AppUtils.cacheSet("selectedIntegration", integration);
@@ -1570,7 +2618,9 @@ const settingsConfigurationPage = (() => {
       .prop("disabled", true)
       .trigger("change");
 
-    if (!target) {return;}
+    if (!target) {
+      return;
+    }
 
     // The formula export endpoint expects "external", not "external-main".
     const exportTarget = target === "external-main" ? "external" : "main";
@@ -1635,7 +2685,9 @@ const settingsConfigurationPage = (() => {
             .prop("disabled", true)
             .trigger("change.select2");
 
-          if (handleInvalidSessionError(error)) {return;}
+          if (handleInvalidSessionError(error)) {
+            return;
+          }
 
           console.error("Formula injection sheet options failed:", error);
 
@@ -1646,7 +2698,9 @@ const settingsConfigurationPage = (() => {
         },
       });
     } catch (error) {
-      if (handleInvalidSessionError(error)) {return;}
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
 
       console.error("Formula injection sheet authentication failed:", error);
 
@@ -1733,7 +2787,7 @@ const settingsConfigurationPage = (() => {
       formula: formulaResult.value,
     };
   }
-  
+
   async function previewAndExecuteFormulaClone($modal, $btn) {
     const target = $modal.find("#formulaInjectionTarget").val();
     const sheetName = $modal.find("#formulaIndividualSheetName").val();
@@ -2041,7 +3095,9 @@ const settingsConfigurationPage = (() => {
 
     $button.prop("disabled", true);
 
-    if (!target) {return;}
+    if (!target) {
+      return;
+    }
 
     $sheet
       .append('<option value="">Loading sheet tabs...</option>')
@@ -2084,7 +3140,9 @@ const settingsConfigurationPage = (() => {
             .prop("disabled", true)
             .trigger("change.select2");
 
-          if (handleInvalidSessionError(error)) {return;}
+          if (handleInvalidSessionError(error)) {
+            return;
+          }
 
           console.error("getFormulaExportSheetOptions failed:", error);
 
@@ -2095,7 +3153,9 @@ const settingsConfigurationPage = (() => {
         },
       });
     } catch (error) {
-      if (handleInvalidSessionError(error)) {return;}
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
 
       console.error("Formula export options failed:", error);
 
@@ -2206,7 +3266,9 @@ const settingsConfigurationPage = (() => {
     } catch (error) {
       loading.restore();
 
-      if (handleInvalidSessionError(error)) {return;}
+      if (handleInvalidSessionError(error)) {
+        return;
+      }
 
       console.error("Formula list export authentication failed:", error);
 
@@ -2218,9 +3280,25 @@ const settingsConfigurationPage = (() => {
   }
 
   function handleTabShown(e) {
-    const target = e.target.getAttribute("href");
+    const target =
+      e.target.getAttribute("data-bs-target") || e.target.getAttribute("href");
 
     if (!target) {
+      return;
+    }
+
+    // Avoid reinitializing an already loaded table when revisiting a tab.
+    if (target === "#logs-tab-content") {
+      if (!operationLogsLoaded) {
+        loadOperationLogs();
+      }
+      return;
+    }
+
+    if (target === "#audit-logs-content") {
+      if (!auditLogsLoaded) {
+        loadAuditLogs();
+      }
       return;
     }
 
@@ -2234,34 +3312,45 @@ const settingsConfigurationPage = (() => {
   function handleOperationLogFilterChange(e) {
     const target = e.target;
 
-    if (
-      !target ||
-      !target.matches("#operation-log-category, #operation-log-status")
-    ) {
+    if (!target) {
       return;
     }
 
-    // Filter the already-loaded table. No cache lookup or server call.
-    applyOperationLogFilters();
+    if (target.matches("#operation-log-category, #operation-log-status")) {
+      applyOperationLogFilters();
+      return;
+    }
+
+    if (
+      target.matches(
+        "#audit-log-outcome, #audit-log-date-from, #audit-log-date-to",
+      )
+    ) {
+      applyAuditLogFilters();
+    }
   }
 
   function init() {
     if (initialized) {
       return;
     }
-    
+
     initialized = true;
 
     document.addEventListener("click", handleClick);
     document.addEventListener("click", handleIntegrationListClick);
     document.addEventListener("shown.bs.tab", handleTabShown);
-    document.addEventListener("change", handleOperationLogFilterChange);
-
+    
     $(document).on(
       "change.operationLogs",
-      "#operation-log-category, #operation-log-status",
+      [
+        "#operation-log-category",
+        "#operation-log-status",
+        "#audit-log-outcome",
+      ].join(", "),
       handleOperationLogFilterChange,
     );
+
   }
 
   function destroy() {
@@ -2278,17 +3367,28 @@ const settingsConfigurationPage = (() => {
 
     $(document).off(".operationLogs");
 
-    for (const tableId of [BACKUP_HISTORY_TABLE_ID, OPERATION_LOGS_TABLE_ID]) {
-      if ($.fn.DataTable.isDataTable("#" + tableId)) {
-        DataTableModule.destroy(tableId);
-      }
+    // Destroy Backup History.
+    if ($.fn.DataTable.isDataTable(BACKUP_HISTORY_TABLE_ID)) {
+      DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
     }
+
+    // Destroy Operation Logs.
+    TableModule.destroyMobileStackControls(OPERATION_LOGS_TABLE_ID);
+    DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
+
+    // Destroy Audit Logs.
+    TableModule.destroyMobileStackControls(AUDIT_LOGS_TABLE_ID);
+    DataTableModule.destroy(AUDIT_LOGS_TABLE_ID);
+
+    // Reset lazy-load state for the next page initialization.
+    operationLogsLoaded = false;
+    auditLogsLoaded = false;
   }
 
   return {
     init,
     destroy,
-    fetchBackupHistory
+    fetchBackupHistory,
   };
 })();
 

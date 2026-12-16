@@ -5,7 +5,7 @@
 
   <meta
     name="viewport"
-    content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    content="width=device-width, initial-scale=1, viewport-fit=cover"
   />
 
   <link rel="apple-touch-icon" sizes="180x180" href="/gcb/apple-touch-icon.png">
@@ -21,22 +21,14 @@
       margin: 0;
       padding: 0;
       width: 100%;
-      min-width: 0;
       height: 100%;
-      min-height: 100%;
-      overflow: hidden;
     }
 
-    #gcb-app {
-      position: fixed;
-      inset: 0;
+    iframe {
       display: block;
       width: 100%;
       height: 100%;
-      min-width: 0;
-      margin: 0;
-      padding: 0;
-      border: 0;
+      border: none;
     }
   </style>
 </head>
@@ -109,6 +101,46 @@
     iframe.dataset.gcbRequestedUrl = url;
     iframe.src = url;
   }
+
+  function handlePopupAuthentication(ticket) {
+  if (!ticket) {
+    console.error("[GCB Wrapper] Missing authentication ticket.");
+    return;
+  }
+
+  const page =
+    window.history.state?.gcbPage ||
+    getPageFromUrl() ||
+    "home";
+
+  const client =
+    window.history.state?.gcbClient ||
+    new URL(window.location.href).searchParams.get("client") ||
+    "";
+
+  // Remove any stale ticket from the wrapper URL.
+  const url = new URL(window.location.href);
+
+  url.searchParams.delete("gcb_auth_ticket");
+
+  window.history.replaceState(
+    {
+      ...window.history.state,
+      gcbPage: page,
+      gcbClient: client,
+    },
+    "",
+    url,
+  );
+
+  console.log("[GCB Wrapper] Popup authentication handoff:", {
+    page,
+    client,
+    hasTicket: !!ticket,
+  });
+
+  loadGasPage(page, client, ticket);
+}
 
   function replaceGasIframe(url) {
     const oldIframe = iframe;
@@ -232,24 +264,27 @@
    */
 
   window.addEventListener("message", (event) => {
-    // console.log(
-    //   "[GCB Wrapper] Message received:",
-    //   event.origin,
-    //   event.data,
-    // );
-
     const isGcbGasOrigin =
       event.origin === "https://script.google.com" ||
       event.origin.endsWith("-script.googleusercontent.com");
 
     if (!isGcbGasOrigin) {
-      // console.log(
-      //   "[GCB Wrapper] Ignored message from unexpected origin:",
-      //   event.origin,
-      // );
-
       return;
     }
+
+    if (event.source !== iframe.contentWindow) {
+      return;
+    }
+
+    // Temporary diagnostic: identify the exact incoming message.
+    console.log("[GCB Wrapper] Incoming message:", {
+      type: event.data?.type,
+      origin: event.origin,
+      sourceIsCurrentIframe: event.source === iframe.contentWindow,
+      hasTicket: !!event.data?.ticket,
+      dataIsObject:
+        typeof event.data === "object" && event.data !== null,
+    });
 
     if (event.data?.type === "GCB_RELOAD_REQUEST") {
       console.log("[GCB Wrapper] Reload requested by GCB.");
@@ -291,6 +326,35 @@
       return;
     }
 
+    if (event.data?.type === "GCB_AUTH_POPUP_SUCCESS") {
+      console.log(
+        "[GCB Wrapper] GCB_AUTH_POPUP_SUCCESS received.",
+        {
+          origin: event.origin,
+          sourceIsCurrentIframe:
+            event.source === iframe.contentWindow,
+          hasTicket: !!event.data?.ticket,
+        }
+      );
+
+      const ticket = String(event.data?.ticket || "").trim();
+
+      if (!ticket) {
+        console.error(
+          "[GCB Wrapper] Authentication ticket is missing."
+        );
+        return;
+      }
+
+      console.log(
+        "[GCB Wrapper] Passing authentication ticket to iframe."
+      );
+
+      handlePopupAuthentication(ticket);
+
+      return;
+    }
+
     if (
       event.data?.type ===
       "GCB_AUTH_HANDOFF_COMPLETE"
@@ -323,9 +387,11 @@
       event.data?.type !==
       "GCB_NAVIGATION"
     ) {
-      console.error(
-        "[GCB Wrapper] Message was not a recognized GCB message.",
-      );
+      console.warn(
+          "[GCB Wrapper] Unrecognized message type:",
+          event.data?.type,
+          event.data,
+        );
       return;
     }
 

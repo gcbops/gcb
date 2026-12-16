@@ -349,7 +349,7 @@ const AppUtils = (() => {
 
     try {
       safeRun(() => {
-        google.script.run
+        const runner = google.script.run
           .withSuccessHandler((response) => {
             try {
               if (isStale()) {
@@ -399,7 +399,16 @@ const AppUtils = (() => {
             } finally {
               finalize();
             }
-          })[gscriptFunc](...args);
+          });
+
+        if (typeof runner[gscriptFunc] !== "function") {
+          throw new Error(
+            `Google Apps Script function "${gscriptFunc}" is unavailable. ` +
+              `Check its server-side declaration and deployed version.`,
+          );
+        }
+
+        runner[gscriptFunc](...args);
       }, 0);
     } catch (error) {
       try {

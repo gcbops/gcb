@@ -416,12 +416,16 @@ function runGcbLoggedOperation_(options = {}, callback) {
   }
 }
 
-function getOperationLogHistory(sessionId, signature, limit = 200) {
+function getOperationLogHistory(sessionId, signature, params = {}) {
   requireRole(sessionId, signature, "admin");
 
-  const maxRecords = Math.min(
-    200,
-    Math.max(1, Math.floor(Number(limit) || 200)),
+  params = params && typeof params === "object" ? params : {};
+
+  const draw = Math.max(0, Math.floor(Number(params.draw) || 0));
+  const start = Math.max(0, Math.floor(Number(params.start) || 0));
+  const length = Math.min(
+    100,
+    Math.max(1, Math.floor(Number(params.length) || 25)),
   );
 
   const sheet = getGcbOperationLogSheet_();
@@ -429,56 +433,130 @@ function getOperationLogHistory(sessionId, signature, limit = 200) {
 
   if (lastRow < 2) {
     return {
-      success: true,
-      logs: [],
-      total: 0,
+      draw,
+      recordsTotal: 0,
+      recordsFiltered: 0,
+      data: [],
     };
   }
 
   const headers = GCB_OPERATION_LOG_CONFIG.headers;
   const columnCount = headers.length;
   const availableRecords = lastRow - 1;
-  const recordsToRead = Math.min(availableRecords, maxRecords);
-  const startRow = lastRow - recordsToRead + 1;
 
-  // Read only the newest records, newest first.
   const values = sheet
-    .getRange(startRow, 1, recordsToRead, columnCount)
-    .getValues()
-    .reverse();
+    .getRange(2, 1, availableRecords, columnCount)
+    .getValues();
 
   const logs = values.map((row) => ({
     timestamp:
       row[0] instanceof Date ? row[0].toISOString() : String(row[0] || ""),
-
     startedAt:
       row[1] instanceof Date ? row[1].toISOString() : String(row[1] || ""),
-
     completedAt:
       row[2] instanceof Date ? row[2].toISOString() : String(row[2] || ""),
-
     requestId: String(row[3] || ""),
     managerId: String(row[4] || ""),
-
     category: String(row[5] || "GENERAL"),
     operation: String(row[6] || "UNKNOWN"),
     status: String(row[7] || "UNKNOWN"),
     trigger: String(row[8] || "UNKNOWN"),
-
     durationMs: Number(row[9]) || 0,
     processed: Number(row[10]) || 0,
     succeeded: Number(row[11]) || 0,
     failed: Number(row[12]) || 0,
-
     target: String(row[13] || ""),
     message: String(row[14] || ""),
     error: String(row[15] || ""),
   }));
 
+  const recordsTotal = logs.length;
+
+  const normalize = (value) =>
+    String(value ?? "")
+      .trim()
+      .toLowerCase();
+
+  // Global DataTables search.
+  const search = normalize(params.search);
+
+  let filtered = logs;
+
+  if (search) {
+    filtered = filtered.filter((log) =>
+      [
+        log.timestamp,
+        log.startedAt,
+        log.completedAt,
+        log.requestId,
+        log.managerId,
+        log.category,
+        log.operation,
+        log.status,
+        log.trigger,
+        log.target,
+        log.message,
+        log.error,
+      ].some((value) => normalize(value).includes(search)),
+    );
+  }
+
+  // Existing page-specific filters.
+  const category =
+    normalize(params.category) === "all" ? "" : normalize(params.category);
+
+  const status =
+    normalize(params.status) === "all" ? "" : normalize(params.status);
+
+  if (category) {
+    filtered = filtered.filter((log) => normalize(log.category) === category);
+  }
+
+  if (status) {
+    filtered = filtered.filter((log) => normalize(log.status) === status);
+  }
+
+  const recordsFiltered = filtered.length;
+
+  // Match the Operation Logs table column order:
+  // 0 Timestamp, 1 Category, 2 Operation,
+  // 3 Status, 4 Target, 5 Details.
+  const sortableColumns = [
+    (log) => new Date(log.timestamp).getTime() || 0,
+    (log) => log.category,
+    (log) => log.operation,
+    (log) => log.status,
+    (log) => log.target,
+    (log) => log.message,
+  ];
+
+  const orderColumn = Math.floor(Number(params.orderColumn) || 0);
+  const orderDirection =
+    String(params.orderDirection || "desc").toLowerCase() === "asc" ? 1 : -1;
+
+  const getSortValue = sortableColumns[orderColumn] || sortableColumns[0];
+
+  filtered.sort((a, b) => {
+    const valueA = getSortValue(a);
+    const valueB = getSortValue(b);
+
+    if (typeof valueA === "number" && typeof valueB === "number") {
+      return (valueA - valueB) * orderDirection;
+    }
+
+    return (
+      String(valueA ?? "").localeCompare(String(valueB ?? ""), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      }) * orderDirection
+    );
+  });
+
   return {
-    success: true,
-    logs,
-    total: availableRecords,
-    limit: maxRecords,
+    draw,
+    recordsTotal,
+    recordsFiltered,
+    data: filtered.slice(start, start + length),
   };
 }
+

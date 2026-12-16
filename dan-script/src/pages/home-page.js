@@ -68,6 +68,7 @@ const HomePage = (() => {
     ProjectRankings.renderAdminTopProjects();
 
     ClientDataService.renderAdminActivePaidOwedClients();
+    ClientDataService.loadHomepageClientInsights(true);
   }
 
   function loadMemberData() {
@@ -94,6 +95,7 @@ const HomePage = (() => {
     ProjectRankings.renderTopProjects();
 
     ClientDataService.renderActivePaidOwedClients();
+    ClientDataService.loadHomepageClientInsights(false);
   }
 
   function bindEvents() {

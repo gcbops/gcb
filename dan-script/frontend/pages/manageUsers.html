@@ -1,99 +1,232 @@
 <section id="manage-users-page" class="container-fluid px-0">
-  <div class="row g-3 mb-4">
-    <div class="col-6 col-xl-3">
-      <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body d-flex justify-content-between align-items-center">
-          <div>
-            <div class="text-muted small">Total Users</div>
-            <div id="manage-users-total" class="h4 mb-0">—</div>
-          </div>
-          <i class="pe-7s-users fs-3 text-primary"></i>
-        </div>
-      </div>
-    </div>
 
-    <div class="col-6 col-xl-3">
-      <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body d-flex justify-content-between align-items-center">
-          <div>
-            <div class="text-muted small">Enabled</div>
-            <div id="manage-users-enabled" class="h4 mb-0">—</div>
-          </div>
-          <i class="pe-7s-check fs-3 text-success"></i>
-        </div>
-      </div>
-    </div>
+    <!-- =====================================================
+         PAGE HEADER
+    ====================================================== -->
 
-    <div class="col-6 col-xl-3">
-      <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body d-flex justify-content-between align-items-center">
-          <div>
-            <div class="text-muted small">Disabled</div>
-            <div id="manage-users-disabled" class="h4 mb-0">—</div>
-          </div>
-          <i class="pe-7s-lock fs-3 text-warning"></i>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-6 col-xl-3">
-      <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-        <div class="card-body d-flex justify-content-between align-items-center">
-          <div>
-            <div class="text-muted small">Online Sessions</div>
-            <div id="manage-users-online" class="h4 mb-0">—</div>
-          </div>
-          <i class="pe-7s-signal fs-3 text-info"></i>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="card skeleton-target card-shadow-sm border-0 bg-white">
-    <div class="card-body">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <div>
-          <h5 class="mb-1">User Access</h5>
-          <p class="text-muted small mb-0">
-            Manage account status, roles, capabilities, and notes.
-          </p>
+    <div class="mb-4">
+        <div class="text-uppercase text-muted font-size-xs fw-bold tracking-wider mb-1">
+            ADMINISTRATION
         </div>
 
-        <button
-          type="button"
-          id="manage-users-create"
-          class="btn btn-gc"
-        >
-          <i class="pe-7s-plus me-1"></i>
-          Create User
-        </button>
-      </div>
+        <h4 class="text-gc fw-bold mb-1">
+            Manage Users
+        </h4>
 
-      <div id="manage-users-message" class="mb-3" role="status" aria-live="polite"></div>
-
-      <div class="table-responsive">
-        <table
-          id="manage-users-table"
-          class="table table-hovered scrollbar-hover nowrap w-100"
-        >
-          <thead>
-            <tr>
-              <th>Status</th>
-              <th>Email</th>
-              <th>Enabled</th>
-              <th>Role</th>
-              <th>Capabilities</th>
-              <th>Notes</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="manage-users-table-body"></tbody>
-        </table>
-      </div>
-
-      <p class="text-muted small mt-2 mb-0">
-        Online indicates an unexpired server-side session, not necessarily current activity.
-      </p>
+        <p class="text-muted font-size-sm mb-0">
+            Manage user accounts, access permissions, and workspace availability.
+        </p>
     </div>
-  </div>
+
+
+    <!-- =====================================================
+         USER SUMMARY
+    ====================================================== -->
+
+    <div class="row g-3 mb-4">
+
+        <!-- TOTAL USERS -->
+        <div class="col-6 col-xl-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <div class="text-muted font-size-xs fw-semibold">
+                            Total Users
+                        </div>
+
+                        <div class="rounded-circle bg-primary-light text-primary d-flex align-items-center justify-content-center"
+                             style="width: 38px; height: 38px;">
+                            <i class="pe-7s-users fs-5"></i>
+                        </div>
+                    </div>
+
+                    <div id="manage-users-total" class="h3 fw-bold text-dark mb-0">
+                        —
+                    </div>
+
+                    <div class="text-muted font-size-xs mt-2">
+                        Registered accounts
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- ENABLED USERS -->
+        <div class="col-6 col-xl-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <div class="text-muted font-size-xs fw-semibold">
+                            Enabled
+                        </div>
+
+                        <div class="rounded-circle bg-success-light text-success d-flex align-items-center justify-content-center"
+                             style="width: 38px; height: 38px;">
+                            <i class="pe-7s-check fs-5"></i>
+                        </div>
+                    </div>
+
+                    <div id="manage-users-enabled" class="h3 fw-bold text-dark mb-0">
+                        —
+                    </div>
+
+                    <div class="text-muted font-size-xs mt-2">
+                        Accounts with access
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- DISABLED USERS -->
+        <div class="col-6 col-xl-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <div class="text-muted font-size-xs fw-semibold">
+                            Disabled
+                        </div>
+
+                        <div class="rounded-circle bg-warning-light text-warning d-flex align-items-center justify-content-center"
+                             style="width: 38px; height: 38px;">
+                            <i class="pe-7s-lock fs-5"></i>
+                        </div>
+                    </div>
+
+                    <div id="manage-users-disabled" class="h3 fw-bold text-dark mb-0">
+                        —
+                    </div>
+
+                    <div class="text-muted font-size-xs mt-2">
+                        Restricted accounts
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+
+        <!-- ONLINE SESSIONS -->
+        <div class="col-6 col-xl-3">
+            <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+                <div class="card-body p-3 p-lg-4">
+
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <div class="text-muted font-size-xs fw-semibold">
+                            Online Sessions
+                        </div>
+
+                        <div class="rounded-circle bg-info-light text-info d-flex align-items-center justify-content-center"
+                             style="width: 38px; height: 38px;">
+                            <i class="pe-7s-signal fs-5"></i>
+                        </div>
+                    </div>
+
+                    <div id="manage-users-online" class="h3 fw-bold text-dark mb-0">
+                        —
+                    </div>
+
+                    <div class="text-muted font-size-xs mt-2">
+                        Unexpired sessions
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+
+    <!-- =====================================================
+         USER ACCESS
+    ====================================================== -->
+
+    <div class="card skeleton-target card-shadow-sm border-0 bg-white">
+
+        <div class="card-body p-3 p-lg-4">
+
+            <!-- SECTION HEADER -->
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+
+                <div>
+                    <div class="text-uppercase text-muted font-size-xs fw-bold tracking-wider mb-1">
+                        ACCESS CONTROL
+                    </div>
+
+                    <h5 class="fw-bold mb-1">
+                        User Access
+                    </h5>
+
+                    <p class="text-muted font-size-sm mb-0">
+                        Manage account status, roles, capabilities, and notes.
+                    </p>
+                </div>
+
+                <button
+                    type="button"
+                    id="manage-users-create"
+                    class="btn btn-gc btn-sm px-3"
+                >
+                    <i class="pe-7s-plus me-1"></i>
+                    Create User
+                </button>
+
+            </div>
+
+
+            <!-- STATUS / FEEDBACK -->
+            <div
+                id="manage-users-message"
+                class="mb-3"
+                role="status"
+                aria-live="polite"
+            ></div>
+
+            <!-- USER TABLE: DESKTOP -->
+            <div class="table-responsive d-none d-lg-block">
+                <table
+                    id="manage-users-table"
+                    class="table table-hovered scrollbar-hover nowrap w-100"
+                >
+                    <thead>
+                        <tr>
+                            <th>Status</th>
+                            <th>Email</th>
+                            <th>Enabled</th>
+                            <th>Role</th>
+                            <th>Capabilities</th>
+                            <th>Notes</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+
+                    <tbody id="manage-users-table-body"></tbody>
+                </table>
+            </div>
+
+            <!-- USER TABLE: MOBILE STACK -->
+            <div
+                id="manage-users-table-mobile"
+                class="d-lg-none mt-3"
+            ></div>
+
+
+            <!-- SESSION INFORMATION -->
+            <div class="d-flex align-items-start gap-2 border-top pt-3 mt-3">
+                <i class="pe-7s-info text-muted mt-1"></i>
+
+                <p class="text-muted font-size-xs mb-0">
+                    Online status indicates an unexpired server-side session, not necessarily current user activity.
+                </p>
+            </div>
+
+        </div>
+    </div>
+
 </section>

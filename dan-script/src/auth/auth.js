@@ -70,34 +70,7 @@ const GcbAuthModule = (() => {
       google.script.run
         .withSuccessHandler((result) => {
           try {
-            // console.log(
-            //   "[GCB Auth] Authentication handoff exchange succeeded:",
-            //   result,
-            // );
-
             saveSession(result);
-
-            window.GCB_AUTH_TICKET = "";
-
-            if (window.GCB_IS_GITHUB_EMBEDDED === true) {
-              // console.log(
-              //   "[GCB Auth] Sending GCB_AUTH_HANDOFF_COMPLETE to GitHub wrapper.",
-              // );
-
-              window.top.postMessage(
-                {
-                  type: "GCB_AUTH_HANDOFF_COMPLETE",
-                },
-                "https://gcbops.github.io",
-              );
-
-              // console.log(
-              //   "[GCB Auth] Authentication handoff completion message sent.",
-              // );
-            }
-
-            // console.log("[GCB Auth] Session handoff completed.");
-
             resolve(true);
           } catch (error) {
             reject(error);
@@ -185,7 +158,7 @@ const GcbAuthModule = (() => {
 
     return capabilities.every((capability) => hasCapability(capability));
   }
-
+  
   async function init() {
     if (initialized) {
       return true;
@@ -196,61 +169,67 @@ const GcbAuthModule = (() => {
     }
 
     initializing = (async () => {
+      const ticket = String(window.GCB_AUTH_TICKET || "").trim();
+
       try {
         /*
-         * Existing authenticated session.
-         *
-         * Do this first so a previously consumed
-         * one-time handoff ticket is never exchanged
-         * again.
-         */
+        * 1. Try an existing session first.
+        *
+        * This prevents exchanging a one-time ticket
+        * that was already consumed on a previous load.
+        */
         if (hasSession()) {
-          await loadAuthorizationState();
+          try {
+            await loadAuthorizationState();
 
-          initialized = true;
+            // Existing session is valid.
+            // Complete wrapper cleanup if this was a handoff reload.
+            if (ticket) {
+              notifyHandoffComplete();
+            }
 
-          return true;
+            initialized = true;
+            return true;
+          } catch (error) {
+            // Existing session is invalid or expired.
+            // Clear it and continue with a fresh OAuth ticket.
+            console.error(error);
+            clearSession();
+          }
         }
 
-        if (!window.GCB_AUTH_TICKET) {
-          // console.error(
-          //   "[GCB Auth] Authentication ticket not detected"
-          // );
-          clearSession();
+        /*
+        * 2. No valid existing session.
+        * A fresh OAuth ticket is required.
+        */
+        if (!ticket) {
+          window.GCB_AUTH_TICKET = "";
           initialized = false;
-
           return false;
         }
 
-        // console.log(
-        //   "[GCB Auth] Authentication ticket detected:",
-        //   window.GCB_AUTH_TICKET,
-        // );
-
-        const ticket = String(window.GCB_AUTH_TICKET || "").trim();
+        await exchangeTicket(ticket);
 
         /*
-         * Fresh OAuth login.
-         */
-        if (ticket) {
-          // console.log("[GCB Auth] Exchanging authentication handoff ticket.");
-          await exchangeTicket(ticket);
-        }
-
-        /*
-         * The ticket exchange should have created
-         * the session.
-         */
+        * 3. Confirm that the exchange created a session.
+        */
         if (!hasSession()) {
-          console.warn("[GCB Auth] No authenticated session.");
-
-          return false;
+          throw new Error("No authenticated session after handoff.");
         }
 
+        /*
+        * 4. Validate the newly exchanged session
+        * and load its authorization information.
+        */
         await loadAuthorizationState();
 
-        initialized = true;
+        /*
+        * 5. Only now tell the GitHub wrapper
+        * that the handoff has completed.
+        */
+        notifyHandoffComplete();
 
+        initialized = true;
         return true;
       } catch (error) {
         console.warn(
@@ -259,9 +238,9 @@ const GcbAuthModule = (() => {
         );
 
         clearSession();
+        window.GCB_AUTH_TICKET = "";
 
         initialized = false;
-
         return false;
       } finally {
         initializing = null;
@@ -353,6 +332,19 @@ const GcbAuthModule = (() => {
     AppUtils.clearAppCache();
 
     showInvalidSessionUI();
+  }
+
+  function notifyHandoffComplete() {
+    window.GCB_AUTH_TICKET = "";
+
+    if (window.GCB_IS_GITHUB_EMBEDDED === true) {
+      window.top.postMessage(
+        {
+          type: "GCB_AUTH_HANDOFF_COMPLETE",
+        },
+        "https://gcbops.github.io",
+      );
+    }
   }
 
   return {

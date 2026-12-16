@@ -111,11 +111,15 @@ const ChartModule = (() => {
 
     $(document)
       .off("shown.bs.tab.ChartModule")
-      .on("shown.bs.tab.ChartModule", '[data-bs-toggle="tab"]', () => {
-        requestAnimationFrame(() => {
-          resizeAllCharts();
-        });
-      });
+      .on(
+        "shown.bs.tab.ChartModule",
+        '[data-bs-toggle="tab"], [data-bs-toggle="pill"]',
+        () => {
+          requestAnimationFrame(() => {
+            resizeAllCharts();
+          });
+        },
+      );
   }
 
   // --------------------------------------------------
@@ -1140,6 +1144,20 @@ const ChartModule = (() => {
       },
     });
 
+    // HOMEPAGE PREVIOUS YEAR ACTIVITY SUMMARY
+    const comparisonDatasets = chartInstances[type].data.datasets || [];
+
+    const previousDataset =
+      comparisonDatasets.find((dataset) =>
+        /previous/i.test(dataset.label || ""),
+      ) || comparisonDatasets[0];
+
+    const previousValues = Array.isArray(data?.prevYear)
+      ? prev
+      : previousDataset?.data || [];
+
+    updateHomepageActivitySummary("previous", REPORT_MONTHS, previousValues);
+
     if (typeof onComplete === "function") {
       onComplete();
     }
@@ -1698,6 +1716,11 @@ const ChartModule = (() => {
       },
     });
 
+    // HOMEPAGE ACTIVITY SUMMARY
+    if (type === "monthly") {
+      updateHomepageActivitySummary("current", labels, values);
+    }
+
     if (showTooltip && peakIndex >= 0) {
       setTimeout(
         () => {
@@ -2217,6 +2240,63 @@ const ChartModule = (() => {
       onComplete();
     } else {
       hideChartLoading(type);
+    }
+  }
+
+  function updateHomepageActivitySummary(period, labels = [], values = []) {
+    const summary = document.getElementById(`homepage-${period}-year-summary`);
+
+    if (!summary) {return;}
+
+    const metrics = {
+      total: summary.querySelector(
+        `[data-homepage-chart-metric="${period}-total"]`,
+      ),
+      average: summary.querySelector(
+        `[data-homepage-chart-metric="${period}-average"]`,
+      ),
+      peak: summary.querySelector(
+        `[data-homepage-chart-metric="${period}-peak"]`,
+      ),
+      peakHours: summary.querySelector(
+        `[data-homepage-chart-metric="${period}-peak-hours"]`,
+      ),
+    };
+
+    const numberFormat = new Intl.NumberFormat("en-PH", {
+      maximumFractionDigits: 2,
+    });
+
+    const monthlyValues = values.map((value) => Number(value) || 0);
+    const total = monthlyValues.reduce((sum, value) => sum + value, 0);
+
+    // Average only across months with recorded activity.
+    const activeMonths = monthlyValues.filter((value) => value > 0);
+    const average = activeMonths.length ? total / activeMonths.length : 0;
+
+    const peakIndex = getPeakIndex(monthlyValues);
+    const peakValue = peakIndex >= 0 ? monthlyValues[peakIndex] : 0;
+
+    if (metrics.total) {
+      metrics.total.textContent = numberFormat.format(total);
+    }
+
+    if (metrics.average) {
+      metrics.average.textContent = activeMonths.length
+        ? numberFormat.format(average)
+        : "--";
+    }
+
+    if (metrics.peak) {
+      metrics.peak.textContent =
+        peakValue > 0 ? String(labels[peakIndex] || "--") : "--";
+    }
+
+    if (metrics.peakHours) {
+      metrics.peakHours.textContent =
+        peakValue > 0
+          ? `${numberFormat.format(peakValue)} hrs`
+          : "No recorded activity";
     }
   }
 
@@ -3058,7 +3138,7 @@ const ChartModule = (() => {
     return false;
   }
 
-  //homepage admin charts
+  //admin charts
 
   function loadAdminMonthlyChart() {
     loadAdminChartData(

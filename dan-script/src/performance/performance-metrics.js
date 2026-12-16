@@ -90,11 +90,19 @@ const PerformanceMetrics = (() => {
       el.style.width = "0%";
       el.setAttribute("aria-valuenow", "0");
     });
+
+    container.querySelectorAll("[data-performance-ring]").forEach((ring) => {
+      ring.style.setProperty("--performance-progress", "0%");
+    });
   }
 
   function setPerformanceError(container, growthEl) {
     container.querySelectorAll(".widget-numbers").forEach((el) => {
       el.textContent = "-";
+    });
+
+    container.querySelectorAll("[data-performance-ring]").forEach((ring) => {
+      ring.style.setProperty("--performance-progress", "0%");
     });
 
     if (growthEl) {
@@ -132,6 +140,10 @@ const PerformanceMetrics = (() => {
        * be negative.
        */
       const progressValue = Math.max(0, Math.min(100, numericValue));
+
+      if (index === 0) {
+        updatePerformanceRing(container, suffix, progressValue);
+      }
 
       if (percentEl) {
         percentEl.textContent = `${displayValue}%`;
@@ -190,6 +202,14 @@ const PerformanceMetrics = (() => {
     growthEl.classList.add(growthClass);
 
     growthEl.innerHTML = `${growthIcon} ${displayValue}%`;
+  }
+
+  function updatePerformanceRing(container, suffix, progressValue) {
+    const ring = container.querySelector(`[data-performance-ring="${suffix}"]`);
+
+    if (!ring) {return;}
+
+    ring.style.setProperty("--performance-progress", `${progressValue}%`);
   }
 
   // admin

@@ -77,15 +77,6 @@
         google.script.run.withSuccessHandler((result) => {
           try {
             saveSession(result);
-            window.GCB_AUTH_TICKET = "";
-            if (window.GCB_IS_GITHUB_EMBEDDED === true) {
-              window.top.postMessage(
-                {
-                  type: "GCB_AUTH_HANDOFF_COMPLETE"
-                },
-                "https://gcbops.github.io"
-              );
-            }
             resolve(true);
           } catch (error) {
             reject(error);
@@ -146,26 +137,32 @@
         return initializing;
       }
       initializing = (async () => {
+        const ticket = String(window.GCB_AUTH_TICKET || "").trim();
         try {
           if (hasSession()) {
-            await loadAuthorizationState();
-            initialized = true;
-            return true;
+            try {
+              await loadAuthorizationState();
+              if (ticket) {
+                notifyHandoffComplete();
+              }
+              initialized = true;
+              return true;
+            } catch (error) {
+              console.error(error);
+              clearSession();
+            }
           }
-          if (!window.GCB_AUTH_TICKET) {
-            clearSession();
+          if (!ticket) {
+            window.GCB_AUTH_TICKET = "";
             initialized = false;
             return false;
           }
-          const ticket = String(window.GCB_AUTH_TICKET || "").trim();
-          if (ticket) {
-            await exchangeTicket(ticket);
-          }
+          await exchangeTicket(ticket);
           if (!hasSession()) {
-            console.warn("[GCB Auth] No authenticated session.");
-            return false;
+            throw new Error("No authenticated session after handoff.");
           }
           await loadAuthorizationState();
+          notifyHandoffComplete();
           initialized = true;
           return true;
         } catch (error) {
@@ -174,6 +171,7 @@
             error?.message || error
           );
           clearSession();
+          window.GCB_AUTH_TICKET = "";
           initialized = false;
           return false;
         } finally {
@@ -238,6 +236,17 @@
       initialized = false;
       AppUtils.clearAppCache();
       showInvalidSessionUI();
+    }
+    function notifyHandoffComplete() {
+      window.GCB_AUTH_TICKET = "";
+      if (window.GCB_IS_GITHUB_EMBEDDED === true) {
+        window.top.postMessage(
+          {
+            type: "GCB_AUTH_HANDOFF_COMPLETE"
+          },
+          "https://gcbops.github.io"
+        );
+      }
     }
     return {
       init,
@@ -512,6 +521,32 @@
         $summary = $('<span class="select2-compact-summary"></span>');
         $selection.append($summary);
       }
+      $selection.attr("tabindex", "0");
+      $container.off("keydown.select2CompactType").on(
+        "keydown.select2CompactType",
+        ".select2-selection--multiple",
+        function(e) {
+          if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) {
+            return;
+          }
+          if ($container.hasClass("select2-container--open")) {
+            return;
+          }
+          e.preventDefault();
+          const firstCharacter = e.key;
+          $el.select2("open");
+          setTimeout(function() {
+            const $search = $(
+              ".select2-container--open .select2-search__field"
+            ).last();
+            if (!$search.length) {
+              return;
+            }
+            $search.val(firstCharacter).trigger("input").trigger("keyup");
+            $search.trigger("focus");
+          }, 0);
+        }
+      );
       function updateSummary() {
         const selectedCount = $el.find("option:selected").filter(function() {
           return this.value !== "";
@@ -869,7 +904,7 @@
       }
       try {
         safeRun(() => {
-          google.script.run.withSuccessHandler((response) => {
+          const runner = google.script.run.withSuccessHandler((response) => {
             try {
               if (isStale()) {
                 if (log) {
@@ -910,7 +945,13 @@
             } finally {
               finalize();
             }
-          })[gscriptFunc](...args);
+          });
+          if (typeof runner[gscriptFunc] !== "function") {
+            throw new Error(
+              `Google Apps Script function "${gscriptFunc}" is unavailable. Check its server-side declaration and deployed version.`
+            );
+          }
+          runner[gscriptFunc](...args);
         }, 0);
       } catch (error) {
         try {
@@ -4162,6 +4203,635 @@
     };
   })();
 
+  // src/tables/tables.js
+  var TableModule = /* @__PURE__ */ (() => {
+    const mobileStackControllers = /* @__PURE__ */ new Map();
+    function getTableColumnCount($table) {
+      const count = $table.find("thead tr:first th").length;
+      return count || 1;
+    }
+    function highlightLatestRow(elId, badgeColumn = 0) {
+      const $tbody = $(`#${elId}`).find("tbody");
+      if (!$tbody.length) {
+        return;
+      }
+      const $row = $tbody.find("tr:first");
+      if (!$row.length) {
+        return;
+      }
+      setTimeout(() => {
+        $row.find(".badge-new-report").remove();
+        $row.find("td").eq(badgeColumn).append(`
+            <span
+              class="badge badge-pill badge-success badge-new-report ms-2"
+            >
+              NEW
+            </span>
+          `);
+        $row.hide().fadeIn(500).addClass("table-row-highlighted");
+      }, 1e4);
+      setTimeout(() => {
+        $row.removeClass("table-row-highlighted");
+      }, 2e4);
+    }
+    function getRegularTableColumnCount(tableId) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return 1;
+      }
+      const $headerRow = $table.find("thead tr").last();
+      if ($headerRow.length) {
+        return $headerRow.children("th, td").toArray().reduce((total, cell) => {
+          return total + (parseInt($(cell).attr("colspan"), 10) || 1);
+        }, 0);
+      }
+      const $firstRow = $table.find("tbody tr").first();
+      if ($firstRow.length) {
+        return $firstRow.children("th, td").length || 1;
+      }
+      return 1;
+    }
+    function initMobileStackControls(options = {}) {
+      const {
+        tableId,
+        containerId,
+        searchable = true,
+        sortable = true,
+        pagination = true,
+        bottomControls = true,
+        pageSizes = [10, 20, 50],
+        sortColumns = [],
+        defaultSortColumn = null,
+        defaultSortDirection = "asc",
+        onRender,
+        initialState = {
+          icon: "pe-7s-hourglass",
+          title: "Loading records",
+          message: "Please wait while the records are being retrieved.",
+          footer: ""
+        },
+        emptyState = {
+          icon: "pe-7s-server",
+          title: "No records found",
+          message: "There are currently no records available to display.",
+          footer: "Records will appear here once data becomes available."
+        }
+      } = options;
+      if (!tableId || !containerId || typeof onRender !== "function") {
+        console.warn("[MobileStack] Missing required configuration.");
+        return null;
+      }
+      const normalizedTableId = DataTableModule.normalizeTableId(tableId);
+      const controllerKey = normalizedTableId;
+      let isProcessing = false;
+      let initialDataLoaded = false;
+      destroyMobileStackControls(normalizedTableId);
+      const api = DataTableModule.getInstance(normalizedTableId);
+      const $table = $(normalizedTableId);
+      const $container = $(containerId);
+      if (!api || !$table.length || !$container.length) {
+        console.warn("[MobileStack] Initialization requirements:", {
+          tableId: normalizedTableId,
+          containerId,
+          hasApi: !!api,
+          hasTable: !!$table.length,
+          hasMobileContainer: !!$container.length,
+          storedInstances: DataTableModule.getInstance(normalizedTableId)
+        });
+        return null;
+      }
+      const escapeHtml = (value) => $("<div>").text(String(value ?? "")).html();
+      function renderMobileStackState(state = {}, type = "empty") {
+        const {
+          icon = "pe-7s-server",
+          title = "No records found",
+          message = "",
+          footer = ""
+        } = state || {};
+        const safeIcon = escapeHtml(icon);
+        const safeTitle = escapeHtml(title);
+        const safeMessage = escapeHtml(message);
+        const safeFooter = escapeHtml(footer);
+        $container.html(`
+    <div class="dt-empty-state ${type === "initial" ? "dt-initial-state" : "dt-mobile-empty-state"}">
+      ${safeIcon ? `
+            <div class="dt-empty-icon">
+              <i class="${safeIcon}"></i>
+            </div>
+          ` : ""}
+
+      ${safeTitle ? `<div class="dt-empty-title">${safeTitle}</div>` : ""}
+
+      ${safeMessage ? `<div class="dt-empty-message">${safeMessage}</div>` : ""}
+
+      ${safeFooter ? `
+            <div class="dt-empty-footer">
+              <i class="pe-7s-info"></i>
+              <span>${safeFooter}</span>
+            </div>
+          ` : ""}
+    </div>
+  `);
+      }
+      const currentPageLength = api.page.len();
+      const safeSizes = [
+        ...new Set(
+          [currentPageLength, ...pageSizes.map(Number)].filter(
+            (size) => Number.isFinite(size) && size > 0
+          )
+        )
+      ];
+      const controlsId = `${normalizedTableId.replace(/^#/, "")}-mobile-controls`;
+      const sortOptions = sortColumns.map((item) => {
+        if (!Number.isInteger(Number(item.column))) {
+          return "";
+        }
+        return `
+          <option value="${Number(item.column)}">
+            ${escapeHtml(item.label || `Column ${Number(item.column) + 1}`)}
+          </option>
+        `;
+      }).join("");
+      const controlsHtml = `
+      <div
+        id="${controlsId}"
+        class="mobile-stack-controls d-lg-none"
+      >
+        ${searchable ? `
+              <div class="mobile-stack-search">
+                <i class="pe-7s-search"></i>
+                <input
+                  type="search"
+                  class="form-control mobile-stack-search-input"
+                  placeholder="Search ..."
+                  aria-label="Search"
+                >
+              </div>
+            ` : ""}
+
+        ${sortable && sortColumns.length ? `
+              <div class="mobile-stack-sort">
+                <select
+                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-sort-column"
+                  aria-label="Sort by"
+                >
+                  ${sortOptions}
+                </select>
+
+                <button
+                  type="button"
+                  class="btn btn-light mobile-stack-sort-direction"
+                  aria-label="Toggle sort direction"
+                  title="Toggle sort direction"
+                >
+                  <i class="pe-7s-angle-down"></i>
+                </button>
+              </div>
+            ` : ""}
+
+        ${pagination ? `
+              <div class="mobile-stack-pagination">
+                <select
+                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-page-size"
+                  aria-label="Records per page"
+                >
+                  ${safeSizes.map(
+        (size) => `<option value="${size}">${size} per page</option>`
+      ).join("")}
+                </select>
+
+                <div class="mobile-stack-page-navigation">
+                  <span class="mobile-stack-page-info"></span>
+
+                  <button
+                    type="button"
+                    class="btn btn-light mobile-stack-prev"
+                    aria-label="Previous page"
+                  >
+                    <i class="pe-7s-angle-left"></i>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-light mobile-stack-next"
+                    aria-label="Next page"
+                  >
+                    <i class="pe-7s-angle-right"></i>
+                  </button>
+                </div>
+              </div>
+            ` : ""}
+      </div>
+    `;
+      $container.before(controlsHtml);
+      if (bottomControls) {
+        const bottomControlsHtml = controlsHtml.replace(`id="${controlsId}"`, `id="${controlsId}-bottom"`).replace(
+          "mobile-stack-controls d-lg-none",
+          "mobile-stack-controls mobile-stack-controls-bottom d-lg-none d-none"
+        );
+        $container.after(bottomControlsHtml);
+      }
+      const $controls = $(`#${controlsId}, #${controlsId}-bottom`);
+      let searchTimer = null;
+      let sortDirection = defaultSortDirection === "desc" ? "desc" : "asc";
+      const currentOrder = api.order()?.[0];
+      const initialSortColumn = defaultSortColumn ?? currentOrder?.[0] ?? sortColumns[0]?.column ?? 0;
+      if (searchable) {
+        $controls.find(".mobile-stack-search-input").val(api.search());
+      }
+      if (sortable && sortColumns.length) {
+        $controls.find(".mobile-stack-sort-column").val(String(initialSortColumn));
+        if (currentOrder) {
+          sortDirection = currentOrder[1] === "desc" ? "desc" : "asc";
+        }
+      }
+      if (pagination) {
+        const currentLength = api.page.len();
+        if (safeSizes.includes(currentLength)) {
+          $controls.find(".mobile-stack-page-size").val(String(currentLength));
+        } else if (safeSizes.length) {
+          $controls.find(".mobile-stack-page-size").val(String(safeSizes[0]));
+          api.page.len(safeSizes[0]);
+        }
+      }
+      if (typeof Select2Module !== "undefined") {
+        Select2Module.init($controls);
+      }
+      function updateSortDirectionButton() {
+        const $button = $controls.find(".mobile-stack-sort-direction");
+        $button.html(
+          sortDirection === "asc" ? '<i class="pe-7s-angle-up"></i>' : '<i class="pe-7s-angle-down"></i>'
+        );
+        $button.attr(
+          "aria-label",
+          sortDirection === "asc" ? "Sort ascending" : "Sort descending"
+        );
+      }
+      function updatePagination() {
+        if (!pagination) {
+          return;
+        }
+        const info = api.page.info();
+        const start = info.recordsDisplay ? info.start + 1 : 0;
+        const end = Math.min(info.start + info.length, info.recordsDisplay);
+        $controls.find(".mobile-stack-page-info").text(`${start}\u2013${end} of ${info.recordsDisplay}`);
+        $controls.find(".mobile-stack-prev").prop("disabled", info.page <= 0);
+        $controls.find(".mobile-stack-next").prop("disabled", info.page >= info.pages - 1 || info.pages === 0);
+      }
+      function renderCurrentPage() {
+        const rows = api.rows({ page: "current" }).data().toArray();
+        const pageInfo = api.page.info();
+        const settings = api.settings()[0];
+        const isServerSide = Boolean(settings?.oFeatures?.bServerSide);
+        const hasAjaxResponse = Array.isArray(api.ajax?.json?.()?.data);
+        const hasConfiguredAjax = Boolean(
+          settings?.oInit?.ajax || settings?.sAjaxSource
+        );
+        const isDomDataTable = !isServerSide && !hasConfiguredAjax;
+        if (hasAjaxResponse || isDomDataTable) {
+          initialDataLoaded = true;
+        }
+        if (!initialDataLoaded) {
+          renderMobileStackState(initialState, "initial");
+          return;
+        }
+        if (pageInfo.recordsDisplay === 0) {
+          renderMobileStackState(emptyState, "empty");
+          updatePagination();
+          return;
+        }
+        onRender(rows);
+        if (searchable) {
+          const currentSearch = api.search();
+          const $search = $controls.find(".mobile-stack-search-input");
+          if ($search.val() !== currentSearch) {
+            $search.val(currentSearch);
+          }
+        }
+        if (sortable && sortColumns.length) {
+          const order = api.order()?.[0];
+          if (order) {
+            sortDirection = order[1] === "desc" ? "desc" : "asc";
+            $controls.find(".mobile-stack-sort-column").val(String(order[0])).trigger("change.select2");
+            updateSortDirectionButton();
+          }
+        }
+        updatePagination();
+        if (bottomControls) {
+          $controls.filter(".mobile-stack-controls-bottom").toggleClass("d-none", pageInfo.recordsDisplay <= 5);
+        }
+      }
+      $controls.on(
+        "input.mobileStack",
+        ".mobile-stack-search-input",
+        function() {
+          const value = this.value;
+          clearTimeout(searchTimer);
+          searchTimer = setTimeout(() => {
+            if (!mobileStackControllers.has(controllerKey)) {
+              return;
+            }
+            if (api.search() !== value) {
+              api.search(value).draw();
+            }
+          }, 350);
+        }
+      );
+      $controls.on(
+        "change.mobileStack",
+        ".mobile-stack-sort-column",
+        function() {
+          const column = Number(this.value);
+          if (!Number.isInteger(column)) {
+            return;
+          }
+          api.order([[column, sortDirection]]).draw();
+        }
+      );
+      $controls.on(
+        "click.mobileStack",
+        ".mobile-stack-sort-direction",
+        function() {
+          sortDirection = sortDirection === "asc" ? "desc" : "asc";
+          updateSortDirectionButton();
+          const column = Number(
+            $controls.find(".mobile-stack-sort-column").val()
+          );
+          if (Number.isInteger(column)) {
+            api.order([[column, sortDirection]]).draw();
+          }
+        }
+      );
+      $controls.on("change.mobileStack", ".mobile-stack-page-size", function() {
+        const size = Number(this.value);
+        if (Number.isFinite(size) && size > 0) {
+          api.page.len(size).draw();
+        }
+      });
+      $controls.on("click.mobileStack", ".mobile-stack-prev", function() {
+        if (!$(this).prop("disabled")) {
+          api.page("previous").draw("page");
+        }
+      });
+      $controls.on("click.mobileStack", ".mobile-stack-next", function() {
+        if (!$(this).prop("disabled")) {
+          api.page("next").draw("page");
+        }
+      });
+      const drawHandler = () => {
+        renderCurrentPage();
+        hideMobileStackLoader(containerId);
+      };
+      const processingHandler = (_event, _settings, processing) => {
+        isProcessing = Boolean(processing);
+        if (isProcessing) {
+          showMobileStackLoader(containerId, "Updating results...");
+        } else {
+          hideMobileStackLoader(containerId);
+        }
+      };
+      api.on("draw.dt.mobileStack", drawHandler);
+      api.on("processing.dt.mobileStack", processingHandler);
+      const controller = {
+        api,
+        $controls,
+        drawHandler,
+        destroy() {
+          clearTimeout(searchTimer);
+          api.off("draw.dt.mobileStack", drawHandler);
+          api.off("processing.dt.mobileStack", processingHandler);
+          hideMobileStackLoader(containerId);
+          $controls.off(".mobileStack");
+          if (typeof Select2Module !== "undefined") {
+            Select2Module.destroy($controls);
+          }
+          $controls.remove();
+          mobileStackControllers.delete(controllerKey);
+        }
+      };
+      mobileStackControllers.set(controllerKey, controller);
+      updateSortDirectionButton();
+      renderCurrentPage();
+      return controller;
+    }
+    function destroyMobileStackControls(tableId) {
+      if (!tableId) {
+        return;
+      }
+      const normalizedId = DataTableModule.normalizeTableId(tableId);
+      const controller = mobileStackControllers.get(normalizedId);
+      if (controller) {
+        controller.destroy();
+      }
+    }
+    function showMobileStackLoader(containerId, message = "Updating results...") {
+      const $container = $(containerId);
+      $container.addClass("mobile-stack-content-loading");
+      AppUtils.showScreenLoader({
+        id: "mobile-stack",
+        message,
+        vertical: "bottom",
+        horizontal: "center",
+        overlay: false,
+        breakpoint: "mobile",
+        offset: 20
+      });
+    }
+    function hideMobileStackLoader(containerId) {
+      $(containerId).removeClass("mobile-stack-content-loading");
+      AppUtils.hideScreenLoader("mobile-stack");
+    }
+    function showMobileStackInitialState(containerId, options = {}) {
+      const $container = $(containerId);
+      if (!$container.length) {
+        return;
+      }
+      const {
+        icon = "pe-7s-hourglass",
+        title = "Loading records",
+        message = "Please wait while the records are being retrieved.",
+        footer = ""
+      } = options;
+      const escapeHtml = (value) => $("<div>").text(String(value ?? "")).html();
+      $container.html(`
+    <div class="dt-empty-state dt-initial-state">
+      ${icon ? `
+            <div class="dt-empty-icon">
+              <i class="${escapeHtml(icon)}"></i>
+            </div>
+          ` : ""}
+
+      ${title ? `<div class="dt-empty-title">${escapeHtml(title)}</div>` : ""}
+
+      ${message ? `<div class="dt-empty-message">${escapeHtml(message)}</div>` : ""}
+
+      ${footer ? `
+            <div class="dt-empty-footer">
+              <i class="pe-7s-info"></i>
+              <span>${escapeHtml(footer)}</span>
+            </div>
+          ` : ""}
+    </div>
+  `);
+    }
+    function showRegularTableLoader(tableId, message = "Loading table...", scrollToTop = false) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return;
+      }
+      const $container = $table.closest(".table-responsive").length ? $table.closest(".table-responsive") : $table.parent();
+      if (!$container.length) {
+        return;
+      }
+      if (scrollToTop) {
+        $container.scrollTop(0);
+      }
+      const $wrapper = $table.closest(".dt-container, .dataTables_wrapper");
+      $wrapper.addClass("dt-batch-filter-loading");
+      const $existingOverlay = $container.children(".dt-loading-overlay");
+      if ($existingOverlay.length) {
+        $existingOverlay.find(".dt-loading-text").text(message);
+        return;
+      }
+      if ($container.css("position") === "static") {
+        $container.data("regular-table-original-position", "static");
+        $container.css("position", "relative");
+      }
+      $container.addClass("dt-table-scroll-locked");
+      $container.append(`
+    <div class="dt-loading-overlay">
+      <div class="dt-loading-content">
+        <div class="bar-loader">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+
+        <div class="dt-loading-text">
+          ${AppUtils.escapeHtml(message)}
+        </div>
+      </div>
+    </div>
+  `);
+    }
+    function hideRegularTableLoader(tableId) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return;
+      }
+      const $container = $table.closest(".table-responsive").length ? $table.closest(".table-responsive") : $table.parent();
+      $container.removeClass("dt-table-scroll-locked").children(".dt-loading-overlay").remove();
+      const $wrapper = $(tableId).closest(".dt-container, .dataTables_wrapper");
+      $wrapper.removeClass("dt-batch-filter-loading");
+      if ($container.data("regular-table-original-position") === "static") {
+        $container.css("position", "");
+        $container.removeData("regular-table-original-position");
+      }
+    }
+    function showRegularTableError(tableId, options = {}) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return;
+      }
+      const settings = typeof options === "string" ? { message: options } : options || {};
+      const {
+        icon = "pe-7s-attention",
+        title = "Unable to load data",
+        message = "Something went wrong while retrieving the records. Please try again.",
+        footer = "If the problem persists, please contact support."
+      } = settings;
+      const colCount = getRegularTableColumnCount(tableId);
+      $table.find("tbody").html(`
+    <tr class="dt-message-row dt-error-state-row">
+      <td colspan="${colCount}">
+        <div class="dt-empty-state dt-error-state">
+          ${icon ? `<div class="dt-empty-icon">
+                  <i class="${AppUtils.escapeHtml(icon)}"></i>
+                </div>` : ""}
+
+          ${title ? `<div class="dt-empty-title">
+                  ${AppUtils.escapeHtml(title)}
+                </div>` : ""}
+
+          ${message ? `<div class="dt-empty-message">
+                  ${AppUtils.escapeHtml(message)}
+                </div>` : ""}
+
+          ${footer ? `<div class="dt-empty-footer">
+                  <i class="pe-7s-info"></i>
+                  <span>${AppUtils.escapeHtml(footer)}</span>
+                </div>` : ""}
+        </div>
+      </td>
+    </tr>
+  `);
+      $table.removeClass("dt-empty-state-table dt-initial-state-table").addClass("dt-error-state-table");
+    }
+    function showRegularTableEmpty(tableId, options = {}) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return;
+      }
+      const settings = typeof options === "string" ? { title: options } : options || {};
+      const {
+        icon = "pe-7s-server",
+        title = "No records found",
+        message = "There are currently no records available to display. Records will appear here once data becomes available.",
+        footer = "Your table is ready for new records."
+      } = settings;
+      const colCount = getRegularTableColumnCount(tableId);
+      $table.find("tbody").html(`
+    <tr class="dt-message-row">
+      <td colspan="${colCount}">
+        <div class="dt-empty-state">
+          ${icon ? `<div class="dt-empty-icon">
+                  <i class="${AppUtils.escapeHtml(icon)}"></i>
+                </div>` : ""}
+
+          ${title ? `<div class="dt-empty-title">
+                  ${AppUtils.escapeHtml(title)}
+                </div>` : ""}
+
+          ${message ? `<div class="dt-empty-message">
+                  ${AppUtils.escapeHtml(message)}
+                </div>` : ""}
+
+          ${footer ? `<div class="dt-empty-footer">
+                  <i class="pe-7s-info"></i>
+                  <span>${AppUtils.escapeHtml(footer)}</span>
+                </div>` : ""}
+        </div>
+      </td>
+    </tr>
+  `);
+      $table.removeClass("dt-error-state-table dt-initial-state-table").addClass("dt-empty-state-table");
+    }
+    function clearRegularTableState(tableId) {
+      const $table = $(tableId);
+      if (!$table.length) {
+        return;
+      }
+      $table.find("tbody .dt-message-row").remove();
+      $table.removeClass(
+        "dt-empty-state-table dt-error-state-table dt-initial-state-table"
+      );
+    }
+    return {
+      getTableColumnCount,
+      highlightLatestRow,
+      initMobileStackControls,
+      destroyMobileStackControls,
+      showMobileStackLoader,
+      hideMobileStackLoader,
+      showMobileStackInitialState,
+      showRegularTableLoader,
+      hideRegularTableLoader,
+      showRegularTableError,
+      showRegularTableEmpty,
+      clearRegularTableState
+    };
+  })();
+
   // src/pages/manage-users-page.js
   var manageUsersPage = (() => {
     const ROOT_ID = "manage-users-page";
@@ -4177,6 +4847,7 @@
     let users = [];
     let options = { roles: [], capabilities: [] };
     let savingEmails = /* @__PURE__ */ new Set();
+    const deletingEmails = /* @__PURE__ */ new Set();
     const $2 = window.jQuery;
     function escapeHtml(value) {
       return AppUtils.escapeHtml(String(value ?? ""));
@@ -4225,27 +4896,603 @@
       <td class="action-btn-group" role="cell">
         <button
           type="button"
-          class="p-0 btn border-0"
+          class="p-0 btn border-0 me-2"
           data-manage-action="edit"
           data-email="${escapeHtml(user.email)}"
           title="Edit user"
+          aria-label="Edit user"
         >
           <i class="pe-7s-edit"></i>
+        </button>
+
+        <button
+          type="button"
+          class="p-0 btn border-0 text-danger"
+          data-manage-action="delete"
+          data-email="${escapeHtml(user.email)}"
+          title="Remove account access"
+          aria-label="Remove account access"
+        >
+          <i class="pe-7s-trash"></i>
         </button>
       </td>
     </tr>
   `;
     }
+    function renderUsersMobile(rows = []) {
+      const container = document.getElementById("manage-users-table-mobile");
+      if (!container) {
+        return;
+      }
+      container.replaceChildren();
+      if (!rows.length) {
+        const empty = document.createElement("div");
+        empty.className = "admin-client-empty";
+        const icon = document.createElement("i");
+        icon.className = "pe-7s-users";
+        const title = document.createElement("strong");
+        title.textContent = "No users found";
+        const description = document.createElement("span");
+        description.textContent = "There are no authorized user accounts to display.";
+        empty.append(icon, title, description);
+        container.appendChild(empty);
+        return;
+      }
+      rows.forEach((row) => {
+        const getCell = (index) => {
+          const value = row?.cells ? row.cells[index] : row?.[index];
+          if (value === null || value === void 0) {
+            return null;
+          }
+          if (value instanceof HTMLElement) {
+            return value;
+          }
+          const element = document.createElement("div");
+          element.innerHTML = String(value);
+          return element;
+        };
+        const getText = (index) => getCell(index)?.textContent?.trim() || "";
+        const card = document.createElement("div");
+        card.className = "table-details-mobile-stack-card";
+        const heading = document.createElement("div");
+        heading.className = "table-details-mobile-stack-heading";
+        const identity = document.createElement("div");
+        identity.className = "table-details-mobile-stack-identity";
+        const email = document.createElement("strong");
+        email.className = "text-break";
+        email.textContent = getText(1) || "Unknown user";
+        const onlineCell = getCell(0);
+        const onlineBadge = onlineCell?.querySelector(".badge");
+        const identityMeta = document.createElement("div");
+        identityMeta.className = "d-flex align-items-center gap-2 mt-1";
+        if (onlineBadge) {
+          identityMeta.appendChild(onlineBadge.cloneNode(true));
+        }
+        identity.append(email, identityMeta);
+        const actions = document.createElement("div");
+        actions.className = "d-flex align-items-center gap-2 flex-shrink-0";
+        const actionCell = getCell(6);
+        actionCell?.querySelectorAll("button").forEach((button) => {
+          actions.appendChild(button.cloneNode(true));
+        });
+        heading.append(identity, actions);
+        const details = document.createElement("div");
+        details.className = "table-details-mobile-stack-details";
+        const addDetail = (label, value) => {
+          const item = document.createElement("div");
+          item.className = "d-flex align-items-start justify-content-between gap-3 py-1";
+          const title = document.createElement("span");
+          title.className = "text-muted font-size-xs";
+          title.textContent = label;
+          const content = document.createElement("span");
+          content.className = "font-size-xs text-end text-break";
+          content.textContent = value || "\u2014";
+          item.append(title, content);
+          details.appendChild(item);
+        };
+        const enabledCell = getCell(2);
+        const enabledBadge2 = enabledCell?.querySelector(".badge");
+        const enabledRow = document.createElement("div");
+        enabledRow.className = "d-flex align-items-center justify-content-between gap-3 py-1";
+        const enabledLabel = document.createElement("span");
+        enabledLabel.className = "text-muted font-size-xs";
+        enabledLabel.textContent = "Account";
+        const enabledValue = document.createElement("span");
+        if (enabledBadge2) {
+          enabledValue.appendChild(enabledBadge2.cloneNode(true));
+        } else {
+          enabledValue.textContent = getText(2) || "\u2014";
+        }
+        enabledRow.append(enabledLabel, enabledValue);
+        details.appendChild(enabledRow);
+        addDetail("Role", getText(3));
+        const capabilityCell = getCell(4);
+        const capabilityBadge = capabilityCell?.querySelector(".badge");
+        const capabilityRow = document.createElement("div");
+        capabilityRow.className = "d-flex align-items-center justify-content-between gap-3 py-1";
+        const capabilityLabel = document.createElement("span");
+        capabilityLabel.className = "text-muted font-size-xs";
+        capabilityLabel.textContent = "Capabilities";
+        const capabilityValue = document.createElement("span");
+        capabilityValue.className = "text-end";
+        if (capabilityBadge) {
+          capabilityValue.appendChild(capabilityBadge.cloneNode(true));
+        } else {
+          capabilityValue.textContent = "\u2014";
+        }
+        capabilityRow.append(capabilityLabel, capabilityValue);
+        details.appendChild(capabilityRow);
+        addDetail("Notes", getText(5));
+        card.append(heading, details);
+        container.appendChild(card);
+      });
+    }
+    function renderDeleteModalStep($modal, stage, email, message = "") {
+      const $body = $modal.find("#manage-user-delete-content");
+      const $footer = $modal.find("#manage-user-delete-footer");
+      const feedback = message ? `<div class="alert alert-info py-2 small mb-3">${escapeHtml(message)}</div>` : "";
+      if (stage === "request") {
+        $body.html(`
+        ${feedback}
+
+        <div class="d-flex align-items-center justify-content-center gap-3 mb-3">
+          <div class="rounded-circle bg-danger-subtle text-danger p-3">
+            <i class="fa fa-user-xmark fs-5"></i>
+          </div>
+
+          <div>
+            <div class="fw-semibold">Remove account access?</div>
+            <div class="text-muted small text-break">${escapeHtml(email)}</div>
+          </div>
+        </div>
+
+        <p class="small text-muted mb-3">
+          This action permanently removes the account from Authorized Users.
+          If the account belongs to a manager, the manager record will be
+          disabled while its spreadsheet, folders, clients, and historical
+          records are preserved.
+        </p>
+
+        <div class="alert alert-warning small mb-0">
+          <i class="fa fa-shield-halved me-1"></i>
+          Email verification is required before this action can proceed.
+        </div>
+
+        <p class="text-muted small mt-3 mb-0">
+          The verification code will be sent to the configured GCB security
+          mailbox.
+        </p>
+      `);
+        $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-danger"
+          data-delete-action="request"
+        >
+          <i class="fa fa-envelope me-1"></i>
+          Send verification code
+        </button>
+      `);
+        return;
+      }
+      if (stage === "verify") {
+        $body.html(`
+        ${feedback}
+
+        <div class="mb-3">
+          <div class="fw-semibold mb-1">Verify your request</div>
+          <div class="text-muted small">
+            Enter the 8-digit verification code sent to the GCB security mailbox.
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="manage-user-delete-otp">
+            Verification code
+          </label>
+
+          <input
+            type="text"
+            id="manage-user-delete-otp"
+            class="form-control text-center fw-semibold"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="8"
+            placeholder="Enter 8-digit code"
+          >
+        </div>
+
+        <div class="small text-muted">
+          The code expires after 5 minutes. You have a limited number of
+          verification attempts.
+        </div>
+      `);
+        $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-gc"
+          data-delete-action="verify"
+        >
+          <i class="fa fa-check me-1"></i>
+          Verify code
+        </button>
+      `);
+        return;
+      }
+      if (stage === "confirm") {
+        $body.html(`
+        ${feedback}
+
+        <div class="alert alert-danger small">
+          <i class="fa fa-triangle-exclamation me-1"></i>
+          Verification successful. This is the final step. The account
+          authorization will be permanently removed.
+        </div>
+
+        <div class="mb-3">
+          <div class="small text-muted mb-1">Account to be removed</div>
+          <div class="fw-semibold text-break">${escapeHtml(email)}</div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="manage-user-delete-confirm-email">
+            Type the account email to confirm
+          </label>
+
+          <input
+            type="email"
+            id="manage-user-delete-confirm-email"
+            class="form-control"
+            autocomplete="off"
+            placeholder="${escapeHtml(email)}"
+          >
+
+          <div class="form-text">
+            Enter the exact email address shown above.
+          </div>
+        </div>
+      `);
+        $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-danger"
+          data-delete-action="confirm"
+        >
+          <i class="fa fa-trash me-1"></i>
+          Permanently remove access
+        </button>
+      `);
+      }
+    }
+    function openDeleteModal(email) {
+      const user = users.find(
+        (item) => String(item.email).toLowerCase() === String(email).toLowerCase()
+      );
+      if (!user || deletingEmails.has(user.email)) {
+        return;
+      }
+      let deletionToken = "";
+      let currentStage = "request";
+      let isSubmitting = false;
+      AppUtils.openModal(MODAL_ID, {
+        size: "md",
+        placement: "center",
+        scrollable: true,
+        header: `
+        <strong>Remove Account Access</strong>
+        <div class="small text-muted ms-2">
+          <i class="fa fa-user-shield"></i>
+          Security verification required
+        </div>
+      `,
+        body: `
+        <div id="manage-user-delete-content"></div>
+      `,
+        footer: `
+        <div
+          id="manage-user-delete-footer"
+          class="d-flex justify-content-end gap-2"
+        ></div>
+      `,
+        onOpen($modal) {
+          $modal.off(MODAL_NS);
+          renderDeleteModalStep($modal, "request", user.email);
+          function setActionLoading($button, newTxt) {
+            return AppUtils.setButtonLoading($button[0], newTxt);
+          }
+          function showFailure(message) {
+            renderDeleteModalStep($modal, currentStage, user.email, message);
+          }
+          async function dispatchRequest($button) {
+            if (isSubmitting) {
+              return;
+            }
+            isSubmitting = true;
+            const loading = setActionLoading(
+              $button,
+              "Sending verification code"
+            );
+            try {
+              const [sessionId, signature] = await getAuth();
+              AppUtils.gScriptRun({
+                gscriptFunc: "requestAdminAccountDeletionOTP",
+                args: [sessionId, signature, user.email],
+                onSuccess: (result) => {
+                  isSubmitting = false;
+                  loading.restore();
+                  if (!result?.success) {
+                    showFailure(
+                      result?.message || "Unable to send the verification code."
+                    );
+                    return;
+                  }
+                  currentStage = "verify";
+                  renderDeleteModalStep(
+                    $modal,
+                    "verify",
+                    user.email,
+                    result.message || "A verification code has been sent to the security mailbox."
+                  );
+                  $modal.find("#manage-user-delete-otp").trigger("focus");
+                },
+                onError: (error) => {
+                  isSubmitting = false;
+                  loading.restore();
+                  if (handleInvalidSessionError(error)) {
+                    return;
+                  }
+                  showFailure(
+                    error?.message || "Unable to request the verification code."
+                  );
+                }
+              });
+            } catch (error) {
+              isSubmitting = false;
+              loading.restore();
+              if (handleInvalidSessionError(error)) {
+                return;
+              }
+              showFailure(
+                error?.message || "Unable to retrieve authentication details."
+              );
+            }
+          }
+          async function dispatchVerification($button) {
+            if (isSubmitting) {
+              return;
+            }
+            const otp = String(
+              $modal.find("#manage-user-delete-otp").val() || ""
+            ).trim();
+            if (!/^\d{8}$/.test(otp)) {
+              showFailure("Enter the valid 8-digit verification code.");
+              $modal.find("#manage-user-delete-otp").trigger("focus");
+              return;
+            }
+            isSubmitting = true;
+            const loading = setActionLoading(
+              $button,
+              "Verifying authenticity"
+            );
+            try {
+              const [sessionId, signature] = await getAuth();
+              AppUtils.gScriptRun({
+                gscriptFunc: "verifyAdminAccountDeletionOTP",
+                args: [sessionId, signature, user.email, otp],
+                onSuccess: (result) => {
+                  isSubmitting = false;
+                  loading.restore();
+                  if (!result?.success || !result.deletionToken) {
+                    showFailure(
+                      result?.message || "Verification was unsuccessful."
+                    );
+                    return;
+                  }
+                  deletionToken = result.deletionToken;
+                  currentStage = "confirm";
+                  renderDeleteModalStep(
+                    $modal,
+                    "confirm",
+                    user.email,
+                    "Verification successful. Confirm the account email to continue."
+                  );
+                  $modal.find("#manage-user-delete-confirm-email").trigger("focus");
+                },
+                onError: (error) => {
+                  isSubmitting = false;
+                  loading.restore();
+                  if (handleInvalidSessionError(error)) {
+                    return;
+                  }
+                  showFailure(error?.message || "Unable to verify the code.");
+                }
+              });
+            } catch (error) {
+              isSubmitting = false;
+              loading.restore();
+              if (handleInvalidSessionError(error)) {
+                return;
+              }
+              showFailure(
+                error?.message || "Unable to retrieve authentication details."
+              );
+            }
+          }
+          async function dispatchDeletion($button) {
+            if (isSubmitting || !deletionToken) {
+              return;
+            }
+            const confirmationEmail = String(
+              $modal.find("#manage-user-delete-confirm-email").val() || ""
+            ).trim().toLowerCase();
+            if (confirmationEmail !== user.email.trim().toLowerCase()) {
+              showFailure(
+                "The confirmation email does not match the target account."
+              );
+              $modal.find("#manage-user-delete-confirm-email").trigger("focus");
+              return;
+            }
+            if (deletingEmails.has(user.email)) {
+              return;
+            }
+            isSubmitting = true;
+            deletingEmails.add(user.email);
+            const loading = setActionLoading(
+              $button,
+              "Removing the account"
+            );
+            try {
+              const [sessionId, signature] = await getAuth();
+              AppUtils.gScriptRun({
+                gscriptFunc: "deleteAdminAuthorizedUser",
+                args: [
+                  sessionId,
+                  signature,
+                  user.email,
+                  deletionToken,
+                  confirmationEmail
+                ],
+                onSuccess: (result) => {
+                  isSubmitting = false;
+                  deletingEmails.delete(user.email);
+                  loading.restore();
+                  if (!result?.success) {
+                    deletionToken = "";
+                    showFailure(
+                      result?.message || "The account could not be removed."
+                    );
+                    currentStage = "request";
+                    deletionToken = "";
+                    renderDeleteModalStep(
+                      $modal,
+                      "request",
+                      user.email,
+                      result?.message || "Deletion was unsuccessful. Request a new verification code to try again."
+                    );
+                    return;
+                  }
+                  deletionToken = "";
+                  AppUtils.closeModal(MODAL_ID);
+                  AppUtils.cacheClear(CACHE_KEY);
+                  showMessage(
+                    [
+                      result.message || "Account access removed.",
+                      result.sessionRevocationWarning ? `Session revocation warning: ${result.sessionRevocationWarning}` : "",
+                      result.auditWarning ? `Audit warning: ${result.auditWarning}` : ""
+                    ].filter(Boolean).join(" "),
+                    result.sessionRevocationWarning || result.auditWarning ? "warning" : "success"
+                  );
+                  refreshUsers(true);
+                },
+                onError: (error) => {
+                  isSubmitting = false;
+                  deletingEmails.delete(user.email);
+                  loading.restore();
+                  if (handleInvalidSessionError(error)) {
+                    return;
+                  }
+                  deletionToken = "";
+                  currentStage = "request";
+                  renderDeleteModalStep(
+                    $modal,
+                    "request",
+                    user.email,
+                    error?.message || "Unable to complete account deletion. Request a new verification code to try again."
+                  );
+                }
+              });
+            } catch (error) {
+              isSubmitting = false;
+              deletingEmails.delete(user.email);
+              loading.restore();
+              if (handleInvalidSessionError(error)) {
+                return;
+              }
+              deletionToken = "";
+              currentStage = "request";
+              renderDeleteModalStep(
+                $modal,
+                "request",
+                user.email,
+                error?.message || "Unable to retrieve authentication details."
+              );
+            }
+          }
+          $modal.on(`click${MODAL_NS}`, '[data-delete-action="cancel"]', () => {
+            if (isSubmitting) {
+              return;
+            }
+            deletionToken = "";
+            AppUtils.closeModal(MODAL_ID);
+          });
+          $modal.on(
+            `click${MODAL_NS}`,
+            '[data-delete-action="request"]',
+            function() {
+              dispatchRequest($2(this));
+            }
+          );
+          $modal.on(
+            `click${MODAL_NS}`,
+            '[data-delete-action="verify"]',
+            function() {
+              dispatchVerification($2(this));
+            }
+          );
+          $modal.on(
+            `click${MODAL_NS}`,
+            '[data-delete-action="confirm"]',
+            function() {
+              dispatchDeletion($2(this));
+            }
+          );
+        },
+        onClose($modal) {
+          $modal.off(MODAL_NS);
+          deletionToken = "";
+        }
+      });
+    }
     function renderUsers() {
       const tbody = document.getElementById(TABLE_BODY_ID);
+      const mobileContainer = document.getElementById("manage-users-table-mobile");
       if (!tbody) {
         return;
       }
-      DataTableModule.hideLoader(TABLE_ID);
+      TableModule.destroyMobileStackControls(TABLE_ID);
       DataTableModule.destroy(TABLE_ID);
-      tbody.innerHTML = "";
+      DataTableModule.hideLoader(TABLE_ID);
+      tbody.replaceChildren();
+      mobileContainer?.replaceChildren();
       if (!users.length) {
         DataTableModule.showEmpty(TABLE_ID, "No users found.");
+        if (mobileContainer) {
+          renderUsersMobile([]);
+        }
         return;
       }
       users.forEach((user) => {
@@ -4256,15 +5503,48 @@
         tableId: TABLE_ID,
         debug: false,
         options: {
-          paging: false,
-          scrollY: "420px",
-          layout: {
-            topStart: null,
-            topEnd: null,
-            bottomStart: ["info"],
-            bottomEnd: ["search"]
+          paging: true,
+          pageLength: 10,
+          lengthMenu: [10, 25, 50],
+          searching: true,
+          searchDelay: 350,
+          ordering: true,
+          orderMulti: false,
+          order: [[1, "asc"]],
+          processing: false,
+          responsive: false,
+          deferRender: true,
+          columnDefs: [
+            {
+              targets: 6,
+              orderable: false,
+              searchable: false
+            }
+          ],
+          emptyState: {
+            icon: "pe-7s-users",
+            title: "No users found",
+            message: "No accounts match your search."
           }
         }
+      });
+      TableModule.initMobileStackControls({
+        tableId: TABLE_ID,
+        containerId: "#manage-users-table-mobile",
+        searchable: true,
+        sortable: true,
+        pagination: true,
+        bottomControls: true,
+        pageSizes: [10, 25, 50],
+        sortColumns: [
+          { column: 1, label: "Email" },
+          { column: 0, label: "Online Status" },
+          { column: 2, label: "Account Status" },
+          { column: 3, label: "Role" }
+        ],
+        defaultSortColumn: 1,
+        defaultSortDirection: "asc",
+        onRender: (rows) => renderUsersMobile(rows)
       });
     }
     function renderCapabilitiesCell(capabilities) {
@@ -5144,8 +6424,14 @@
       if (!button) {
         return;
       }
-      if (button.dataset.manageAction === "edit") {
-        openEditModal(button.dataset.email);
+      const action = button.dataset.manageAction;
+      const email = button.dataset.email;
+      if (action === "edit") {
+        openEditModal(email);
+        return;
+      }
+      if (action === "delete") {
+        openDeleteModal(email);
       }
     }
     function init() {
@@ -5170,6 +6456,7 @@
       isRefreshing = false;
       users = [];
       savingEmails.clear();
+      deletingEmails.clear();
     }
     return {
       init,
@@ -5401,7 +6688,7 @@
         "manage users": [0, 5]
       };
       const priorityColumns = priorityMap[cleanTitle] || [];
-      tableOptions.columnDefs = [];
+      tableOptions.columnDefs = tableOptions.columnDefs || [];
       if (priorityColumns.length) {
         tableOptions.columnDefs.push(
           ...withResponsivePriorities(totalColumns, priorityColumns)
@@ -6356,629 +7643,6 @@
       createCacheIdentity,
       createServerSideAjax,
       normalizeRequest
-    };
-  })();
-
-  // src/tables/tables.js
-  var TableModule = /* @__PURE__ */ (() => {
-    const mobileStackControllers = /* @__PURE__ */ new Map();
-    function getTableColumnCount($table) {
-      const count = $table.find("thead tr:first th").length;
-      return count || 1;
-    }
-    function highlightLatestRow(elId, badgeColumn = 0) {
-      const $tbody = $(`#${elId}`).find("tbody");
-      if (!$tbody.length) {
-        return;
-      }
-      const $row = $tbody.find("tr:first");
-      if (!$row.length) {
-        return;
-      }
-      setTimeout(() => {
-        $row.find(".badge-new-report").remove();
-        $row.find("td").eq(badgeColumn).append(`
-            <span
-              class="badge badge-pill badge-success badge-new-report ms-2"
-            >
-              NEW
-            </span>
-          `);
-        $row.hide().fadeIn(500).addClass("table-row-highlighted");
-      }, 1e4);
-      setTimeout(() => {
-        $row.removeClass("table-row-highlighted");
-      }, 2e4);
-    }
-    function getRegularTableColumnCount(tableId) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return 1;
-      }
-      const $headerRow = $table.find("thead tr").last();
-      if ($headerRow.length) {
-        return $headerRow.children("th, td").toArray().reduce((total, cell) => {
-          return total + (parseInt($(cell).attr("colspan"), 10) || 1);
-        }, 0);
-      }
-      const $firstRow = $table.find("tbody tr").first();
-      if ($firstRow.length) {
-        return $firstRow.children("th, td").length || 1;
-      }
-      return 1;
-    }
-    function initMobileStackControls(options = {}) {
-      const {
-        tableId,
-        containerId,
-        searchable = true,
-        sortable = true,
-        pagination = true,
-        bottomControls = true,
-        pageSizes = [10, 20, 50],
-        sortColumns = [],
-        defaultSortColumn = null,
-        defaultSortDirection = "asc",
-        onRender,
-        initialState = {
-          icon: "pe-7s-hourglass",
-          title: "Loading records",
-          message: "Please wait while the records are being retrieved.",
-          footer: ""
-        },
-        emptyState = {
-          icon: "pe-7s-server",
-          title: "No records found",
-          message: "There are currently no records available to display.",
-          footer: "Records will appear here once data becomes available."
-        }
-      } = options;
-      if (!tableId || !containerId || typeof onRender !== "function") {
-        console.warn("[MobileStack] Missing required configuration.");
-        return null;
-      }
-      const normalizedTableId = DataTableModule.normalizeTableId(tableId);
-      const controllerKey = normalizedTableId;
-      let isProcessing = false;
-      let initialDataLoaded = false;
-      destroyMobileStackControls(normalizedTableId);
-      const api = DataTableModule.getInstance(normalizedTableId);
-      const $table = $(normalizedTableId);
-      const $container = $(containerId);
-      if (!api || !$table.length || !$container.length) {
-        console.warn("[MobileStack] Initialization requirements:", {
-          tableId: normalizedTableId,
-          containerId,
-          hasApi: !!api,
-          hasTable: !!$table.length,
-          hasMobileContainer: !!$container.length,
-          storedInstances: DataTableModule.getInstance(normalizedTableId)
-        });
-        return null;
-      }
-      const escapeHtml = (value) => $("<div>").text(String(value ?? "")).html();
-      function renderMobileStackState(state = {}, type = "empty") {
-        const {
-          icon = "pe-7s-server",
-          title = "No records found",
-          message = "",
-          footer = ""
-        } = state || {};
-        const safeIcon = escapeHtml(icon);
-        const safeTitle = escapeHtml(title);
-        const safeMessage = escapeHtml(message);
-        const safeFooter = escapeHtml(footer);
-        $container.html(`
-    <div class="dt-empty-state ${type === "initial" ? "dt-initial-state" : "dt-mobile-empty-state"}">
-      ${safeIcon ? `
-            <div class="dt-empty-icon">
-              <i class="${safeIcon}"></i>
-            </div>
-          ` : ""}
-
-      ${safeTitle ? `<div class="dt-empty-title">${safeTitle}</div>` : ""}
-
-      ${safeMessage ? `<div class="dt-empty-message">${safeMessage}</div>` : ""}
-
-      ${safeFooter ? `
-            <div class="dt-empty-footer">
-              <i class="pe-7s-info"></i>
-              <span>${safeFooter}</span>
-            </div>
-          ` : ""}
-    </div>
-  `);
-      }
-      const currentPageLength = api.page.len();
-      const safeSizes = [
-        ...new Set(
-          [currentPageLength, ...pageSizes.map(Number)].filter(
-            (size) => Number.isFinite(size) && size > 0
-          )
-        )
-      ];
-      const controlsId = `${normalizedTableId.replace(/^#/, "")}-mobile-controls`;
-      const sortOptions = sortColumns.map((item) => {
-        if (!Number.isInteger(Number(item.column))) {
-          return "";
-        }
-        return `
-          <option value="${Number(item.column)}">
-            ${escapeHtml(item.label || `Column ${Number(item.column) + 1}`)}
-          </option>
-        `;
-      }).join("");
-      const controlsHtml = `
-      <div
-        id="${controlsId}"
-        class="mobile-stack-controls d-lg-none"
-      >
-        ${searchable ? `
-              <div class="mobile-stack-search">
-                <i class="pe-7s-search"></i>
-                <input
-                  type="search"
-                  class="form-control mobile-stack-search-input"
-                  placeholder="Search ..."
-                  aria-label="Search"
-                >
-              </div>
-            ` : ""}
-
-        ${sortable && sortColumns.length ? `
-              <div class="mobile-stack-sort">
-                <select
-                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-sort-column"
-                  aria-label="Sort by"
-                >
-                  ${sortOptions}
-                </select>
-
-                <button
-                  type="button"
-                  class="btn btn-light mobile-stack-sort-direction"
-                  aria-label="Toggle sort direction"
-                  title="Toggle sort direction"
-                >
-                  <i class="pe-7s-angle-down"></i>
-                </button>
-              </div>
-            ` : ""}
-
-        ${pagination ? `
-              <div class="mobile-stack-pagination">
-                <select
-                  class="custom-select js-select2 select2-sm select2-w-100 mobile-stack-page-size"
-                  aria-label="Records per page"
-                >
-                  ${safeSizes.map(
-        (size) => `<option value="${size}">${size} per page</option>`
-      ).join("")}
-                </select>
-
-                <div class="mobile-stack-page-navigation">
-                  <span class="mobile-stack-page-info"></span>
-
-                  <button
-                    type="button"
-                    class="btn btn-light mobile-stack-prev"
-                    aria-label="Previous page"
-                  >
-                    <i class="pe-7s-angle-left"></i>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="btn btn-light mobile-stack-next"
-                    aria-label="Next page"
-                  >
-                    <i class="pe-7s-angle-right"></i>
-                  </button>
-                </div>
-              </div>
-            ` : ""}
-      </div>
-    `;
-      $container.before(controlsHtml);
-      if (bottomControls) {
-        const bottomControlsHtml = controlsHtml.replace(`id="${controlsId}"`, `id="${controlsId}-bottom"`).replace(
-          "mobile-stack-controls d-lg-none",
-          "mobile-stack-controls mobile-stack-controls-bottom d-lg-none d-none"
-        );
-        $container.after(bottomControlsHtml);
-      }
-      const $controls = $(`#${controlsId}, #${controlsId}-bottom`);
-      let searchTimer = null;
-      let sortDirection = defaultSortDirection === "desc" ? "desc" : "asc";
-      const currentOrder = api.order()?.[0];
-      const initialSortColumn = defaultSortColumn ?? currentOrder?.[0] ?? sortColumns[0]?.column ?? 0;
-      if (searchable) {
-        $controls.find(".mobile-stack-search-input").val(api.search());
-      }
-      if (sortable && sortColumns.length) {
-        $controls.find(".mobile-stack-sort-column").val(String(initialSortColumn));
-        if (currentOrder) {
-          sortDirection = currentOrder[1] === "desc" ? "desc" : "asc";
-        }
-      }
-      if (pagination) {
-        const currentLength = api.page.len();
-        if (safeSizes.includes(currentLength)) {
-          $controls.find(".mobile-stack-page-size").val(String(currentLength));
-        } else if (safeSizes.length) {
-          $controls.find(".mobile-stack-page-size").val(String(safeSizes[0]));
-          api.page.len(safeSizes[0]);
-        }
-      }
-      if (typeof Select2Module !== "undefined") {
-        Select2Module.init($controls);
-      }
-      function updateSortDirectionButton() {
-        const $button = $controls.find(".mobile-stack-sort-direction");
-        $button.html(
-          sortDirection === "asc" ? '<i class="pe-7s-angle-up"></i>' : '<i class="pe-7s-angle-down"></i>'
-        );
-        $button.attr(
-          "aria-label",
-          sortDirection === "asc" ? "Sort ascending" : "Sort descending"
-        );
-      }
-      function updatePagination() {
-        if (!pagination) {
-          return;
-        }
-        const info = api.page.info();
-        const start = info.recordsDisplay ? info.start + 1 : 0;
-        const end = Math.min(info.start + info.length, info.recordsDisplay);
-        $controls.find(".mobile-stack-page-info").text(`${start}\u2013${end} of ${info.recordsDisplay}`);
-        $controls.find(".mobile-stack-prev").prop("disabled", info.page <= 0);
-        $controls.find(".mobile-stack-next").prop("disabled", info.page >= info.pages - 1 || info.pages === 0);
-      }
-      function renderCurrentPage() {
-        const rows = api.rows({ page: "current" }).data().toArray();
-        const pageInfo = api.page.info();
-        const response = api.ajax?.json?.();
-        if (response && Array.isArray(response.data)) {
-          initialDataLoaded = true;
-        }
-        if (!initialDataLoaded) {
-          renderMobileStackState(initialState, "initial");
-          return;
-        }
-        if (pageInfo.recordsDisplay === 0) {
-          renderMobileStackState(emptyState, "empty");
-          updatePagination();
-          return;
-        }
-        onRender(rows);
-        if (searchable) {
-          const currentSearch = api.search();
-          const $search = $controls.find(".mobile-stack-search-input");
-          if ($search.val() !== currentSearch) {
-            $search.val(currentSearch);
-          }
-        }
-        if (sortable && sortColumns.length) {
-          const order = api.order()?.[0];
-          if (order) {
-            sortDirection = order[1] === "desc" ? "desc" : "asc";
-            $controls.find(".mobile-stack-sort-column").val(String(order[0])).trigger("change.select2");
-            updateSortDirectionButton();
-          }
-        }
-        updatePagination();
-        if (bottomControls) {
-          $controls.filter(".mobile-stack-controls-bottom").toggleClass("d-none", api.page.info().recordsDisplay <= 5);
-        }
-      }
-      $controls.on(
-        "input.mobileStack",
-        ".mobile-stack-search-input",
-        function() {
-          const value = this.value;
-          clearTimeout(searchTimer);
-          searchTimer = setTimeout(() => {
-            if (!mobileStackControllers.has(controllerKey)) {
-              return;
-            }
-            if (api.search() !== value) {
-              api.search(value).draw();
-            }
-          }, 350);
-        }
-      );
-      $controls.on(
-        "change.mobileStack",
-        ".mobile-stack-sort-column",
-        function() {
-          const column = Number(this.value);
-          if (!Number.isInteger(column)) {
-            return;
-          }
-          api.order([[column, sortDirection]]).draw();
-        }
-      );
-      $controls.on(
-        "click.mobileStack",
-        ".mobile-stack-sort-direction",
-        function() {
-          sortDirection = sortDirection === "asc" ? "desc" : "asc";
-          updateSortDirectionButton();
-          const column = Number(
-            $controls.find(".mobile-stack-sort-column").val()
-          );
-          if (Number.isInteger(column)) {
-            api.order([[column, sortDirection]]).draw();
-          }
-        }
-      );
-      $controls.on("change.mobileStack", ".mobile-stack-page-size", function() {
-        const size = Number(this.value);
-        if (Number.isFinite(size) && size > 0) {
-          api.page.len(size).draw();
-        }
-      });
-      $controls.on("click.mobileStack", ".mobile-stack-prev", function() {
-        if (!$(this).prop("disabled")) {
-          api.page("previous").draw("page");
-        }
-      });
-      $controls.on("click.mobileStack", ".mobile-stack-next", function() {
-        if (!$(this).prop("disabled")) {
-          api.page("next").draw("page");
-        }
-      });
-      const drawHandler = () => {
-        renderCurrentPage();
-        hideMobileStackLoader(containerId);
-      };
-      const processingHandler = (_event, _settings, processing) => {
-        isProcessing = Boolean(processing);
-        if (isProcessing) {
-          showMobileStackLoader(containerId, "Updating results...");
-        } else {
-          hideMobileStackLoader(containerId);
-        }
-      };
-      api.on("draw.dt.mobileStack", drawHandler);
-      api.on("processing.dt.mobileStack", processingHandler);
-      const controller = {
-        api,
-        $controls,
-        drawHandler,
-        destroy() {
-          clearTimeout(searchTimer);
-          api.off("draw.dt.mobileStack", drawHandler);
-          api.off("processing.dt.mobileStack", processingHandler);
-          hideMobileStackLoader(containerId);
-          $controls.off(".mobileStack");
-          if (typeof Select2Module !== "undefined") {
-            Select2Module.destroy($controls);
-          }
-          $controls.remove();
-          mobileStackControllers.delete(controllerKey);
-        }
-      };
-      mobileStackControllers.set(controllerKey, controller);
-      updateSortDirectionButton();
-      renderCurrentPage();
-      return controller;
-    }
-    function destroyMobileStackControls(tableId) {
-      if (!tableId) {
-        return;
-      }
-      const normalizedId = DataTableModule.normalizeTableId(tableId);
-      const controller = mobileStackControllers.get(normalizedId);
-      if (controller) {
-        controller.destroy();
-      }
-    }
-    function showMobileStackLoader(containerId, message = "Updating results...") {
-      const $container = $(containerId);
-      $container.addClass("mobile-stack-content-loading");
-      AppUtils.showScreenLoader({
-        id: "mobile-stack",
-        message,
-        vertical: "bottom",
-        horizontal: "center",
-        overlay: false,
-        breakpoint: "mobile",
-        offset: 20
-      });
-    }
-    function hideMobileStackLoader(containerId) {
-      $(containerId).removeClass("mobile-stack-content-loading");
-      AppUtils.hideScreenLoader("mobile-stack");
-    }
-    function showMobileStackInitialState(containerId, options = {}) {
-      const $container = $(containerId);
-      if (!$container.length) {
-        return;
-      }
-      const {
-        icon = "pe-7s-hourglass",
-        title = "Loading records",
-        message = "Please wait while the records are being retrieved.",
-        footer = ""
-      } = options;
-      const escapeHtml = (value) => $("<div>").text(String(value ?? "")).html();
-      $container.html(`
-    <div class="dt-empty-state dt-initial-state">
-      ${icon ? `
-            <div class="dt-empty-icon">
-              <i class="${escapeHtml(icon)}"></i>
-            </div>
-          ` : ""}
-
-      ${title ? `<div class="dt-empty-title">${escapeHtml(title)}</div>` : ""}
-
-      ${message ? `<div class="dt-empty-message">${escapeHtml(message)}</div>` : ""}
-
-      ${footer ? `
-            <div class="dt-empty-footer">
-              <i class="pe-7s-info"></i>
-              <span>${escapeHtml(footer)}</span>
-            </div>
-          ` : ""}
-    </div>
-  `);
-    }
-    function showRegularTableLoader(tableId, message = "Loading table...", scrollToTop = false) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return;
-      }
-      const $container = $table.closest(".table-responsive").length ? $table.closest(".table-responsive") : $table.parent();
-      if (!$container.length) {
-        return;
-      }
-      if (scrollToTop) {
-        $container.scrollTop(0);
-      }
-      const $wrapper = $table.closest(".dt-container, .dataTables_wrapper");
-      $wrapper.addClass("dt-batch-filter-loading");
-      const $existingOverlay = $container.children(".dt-loading-overlay");
-      if ($existingOverlay.length) {
-        $existingOverlay.find(".dt-loading-text").text(message);
-        return;
-      }
-      if ($container.css("position") === "static") {
-        $container.data("regular-table-original-position", "static");
-        $container.css("position", "relative");
-      }
-      $container.addClass("dt-table-scroll-locked");
-      $container.append(`
-    <div class="dt-loading-overlay">
-      <div class="dt-loading-content">
-        <div class="bar-loader">
-          <span></span>
-          <span></span>
-          <span></span>
-        </div>
-
-        <div class="dt-loading-text">
-          ${AppUtils.escapeHtml(message)}
-        </div>
-      </div>
-    </div>
-  `);
-    }
-    function hideRegularTableLoader(tableId) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return;
-      }
-      const $container = $table.closest(".table-responsive").length ? $table.closest(".table-responsive") : $table.parent();
-      $container.removeClass("dt-table-scroll-locked").children(".dt-loading-overlay").remove();
-      const $wrapper = $(tableId).closest(".dt-container, .dataTables_wrapper");
-      $wrapper.removeClass("dt-batch-filter-loading");
-      if ($container.data("regular-table-original-position") === "static") {
-        $container.css("position", "");
-        $container.removeData("regular-table-original-position");
-      }
-    }
-    function showRegularTableError(tableId, options = {}) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return;
-      }
-      const settings = typeof options === "string" ? { message: options } : options || {};
-      const {
-        icon = "pe-7s-attention",
-        title = "Unable to load data",
-        message = "Something went wrong while retrieving the records. Please try again.",
-        footer = "If the problem persists, please contact support."
-      } = settings;
-      const colCount = getRegularTableColumnCount(tableId);
-      $table.find("tbody").html(`
-    <tr class="dt-message-row dt-error-state-row">
-      <td colspan="${colCount}">
-        <div class="dt-empty-state dt-error-state">
-          ${icon ? `<div class="dt-empty-icon">
-                  <i class="${AppUtils.escapeHtml(icon)}"></i>
-                </div>` : ""}
-
-          ${title ? `<div class="dt-empty-title">
-                  ${AppUtils.escapeHtml(title)}
-                </div>` : ""}
-
-          ${message ? `<div class="dt-empty-message">
-                  ${AppUtils.escapeHtml(message)}
-                </div>` : ""}
-
-          ${footer ? `<div class="dt-empty-footer">
-                  <i class="pe-7s-info"></i>
-                  <span>${AppUtils.escapeHtml(footer)}</span>
-                </div>` : ""}
-        </div>
-      </td>
-    </tr>
-  `);
-      $table.removeClass("dt-empty-state-table dt-initial-state-table").addClass("dt-error-state-table");
-    }
-    function showRegularTableEmpty(tableId, options = {}) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return;
-      }
-      const settings = typeof options === "string" ? { title: options } : options || {};
-      const {
-        icon = "pe-7s-server",
-        title = "No records found",
-        message = "There are currently no records available to display. Records will appear here once data becomes available.",
-        footer = "Your table is ready for new records."
-      } = settings;
-      const colCount = getRegularTableColumnCount(tableId);
-      $table.find("tbody").html(`
-    <tr class="dt-message-row">
-      <td colspan="${colCount}">
-        <div class="dt-empty-state">
-          ${icon ? `<div class="dt-empty-icon">
-                  <i class="${AppUtils.escapeHtml(icon)}"></i>
-                </div>` : ""}
-
-          ${title ? `<div class="dt-empty-title">
-                  ${AppUtils.escapeHtml(title)}
-                </div>` : ""}
-
-          ${message ? `<div class="dt-empty-message">
-                  ${AppUtils.escapeHtml(message)}
-                </div>` : ""}
-
-          ${footer ? `<div class="dt-empty-footer">
-                  <i class="pe-7s-info"></i>
-                  <span>${AppUtils.escapeHtml(footer)}</span>
-                </div>` : ""}
-        </div>
-      </td>
-    </tr>
-  `);
-      $table.removeClass("dt-error-state-table dt-initial-state-table").addClass("dt-empty-state-table");
-    }
-    function clearRegularTableState(tableId) {
-      const $table = $(tableId);
-      if (!$table.length) {
-        return;
-      }
-      $table.find("tbody .dt-message-row").remove();
-      $table.removeClass(
-        "dt-empty-state-table dt-error-state-table dt-initial-state-table"
-      );
-    }
-    return {
-      getTableColumnCount,
-      highlightLatestRow,
-      initMobileStackControls,
-      destroyMobileStackControls,
-      showMobileStackLoader,
-      hideMobileStackLoader,
-      showMobileStackInitialState,
-      showRegularTableLoader,
-      hideRegularTableLoader,
-      showRegularTableError,
-      showRegularTableEmpty,
-      clearRegularTableState
     };
   })();
 
@@ -8470,6 +9134,9 @@
         const clientName = String(row?.[0] || "").trim();
         const taskName = String(row?.[1] || "").trim();
         ProfilePopoverModule.openAsanaModal(url, clientName, taskName);
+        if (clientName) {
+          addClientHours(clientName, false, false, taskName);
+        }
       });
       document.addEventListener("click", handleActivityRefresh);
     }
@@ -14398,15 +15065,29 @@
     let initialized = false;
     const MODAL_ID = "#app-modal";
     const BACKUP_HISTORY_CACHE_KEY = "backup_history";
-    const BACKUP_HISTORY_TABLE_ID = "backup-history-table";
+    const BACKUP_HISTORY_TABLE_ID = "#backup-history-table";
     const BACKUP_HISTORY_TABLE_BODY_ID = "backup-history-body";
     const BACKUP_HISTORY_TABLE_TITLE = "Backup History";
     const OPERATION_LOGS_CACHE_KEY = "operationLogs";
-    const OPERATION_LOGS_TABLE_ID = "operation-logs-table";
+    const OPERATION_LOGS_TABLE_ID = "#operation-logs-table";
     const OPERATION_LOGS_TABLE_TITLE = "Operation Logs";
     const OPERATION_LOGS_TABLE_BODY_ID = "operation-logs-body";
-    const OPERATION_LOGS_LIMIT = 200;
-    let operationLogsAllRecords = [];
+    const AUDIT_LOGS_CACHE_KEY = "adminAuditLogs";
+    const AUDIT_LOGS_TABLE_ID = "#audit-logs-table";
+    const AUDIT_LOGS_TABLE_BODY_ID = "audit-logs-body";
+    const AUDIT_LOGS_TABLE_TITLE = "Audit Logs";
+    let operationLogsInitialLoad = true;
+    let operationLogsLatestDraw = -1;
+    let operationLogsLatestCacheIdentity = null;
+    let operationLogsRequestVersion = 0;
+    let forceOperationLogsRefresh = false;
+    let auditLogsInitialLoad = true;
+    let auditLogsLatestDraw = -1;
+    let auditLogsLatestCacheIdentity = null;
+    let auditLogsRequestVersion = 0;
+    let forceAuditLogsRefresh = false;
+    let operationLogsLoaded = false;
+    let auditLogsLoaded = false;
     const SETTINGS_CLICK_SELECTOR = [
       "[data-settings-action]",
       "#btnClearCache",
@@ -14416,11 +15097,14 @@
       "#btnSyncExternalClients",
       "#btnRefreshOperationLogs",
       "#btnOpenFormulaInjection",
-      "#btnExportFormulaList"
+      "#btnExportFormulaList",
+      "#btnRefreshAuditLogs"
     ].join(", ");
     const tabHandlers = {
       "#backups-tab-content": loadBackupHistory,
-      "#logs-tab-content": loadOperationLogs
+      "#logs-tab-content": loadOperationLogs,
+      // Nested Logs tabs
+      "#audit-logs-content": loadAuditLogs
     };
     function handleClick(e) {
       if (RouterModule.getCurrentPage() !== "settingsConfiguration") {
@@ -14494,6 +15178,9 @@
           break;
         case "btnRefreshOperationLogs":
           refreshOperationLogs($(btn));
+          break;
+        case "btnRefreshAuditLogs":
+          refreshAuditLogs($(btn));
           break;
         case "sync-backup-history":
           refreshBackupHistory($(btn));
@@ -14649,7 +15336,11 @@
         refreshBackupHistoryInBackground(cached);
         return;
       }
-      DataTableModule.showLoader(BACKUP_HISTORY_TABLE_ID);
+      DataTableModule.showLoaderDelayed(BACKUP_HISTORY_TABLE_ID, {
+        delay: 3e3,
+        message: "Loading backup history...",
+        mobileContainerId: "#backup-history-table-mobile"
+      });
       fetchBackupHistory();
     }
     async function fetchBackupHistory(callback = null, forceRefresh = false) {
@@ -14681,55 +15372,153 @@
       }
     }
     function renderBackupHistory(backups, callback = null) {
+      DataTableModule.clearLoaderDelay(BACKUP_HISTORY_TABLE_ID);
       const tbody = document.getElementById(BACKUP_HISTORY_TABLE_BODY_ID);
       const message = document.getElementById("backup-history-message");
       if (!tbody || !message) {
-        console.error("[BackupHistory] Required DOM elements missing:", {
-          tbodyId: BACKUP_HISTORY_TABLE_BODY_ID,
-          tbodyFound: Boolean(tbody),
-          messageFound: Boolean(message),
-          tableFound: Boolean(document.getElementById(BACKUP_HISTORY_TABLE_ID))
-        });
+        console.error("[BackupHistory] Required DOM elements missing.");
         return;
       }
+      const records = Array.isArray(backups) ? backups : [];
+      TableModule.destroyMobileStackControls(BACKUP_HISTORY_TABLE_ID);
+      DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
       DataTableModule.hideLoader(BACKUP_HISTORY_TABLE_ID);
-      updateBackupSummary(backups);
-      if ($.fn.DataTable.isDataTable("#" + BACKUP_HISTORY_TABLE_ID)) {
-        DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
-      }
-      tbody.innerHTML = "";
-      if (!Array.isArray(backups) || backups.length === 0) {
-        DataTableModule.showEmpty(
-          BACKUP_HISTORY_TABLE_ID,
-          "No backups have been created yet."
-        );
-        message.textContent = "No backup records found.";
-        return;
-      }
-      message.textContent = `${backups.length} backup(s) found across all destinations.`;
-      backups.forEach((backup) => {
+      updateBackupSummary(records);
+      tbody.replaceChildren();
+      document.getElementById("backup-history-table-mobile")?.replaceChildren();
+      message.textContent = records.length ? `${records.length} backup(s) found across all destinations.` : "No backup records found.";
+      records.forEach((backup) => {
         tbody.appendChild(createBackupHistoryRow(backup));
       });
-      setTimeout(() => {
-        DataTableModule.init({
-          title: BACKUP_HISTORY_TABLE_TITLE,
-          tableId: "#" + BACKUP_HISTORY_TABLE_ID,
-          debug: false,
-          options: {
-            paging: false,
-            scrollY: "420px",
-            layout: {
-              topStart: null,
-              topEnd: null,
-              bottomStart: ["info"],
-              bottomEnd: ["search"]
+      DataTableModule.init({
+        title: BACKUP_HISTORY_TABLE_TITLE,
+        tableId: BACKUP_HISTORY_TABLE_ID,
+        debug: false,
+        options: {
+          paging: true,
+          pageLength: 10,
+          lengthMenu: [10, 25, 50, 100],
+          processing: false,
+          searching: true,
+          searchDelay: 350,
+          ordering: true,
+          orderMulti: false,
+          order: [[0, "desc"]],
+          responsive: false,
+          deferRender: true,
+          language: {
+            loadingRecords: ""
+          },
+          columnDefs: [
+            {
+              targets: 0,
+              type: "string"
             },
-            columnAlignments: {
-              0: "left"
+            {
+              targets: [2, 3],
+              orderable: false,
+              searchable: false
             }
+          ],
+          emptyState: {
+            icon: "pe-7s-cloud",
+            title: "No backups found",
+            message: "There are no backup records available yet."
           }
-        });
-      }, 50);
+        }
+      });
+      TableModule.initMobileStackControls({
+        tableId: BACKUP_HISTORY_TABLE_ID,
+        containerId: "#backup-history-table-mobile",
+        searchable: true,
+        sortable: true,
+        pagination: true,
+        bottomControls: true,
+        pageSizes: [10, 25, 50],
+        sortColumns: [
+          { column: 0, label: "Backup Date" },
+          { column: 1, label: "Backup Name" }
+        ],
+        defaultSortColumn: 0,
+        defaultSortDirection: "desc",
+        onRender: (rows) => renderBackupHistoryMobile(rows)
+      });
+      DataTableModule.hideLoader(BACKUP_HISTORY_TABLE_ID);
+      if (typeof callback === "function") {
+        callback();
+      }
+    }
+    function renderBackupHistoryMobile(rows = []) {
+      const container = document.getElementById("backup-history-table-mobile");
+      if (!container) {
+        console.error("[BackupHistory] Mobile container not found.");
+        return;
+      }
+      container.replaceChildren();
+      if (!rows.length) {
+        const empty = document.createElement("div");
+        empty.className = "admin-client-empty";
+        const icon = document.createElement("i");
+        icon.className = "fa fa-cloud";
+        const title = document.createElement("strong");
+        title.textContent = "No backups found";
+        const description = document.createElement("span");
+        description.textContent = "There are no backup records available yet.";
+        empty.append(icon, title, description);
+        container.appendChild(empty);
+        return;
+      }
+      rows.forEach((row) => {
+        const getCell = (index) => {
+          const value = row?.cells ? row.cells[index] : row?.[index];
+          if (value === null || value === void 0) {
+            return null;
+          }
+          if (value instanceof HTMLElement) {
+            return value;
+          }
+          const element = document.createElement("div");
+          element.innerHTML = String(value);
+          return element;
+        };
+        const getText = (index) => getCell(index)?.textContent?.trim() || "";
+        const date = getText(0) || "\u2014";
+        const name = getText(1) || "Unnamed backup";
+        const fileCount = getText(2) || "0";
+        const actionCell = getCell(3);
+        const originalLink = actionCell?.querySelector("a");
+        const card = document.createElement("div");
+        card.className = "table-details-mobile-stack-card";
+        const heading = document.createElement("div");
+        heading.className = "table-details-mobile-stack-heading";
+        const identity = document.createElement("div");
+        identity.className = "table-details-mobile-stack-identity";
+        const backupName = document.createElement("strong");
+        backupName.textContent = name;
+        const backupFiles = document.createElement("small");
+        backupFiles.textContent = `${fileCount} file(s)`;
+        identity.append(backupName, backupFiles);
+        const actions = document.createElement("div");
+        actions.className = "text-end";
+        if (originalLink) {
+          actions.appendChild(originalLink.cloneNode(true));
+        }
+        heading.append(identity, actions);
+        const details = document.createElement("div");
+        details.className = "table-details-mobile-stack-details";
+        const dateRow = document.createElement("div");
+        dateRow.className = "d-flex align-items-center justify-content-between";
+        const dateLabel = document.createElement("span");
+        dateLabel.className = "text-muted font-size-xs";
+        dateLabel.textContent = "Backup Date";
+        const dateValue = document.createElement("span");
+        dateValue.className = "font-size-xs";
+        dateValue.textContent = date;
+        dateRow.append(dateLabel, dateValue);
+        details.appendChild(dateRow);
+        card.append(heading, details);
+        container.appendChild(card);
+      });
     }
     function createBackupHistoryRow(backup) {
       const row = document.createElement("tr");
@@ -14742,7 +15531,6 @@
       const actionsCell = document.createElement("td");
       actionsCell.className = "action-btn-group";
       actionsCell.appendChild(createBackupDownloadAction(backup));
-      ;
       row.append(dateCell, nameCell, filesCell, actionsCell);
       return row;
     }
@@ -14753,7 +15541,16 @@
       if (zipUrl) {
         link.href = zipUrl;
         link.title = "Download backup ZIP";
-        link.setAttribute("aria-label", `Download ${backup.name || "backup ZIP"}`);
+        link.setAttribute(
+          "aria-label",
+          `Download ${backup.name || "backup ZIP"}`
+        );
+        link.addEventListener("click", () => {
+          AppUtils.showDashboardToast(
+            "Preparing your backup download. Please wait...",
+            "info"
+          );
+        });
       } else if (backup.folderUrl) {
         link.href = backup.folderUrl;
         link.target = "_blank";
@@ -14863,132 +15660,671 @@
         console.error("[BackupHistory] Background refresh failed:", error);
       }
     }
-    function loadOperationLogs(forceRefresh = false, button = null) {
-      const cached = getCachedOperationLogs();
-      if (!forceRefresh && cached) {
-        renderOperationLogs(cached);
+    function loadAuditLogs(forceRefresh = false, button = null) {
+      const loading = button?.length ? AppUtils.setButtonLoading(button[0], false, true) : null;
+      const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
+      if (table) {
+        if (forceRefresh) {
+          forceAuditLogsRefresh = true;
+          table.ajax.reload(() => {
+            loading?.restore();
+          }, false);
+        } else {
+          loading?.restore();
+        }
         return;
       }
-      if (forceRefresh) {
-        AppUtils.cacheClear(OPERATION_LOGS_CACHE_KEY);
+      auditLogsInitialLoad = true;
+      auditLogsLatestDraw = -1;
+      auditLogsLatestCacheIdentity = null;
+      auditLogsRequestVersion++;
+      initializeAuditLogFilters();
+      initializeAuditLogsTable(loading);
+    }
+    function refreshAuditLogs(button = null) {
+      loadAuditLogs(true, button);
+    }
+    function applyAuditLogsResponse(response) {
+      DataTableModule.clearLoaderDelay(
+        AUDIT_LOGS_TABLE_ID,
+        "#audit-logs-table-mobile"
+      );
+      auditLogsInitialLoad = false;
+      auditLogsLoaded = true;
+      const message = document.getElementById("audit-log-message");
+      if (message) {
+        const count = Number(response?.recordsFiltered) || 0;
+        const total = Number(response?.recordsTotal) || 0;
+        message.textContent = count ? `${count.toLocaleString()} audit log(s) found.` : total ? "No audit logs match the current filters." : "No audit logs available.";
       }
-      const loading = button?.length ? AppUtils.setButtonLoading(button[0], false, true) : null;
-      DataTableModule.showLoader(OPERATION_LOGS_TABLE_ID);
-      getAuthArgs().then(([sessionId, signature]) => {
-        AppUtils.cachedGScriptCall(
-          OPERATION_LOGS_CACHE_KEY,
-          "getOperationLogHistory",
-          [sessionId, signature, OPERATION_LOGS_LIMIT],
-          (result) => {
-            loading?.restore();
-            if (!result?.success || !Array.isArray(result.logs)) {
-              AppUtils.showDashboardToast(
-                "Unable to load operation logs.",
-                "error"
-              );
-              return;
+    }
+    function initializeAuditLogsTable() {
+      TableModule.destroyMobileStackControls(AUDIT_LOGS_TABLE_ID);
+      DataTableModule.destroy(AUDIT_LOGS_TABLE_ID);
+      document.getElementById(AUDIT_LOGS_TABLE_BODY_ID)?.replaceChildren();
+      document.getElementById("audit-logs-table-mobile")?.replaceChildren();
+      DataTableModule.init({
+        title: AUDIT_LOGS_TABLE_TITLE,
+        tableId: AUDIT_LOGS_TABLE_ID,
+        debug: false,
+        options: {
+          serverSide: true,
+          processing: true,
+          searching: true,
+          searchDelay: 350,
+          ordering: true,
+          orderMulti: false,
+          deferRender: true,
+          responsive: false,
+          order: [[0, "desc"]],
+          columns: [
+            {
+              data: null,
+              render: (_data, type, log) => {
+                if (type === "sort" || type === "type") {
+                  return new Date(log.timestamp).getTime() || 0;
+                }
+                return createAuditLogRow(log).cells[0].innerHTML;
+              }
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[1].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[2].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[3].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[4].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[5].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createAuditLogRow(log).cells[6].innerHTML
             }
-            renderOperationLogs(result.logs);
+          ],
+          ajax: (request, done, settings, context, fail) => {
+            AppUtils.gScriptRun({
+              gscriptFunc: "getAdminAuditLogs",
+              args: [context.sessionId, context.signature, context.request],
+              staleCheck: true,
+              onSuccess: done,
+              onError: fail
+            });
           },
-          false,
-          true
-        );
-      }).catch((error) => {
-        loading?.restore();
-        if (handleInvalidSessionError(error)) {
+          batchCache: {
+            enabled: true,
+            expiry: 60 * 1e3,
+            backgroundRefresh: true,
+            getKey: async (dtRequest) => {
+              const requestVersion = auditLogsRequestVersion;
+              const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+              if (!initialized || requestVersion !== auditLogsRequestVersion) {
+                return null;
+              }
+              const request = DataTableModule.normalizeRequest(dtRequest);
+              request.outcome = document.getElementById("audit-log-outcome")?.value || "ALL";
+              request.startDate = document.getElementById("audit-log-date-from")?.value || "";
+              request.endDate = document.getElementById("audit-log-date-to")?.value || "";
+              const cacheIdentity = DataTableModule.createCacheIdentity(
+                AUDIT_LOGS_CACHE_KEY,
+                [sessionId, signature],
+                {
+                  start: request.start,
+                  length: request.length,
+                  search: request.search,
+                  orderColumn: request.orderColumn,
+                  orderDirection: request.orderDirection,
+                  outcome: request.outcome,
+                  startDate: request.startDate,
+                  endDate: request.endDate
+                }
+              );
+              if (request.draw >= auditLogsLatestDraw) {
+                auditLogsLatestDraw = request.draw;
+                auditLogsLatestCacheIdentity = cacheIdentity;
+              }
+              return {
+                key: cacheIdentity,
+                context: {
+                  sessionId,
+                  signature,
+                  request,
+                  requestVersion,
+                  cacheIdentity
+                }
+              };
+            },
+            isCurrent: (context) => !!context && initialized && context.requestVersion === auditLogsRequestVersion && context.request.draw === auditLogsLatestDraw && context.cacheIdentity === auditLogsLatestCacheIdentity,
+            shouldBypassCache: () => {
+              const shouldBypass = forceAuditLogsRefresh;
+              forceAuditLogsRefresh = false;
+              return shouldBypass;
+            },
+            onCacheMiss: (context) => {
+              if (!context) {
+                return;
+              }
+              const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
+              const hasExistingRows = table && table.rows().any();
+              if (!hasExistingRows && auditLogsInitialLoad) {
+                DataTableModule.showLoaderDelayed(AUDIT_LOGS_TABLE_ID, {
+                  delay: 3e3,
+                  message: "Loading audit logs...",
+                  mobileContainerId: "#audit-logs-table-mobile"
+                });
+              }
+            },
+            onCachedData: (response) => {
+              applyAuditLogsResponse(response);
+            },
+            onFreshData: (response) => {
+              applyAuditLogsResponse(response);
+            },
+            onError: (error, context, request, isBackground) => {
+              if (isBackground) {
+                return;
+              }
+              DataTableModule.clearLoaderDelay(
+                AUDIT_LOGS_TABLE_ID,
+                "#audit-logs-table-mobile"
+              );
+              auditLogsInitialLoad = false;
+              if (!handleInvalidSessionError(error)) {
+                const message = error?.message || "Unable to load audit logs.";
+                TableModule.showRegularTableError(AUDIT_LOGS_TABLE_ID, message);
+                AppUtils.errorDataMobileLoader(
+                  message,
+                  "#audit-logs-table-mobile"
+                );
+                AppUtils.showError(message);
+              }
+            },
+            errorResponse: (request) => ({
+              draw: request.draw,
+              recordsTotal: 0,
+              recordsFiltered: 0,
+              data: []
+            })
+          },
+          emptyState: {
+            icon: "pe-7s-notebook",
+            title: "No audit logs found",
+            message: "There are no administrative records matching your filters."
+          },
+          initialState: {
+            icon: "pe-7s-notebook",
+            title: "Audit logs",
+            message: "Your administrative records will appear here once available."
+          }
+        }
+      });
+      TableModule.initMobileStackControls({
+        tableId: AUDIT_LOGS_TABLE_ID,
+        containerId: "#audit-logs-table-mobile",
+        searchable: false,
+        sortable: true,
+        pagination: true,
+        bottomControls: true,
+        pageSizes: [25, 50, 100],
+        sortColumns: [
+          { column: 0, label: "Timestamp" },
+          { column: 1, label: "Administrator" },
+          { column: 2, label: "Action" },
+          { column: 5, label: "Outcome" }
+        ],
+        defaultSortColumn: 0,
+        defaultSortDirection: "desc",
+        onRender: (rows) => renderAuditLogsMobile(rows)
+      });
+    }
+    function createAuditLogRow(log) {
+      const row = document.createElement("tr");
+      const timestampCell = document.createElement("td");
+      timestampCell.textContent = formatOperationLogTimestamp(log.timestamp);
+      const timestamp = new Date(log.timestamp).getTime();
+      timestampCell.setAttribute(
+        "data-order",
+        Number.isFinite(timestamp) ? String(timestamp) : "0"
+      );
+      const actorCell = document.createElement("td");
+      const actorEmail = document.createElement("div");
+      actorEmail.textContent = log.actorEmail || "Unknown";
+      const actorRole = document.createElement("div");
+      actorRole.className = "small text-muted";
+      actorRole.textContent = log.actorRole || "\u2014";
+      actorCell.append(actorEmail, actorRole);
+      const actionCell = document.createElement("td");
+      actionCell.textContent = log.action || "UNKNOWN";
+      const targetCell = document.createElement("td");
+      const targetEmail = document.createElement("div");
+      targetEmail.textContent = log.targetEmail || "\u2014";
+      targetCell.appendChild(targetEmail);
+      if (log.targetManagerId) {
+        const managerId = document.createElement("div");
+        managerId.className = "small text-muted";
+        managerId.textContent = log.targetManagerId;
+        targetCell.appendChild(managerId);
+      }
+      const resourceCell = document.createElement("td");
+      const resourceType = document.createElement("div");
+      resourceType.textContent = log.resourceType || "\u2014";
+      const resourceId = document.createElement("div");
+      resourceId.className = "small text-muted";
+      resourceId.textContent = log.resourceId || "";
+      resourceCell.append(resourceType, resourceId);
+      const outcomeCell = document.createElement("td");
+      const badge = document.createElement("span");
+      const outcome = String(log.outcome || "UNKNOWN").toUpperCase();
+      const outcomeClasses = {
+        SUCCESS: "bg-success",
+        FAILED: "bg-danger",
+        PARTIAL: "bg-warning text-dark"
+      };
+      badge.className = `badge ${outcomeClasses[outcome] || "bg-secondary"}`;
+      badge.textContent = outcome;
+      outcomeCell.appendChild(badge);
+      const detailsCell = document.createElement("td");
+      detailsCell.className = "text-wrap";
+      if (log.details) {
+        const details = document.createElement("details");
+        details.className = "audit-log-details";
+        const summary = document.createElement("summary");
+        summary.className = "text-gc";
+        summary.textContent = "View details";
+        const detailsContent = document.createElement("div");
+        detailsContent.className = "audit-log-details-content mt-2";
+        renderAuditLogDetails(detailsContent, log.details);
+        details.append(summary, detailsContent);
+        detailsCell.appendChild(details);
+      } else {
+        detailsCell.textContent = "\u2014";
+      }
+      if (log.requestId) {
+        const requestId = document.createElement("div");
+        requestId.className = "text-muted small mt-2";
+        requestId.textContent = `Request ID: ${log.requestId}`;
+        detailsCell.appendChild(requestId);
+      }
+      row.append(
+        timestampCell,
+        actorCell,
+        actionCell,
+        targetCell,
+        resourceCell,
+        outcomeCell,
+        detailsCell
+      );
+      return row;
+    }
+    function renderAuditLogDetails(container, rawDetails) {
+      let parsed = rawDetails;
+      if (typeof rawDetails === "string") {
+        try {
+          parsed = JSON.parse(rawDetails);
+        } catch {
+          const message = document.createElement("div");
+          message.className = "audit-log-detail-message";
+          message.textContent = rawDetails;
+          container.appendChild(message);
           return;
         }
-        AppUtils.showError(error?.message || "Failed to load operation logs.");
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        const message = document.createElement("div");
+        message.textContent = formatAuditLogDetailValue(parsed);
+        container.appendChild(message);
+        return;
+      }
+      Object.entries(parsed).forEach(([key, value]) => {
+        if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+          const section = document.createElement("div");
+          section.className = "audit-log-detail-section";
+          const heading = document.createElement("div");
+          heading.className = "audit-log-detail-heading";
+          heading.textContent = formatAuditLogDetailLabel(key);
+          const fields = document.createElement("div");
+          fields.className = "audit-log-detail-fields";
+          Object.entries(value).forEach(([nestedKey, nestedValue]) => {
+            appendAuditLogDetailField(fields, nestedKey, nestedValue);
+          });
+          section.append(heading, fields);
+          container.appendChild(section);
+          return;
+        }
+        if (Array.isArray(value)) {
+          const section = document.createElement("div");
+          section.className = "audit-log-detail-section";
+          const heading = document.createElement("div");
+          heading.className = "audit-log-detail-heading";
+          heading.textContent = formatAuditLogDetailLabel(key);
+          const list = document.createElement("ul");
+          list.className = "audit-log-detail-list";
+          value.forEach((item) => {
+            const listItem = document.createElement("li");
+            listItem.textContent = typeof item === "object" && item !== null ? JSON.stringify(item) : formatAuditLogDetailValue(item);
+            list.appendChild(listItem);
+          });
+          section.append(heading, list);
+          container.appendChild(section);
+          return;
+        }
+        appendAuditLogDetailField(container, key, value);
       });
+    }
+    function appendAuditLogDetailField(container, key, value) {
+      const row = document.createElement("div");
+      row.className = "audit-log-detail-field";
+      const label = document.createElement("span");
+      label.className = "audit-log-detail-label";
+      label.textContent = formatAuditLogDetailLabel(key);
+      const content = document.createElement("span");
+      content.className = "audit-log-detail-value";
+      content.textContent = formatAuditLogDetailValue(value);
+      row.append(label, content);
+      container.appendChild(row);
+    }
+    function formatAuditLogDetailLabel(key) {
+      const labels = {
+        message: "Message",
+        error: "Error",
+        previous: "Previous information",
+        updated: "Updated information",
+        previousRole: "Previous role",
+        previousEnabled: "Previous account status",
+        managerAccessDisabled: "Manager access disabled",
+        operationalDataPreserved: "Operational data preserved",
+        sessionRevocationWarning: "Session revocation warning",
+        managerRegistrySynchronized: "Manager registry synchronized",
+        notes: "Notes",
+        email: "Email",
+        enabled: "Account status",
+        role: "Role",
+        capabilities: "Capabilities",
+        managerId: "Manager ID"
+      };
+      if (labels[key]) {
+        return labels[key];
+      }
+      return String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
+    }
+    function formatAuditLogDetailValue(value) {
+      if (value === null || value === void 0 || value === "") {
+        return "\u2014";
+      }
+      if (typeof value === "boolean") {
+        return value ? "Yes" : "No";
+      }
+      if (Array.isArray(value)) {
+        return value.length ? value.map(formatAuditLogDetailValue).join(", ") : "None";
+      }
+      if (typeof value === "object") {
+        return JSON.stringify(value);
+      }
+      return String(value);
+    }
+    function initializeAuditLogFilters() {
+      const fromElement = document.getElementById("audit-log-date-from");
+      const toElement = document.getElementById("audit-log-date-to");
+      [fromElement, toElement].filter(Boolean).forEach((element) => {
+        if (element._flatpickr) {
+          return;
+        }
+        window.flatpickr(element, {
+          dateFormat: "Y-m-d",
+          altInput: true,
+          altFormat: "F j, Y",
+          allowInput: true,
+          disableMobile: true,
+          onChange: applyAuditLogFilters
+        });
+      });
+    }
+    function applyAuditLogFilters() {
+      const table = DataTableModule.getInstance(AUDIT_LOGS_TABLE_ID);
+      if (!table) {
+        return;
+      }
+      table.ajax.reload(null, true);
+    }
+    function loadOperationLogs(forceRefresh = false, button = null) {
+      const loading = button?.length ? AppUtils.setButtonLoading(button[0], false, true) : null;
+      const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
+      if (table) {
+        if (forceRefresh) {
+          forceOperationLogsRefresh = true;
+          table.ajax.reload(() => {
+            loading?.restore();
+          }, false);
+        } else {
+          loading?.restore();
+        }
+        return;
+      }
+      operationLogsInitialLoad = true;
+      operationLogsLatestDraw = -1;
+      operationLogsLatestCacheIdentity = null;
+      operationLogsRequestVersion++;
+      initializeOperationLogsTable(loading);
     }
     function refreshOperationLogs(button = null) {
       loadOperationLogs(true, button);
     }
-    function renderOperationLogs(logs) {
-      operationLogsAllRecords = Array.isArray(logs) ? [...logs] : [];
-      const tbody = document.getElementById(OPERATION_LOGS_TABLE_BODY_ID);
+    function applyOperationLogsResponse(response) {
+      DataTableModule.clearLoaderDelay(
+        OPERATION_LOGS_TABLE_ID,
+        "#operation-logs-table-mobile"
+      );
+      operationLogsInitialLoad = false;
+      operationLogsLoaded = true;
       const message = document.getElementById("operation-log-message");
-      if (!tbody || !message || !Array.isArray(logs)) {
-        console.error("[OperationLogs] Cannot render logs:", {
-          tbodyFound: Boolean(tbody),
-          messageFound: Boolean(message),
-          logsIsArray: Array.isArray(logs)
-        });
-        return;
+      if (message) {
+        const count = Number(response?.recordsFiltered) || 0;
+        const total = Number(response?.recordsTotal) || 0;
+        message.textContent = count ? `${count.toLocaleString()} operation log(s) found.` : total ? "No operation logs match the current filters." : "No operation logs available.";
       }
-      const tableSelector = `#${OPERATION_LOGS_TABLE_ID}`;
-      DataTableModule.hideLoader(OPERATION_LOGS_TABLE_ID);
-      if ($.fn.DataTable.isDataTable(tableSelector)) {
-        DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
-      }
-      tbody.replaceChildren();
-      logs.forEach((log) => {
-        tbody.appendChild(createOperationLogRow(log));
-      });
-      message.textContent = `${logs.length} record(s) loaded.`;
-      setTimeout(() => {
-        const tableElement = document.getElementById(OPERATION_LOGS_TABLE_ID);
-        if (!tableElement?.isConnected) {
-          console.warn("[OperationLogs] Table is no longer in the document.");
-          return;
-        }
-        const instance = DataTableModule.init({
-          title: OPERATION_LOGS_TABLE_TITLE,
-          tableId: tableSelector,
-          debug: false,
-          options: {
-            paging: false,
-            scrollY: "80vh",
-            order: [[0, "desc"]],
-            layout: {
-              topStart: null,
-              topEnd: null,
-              bottomStart: ["info"],
-              bottomEnd: ["search"]
+    }
+    function initializeOperationLogsTable() {
+      TableModule.destroyMobileStackControls(OPERATION_LOGS_TABLE_ID);
+      DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
+      document.getElementById(OPERATION_LOGS_TABLE_BODY_ID)?.replaceChildren();
+      document.getElementById("operation-logs-table-mobile")?.replaceChildren();
+      DataTableModule.init({
+        title: OPERATION_LOGS_TABLE_TITLE,
+        tableId: OPERATION_LOGS_TABLE_ID,
+        debug: false,
+        options: {
+          serverSide: true,
+          processing: true,
+          searching: true,
+          searchDelay: 350,
+          ordering: true,
+          orderMulti: false,
+          deferRender: true,
+          responsive: false,
+          order: [[0, "desc"]],
+          columns: [
+            {
+              data: null,
+              render: (_data, type, log) => {
+                if (type === "sort" || type === "type") {
+                  return new Date(log.timestamp).getTime() || 0;
+                }
+                return createOperationLogRow(log).cells[0].innerHTML;
+              }
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createOperationLogRow(log).cells[1].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createOperationLogRow(log).cells[2].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createOperationLogRow(log).cells[3].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createOperationLogRow(log).cells[4].innerHTML
+            },
+            {
+              data: null,
+              render: (_data, _type, log) => createOperationLogRow(log).cells[5].innerHTML
             }
+          ],
+          ajax: (request, done, settings, context, fail) => {
+            AppUtils.gScriptRun({
+              gscriptFunc: "getOperationLogHistory",
+              args: [context.sessionId, context.signature, context.request],
+              staleCheck: true,
+              onSuccess: done,
+              onError: fail
+            });
+          },
+          batchCache: {
+            enabled: true,
+            expiry: 60 * 1e3,
+            backgroundRefresh: true,
+            getKey: async (dtRequest) => {
+              const requestVersion = operationLogsRequestVersion;
+              const [sessionId, signature] = await GcbAuthModule.getAuthArgs();
+              if (!initialized || requestVersion !== operationLogsRequestVersion) {
+                return null;
+              }
+              const request = DataTableModule.normalizeRequest(dtRequest);
+              request.category = document.getElementById("operation-log-category")?.value || "ALL";
+              request.status = document.getElementById("operation-log-status")?.value || "ALL";
+              const cacheIdentity = DataTableModule.createCacheIdentity(
+                OPERATION_LOGS_CACHE_KEY,
+                [sessionId, signature],
+                {
+                  start: request.start,
+                  length: request.length,
+                  search: request.search,
+                  orderColumn: request.orderColumn,
+                  orderDirection: request.orderDirection,
+                  category: request.category,
+                  status: request.status
+                }
+              );
+              if (request.draw >= operationLogsLatestDraw) {
+                operationLogsLatestDraw = request.draw;
+                operationLogsLatestCacheIdentity = cacheIdentity;
+              }
+              return {
+                key: cacheIdentity,
+                context: {
+                  sessionId,
+                  signature,
+                  request,
+                  requestVersion,
+                  cacheIdentity
+                }
+              };
+            },
+            isCurrent: (context) => !!context && initialized && context.requestVersion === operationLogsRequestVersion && context.request.draw === operationLogsLatestDraw && context.cacheIdentity === operationLogsLatestCacheIdentity,
+            shouldBypassCache: () => {
+              const shouldBypass = forceOperationLogsRefresh;
+              forceOperationLogsRefresh = false;
+              return shouldBypass;
+            },
+            onCacheMiss: (context) => {
+              if (!context) {
+                return;
+              }
+              const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
+              const hasExistingRows = table && table.rows().any();
+              if (!hasExistingRows && operationLogsInitialLoad) {
+                DataTableModule.showLoaderDelayed(OPERATION_LOGS_TABLE_ID, {
+                  delay: 3e3,
+                  message: "Loading operation logs...",
+                  mobileContainerId: "#operation-logs-table-mobile"
+                });
+              }
+            },
+            onCachedData: (response) => {
+              applyOperationLogsResponse(response);
+            },
+            onFreshData: (response) => {
+              applyOperationLogsResponse(response);
+            },
+            onError: (error, context, request, isBackground) => {
+              if (isBackground) {
+                return;
+              }
+              DataTableModule.clearLoaderDelay(
+                OPERATION_LOGS_TABLE_ID,
+                "#operation-logs-table-mobile"
+              );
+              operationLogsInitialLoad = false;
+              if (!handleInvalidSessionError(error)) {
+                const message = error?.message || "Unable to load operation logs.";
+                TableModule.showRegularTableError(
+                  OPERATION_LOGS_TABLE_ID,
+                  message
+                );
+                AppUtils.errorDataMobileLoader(
+                  message,
+                  "#operation-logs-table-mobile"
+                );
+                AppUtils.showError(message);
+              }
+            },
+            errorResponse: (request) => ({
+              draw: request.draw,
+              recordsTotal: 0,
+              recordsFiltered: 0,
+              data: []
+            })
+          },
+          emptyState: {
+            icon: "pe-7s-notebook",
+            title: "No operation logs found",
+            message: "There are no operation records matching your filters."
+          },
+          initialState: {
+            icon: "pe-7s-notebook",
+            title: "Operation logs",
+            message: "Your operation records will appear here once available."
           }
-        });
-        if (instance) {
-          applyOperationLogFilters();
         }
-      }, 50);
+      });
+      TableModule.initMobileStackControls({
+        tableId: OPERATION_LOGS_TABLE_ID,
+        containerId: "#operation-logs-table-mobile",
+        searchable: false,
+        sortable: true,
+        pagination: true,
+        bottomControls: true,
+        pageSizes: [25, 50, 100],
+        sortColumns: [
+          { column: 0, label: "Timestamp" },
+          { column: 1, label: "Category" },
+          { column: 2, label: "Operation" },
+          { column: 3, label: "Status" }
+        ],
+        defaultSortColumn: 0,
+        defaultSortDirection: "desc",
+        onRender: (rows) => renderOperationLogsMobile(rows)
+      });
     }
     function applyOperationLogFilters() {
-      const categoryElement = document.getElementById("operation-log-category");
-      const statusElement = document.getElementById("operation-log-status");
-      const message = document.getElementById("operation-log-message");
-      const table = DataTableModule.getInstance(`#${OPERATION_LOGS_TABLE_ID}`);
-      if (!categoryElement || !statusElement || !table) {
-        console.warn("[OperationLogs] Filter dependencies missing.");
+      const table = DataTableModule.getInstance(OPERATION_LOGS_TABLE_ID);
+      if (!table) {
         return;
       }
-      const selectedCategory = categoryElement.value.trim().toUpperCase();
-      const selectedStatus = statusElement.value.trim().toUpperCase();
-      const category = selectedCategory === "ALL" ? "" : selectedCategory;
-      const status = selectedStatus === "ALL" ? "" : selectedStatus;
-      const filteredLogs = operationLogsAllRecords.filter((log) => {
-        const logCategory = String(log.category ?? "").trim().toUpperCase();
-        const logStatus = String(log.status ?? "").trim().toUpperCase();
-        return (!category || logCategory === category) && (!status || logStatus === status);
-      });
-      table.clear();
-      filteredLogs.forEach((log) => {
-        table.row.add(createOperationLogRow(log));
-      });
-      table.draw();
-      if (message) {
-        message.textContent = filteredLogs.length ? `${filteredLogs.length} record(s) shown from ${operationLogsAllRecords.length} loaded.` : `No logs match the selected filters. ${operationLogsAllRecords.length} record(s) loaded.`;
-      }
-    }
-    function getCachedOperationLogs() {
-      const cached = AppUtils.cacheGet(OPERATION_LOGS_CACHE_KEY);
-      if (Array.isArray(cached)) {
-        return cached;
-      }
-      if (Array.isArray(cached?.logs)) {
-        return cached.logs;
-      }
-      return null;
+      table.ajax.reload(null, true);
     }
     function createOperationLogRow(log) {
       const row = document.createElement("tr");
@@ -15053,6 +16389,117 @@
       }
       const date = new Date(value);
       return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    }
+    function renderOperationLogsMobile(rows = []) {
+      const $container = $("#operation-logs-table-mobile");
+      if (!$container.length) {
+        return;
+      }
+      if (!rows.length) {
+        $container.html(`
+        <div class="admin-client-empty">
+          <i class="fa fa-clipboard-list"></i>
+          <strong>No operation logs found</strong>
+          <span>There are no operation records matching the current filters.</span>
+        </div>
+      `);
+        return;
+      }
+      const cards = rows.map((log) => {
+        const cells = createOperationLogRow(log).cells;
+        return `
+        <div class="table-details-mobile-stack-card">
+
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>${cells[2].innerHTML}</strong>
+              <small>${cells[1].innerHTML}</small>
+            </div>
+
+            <div class="text-end">
+              ${cells[3].innerHTML}
+            </div>
+          </div>
+
+          <div class="table-details-mobile-stack-details">
+
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <span class="text-muted font-size-xs">Timestamp</span>
+              <span class="font-size-xs">${cells[0].innerHTML}</span>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Target</span>
+              <strong class="font-size-sm">${cells[4].innerHTML}</strong>
+            </div>
+
+            <div class="operation-log-mobile-details">
+              ${cells[5].innerHTML}
+            </div>
+
+          </div>
+        </div>
+      `;
+      });
+      $container.html(cards.join(""));
+    }
+    function renderAuditLogsMobile(rows = []) {
+      const $container = $("#audit-logs-table-mobile");
+      if (!$container.length) {
+        return;
+      }
+      if (!rows.length) {
+        $container.html(`
+        <div class="admin-client-empty">
+          <i class="fa fa-clipboard-list"></i>
+          <strong>No audit logs found</strong>
+          <span>There are no administrative records matching the current filters.</span>
+        </div>
+      `);
+        return;
+      }
+      const cards = rows.map((log) => {
+        const cells = createAuditLogRow(log).cells;
+        return `
+        <div class="table-details-mobile-stack-card">
+
+          <div class="table-details-mobile-stack-heading">
+            <div class="table-details-mobile-stack-identity">
+              <strong>${cells[2].innerHTML}</strong>
+              <small>${cells[1].innerHTML}</small>
+            </div>
+
+            <div class="text-end">
+              ${cells[5].innerHTML}
+            </div>
+          </div>
+
+          <div class="table-details-mobile-stack-details">
+
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <span class="text-muted font-size-xs">Timestamp</span>
+              <span class="font-size-xs">${cells[0].innerHTML}</span>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Target</span>
+              <strong class="font-size-sm">${cells[3].innerHTML}</strong>
+            </div>
+
+            <div class="mb-2">
+              <span class="text-muted font-size-xs d-block">Resource</span>
+              <strong class="font-size-sm">${cells[4].innerHTML}</strong>
+            </div>
+
+            <div class="audit-log-mobile-details">
+              ${cells[6].innerHTML}
+            </div>
+
+          </div>
+        </div>
+      `;
+      });
+      $container.html(cards.join(""));
     }
     function handleIntegrationListClick(e) {
       const item = e.target.closest(".integration-list-item");
@@ -16124,8 +17571,20 @@
       }
     }
     function handleTabShown(e) {
-      const target = e.target.getAttribute("href");
+      const target = e.target.getAttribute("data-bs-target") || e.target.getAttribute("href");
       if (!target) {
+        return;
+      }
+      if (target === "#logs-tab-content") {
+        if (!operationLogsLoaded) {
+          loadOperationLogs();
+        }
+        return;
+      }
+      if (target === "#audit-logs-content") {
+        if (!auditLogsLoaded) {
+          loadAuditLogs();
+        }
         return;
       }
       const handler = tabHandlers[target];
@@ -16135,10 +17594,18 @@
     }
     function handleOperationLogFilterChange(e) {
       const target = e.target;
-      if (!target || !target.matches("#operation-log-category, #operation-log-status")) {
+      if (!target) {
         return;
       }
-      applyOperationLogFilters();
+      if (target.matches("#operation-log-category, #operation-log-status")) {
+        applyOperationLogFilters();
+        return;
+      }
+      if (target.matches(
+        "#audit-log-outcome, #audit-log-date-from, #audit-log-date-to"
+      )) {
+        applyAuditLogFilters();
+      }
     }
     function init() {
       if (initialized) {
@@ -16148,10 +17615,13 @@
       document.addEventListener("click", handleClick);
       document.addEventListener("click", handleIntegrationListClick);
       document.addEventListener("shown.bs.tab", handleTabShown);
-      document.addEventListener("change", handleOperationLogFilterChange);
       $(document).on(
         "change.operationLogs",
-        "#operation-log-category, #operation-log-status",
+        [
+          "#operation-log-category",
+          "#operation-log-status",
+          "#audit-log-outcome"
+        ].join(", "),
         handleOperationLogFilterChange
       );
     }
@@ -16165,11 +17635,15 @@
       document.removeEventListener("shown.bs.tab", handleTabShown);
       document.removeEventListener("change", handleOperationLogFilterChange);
       $(document).off(".operationLogs");
-      for (const tableId of [BACKUP_HISTORY_TABLE_ID, OPERATION_LOGS_TABLE_ID]) {
-        if ($.fn.DataTable.isDataTable("#" + tableId)) {
-          DataTableModule.destroy(tableId);
-        }
+      if ($.fn.DataTable.isDataTable(BACKUP_HISTORY_TABLE_ID)) {
+        DataTableModule.destroy(BACKUP_HISTORY_TABLE_ID);
       }
+      TableModule.destroyMobileStackControls(OPERATION_LOGS_TABLE_ID);
+      DataTableModule.destroy(OPERATION_LOGS_TABLE_ID);
+      TableModule.destroyMobileStackControls(AUDIT_LOGS_TABLE_ID);
+      DataTableModule.destroy(AUDIT_LOGS_TABLE_ID);
+      operationLogsLoaded = false;
+      auditLogsLoaded = false;
     }
     return {
       init,
@@ -16396,11 +17870,15 @@
         return;
       }
       tabEventsBound = true;
-      $(document).off("shown.bs.tab.ChartModule").on("shown.bs.tab.ChartModule", '[data-bs-toggle="tab"]', () => {
-        requestAnimationFrame(() => {
-          resizeAllCharts();
-        });
-      });
+      $(document).off("shown.bs.tab.ChartModule").on(
+        "shown.bs.tab.ChartModule",
+        '[data-bs-toggle="tab"], [data-bs-toggle="pill"]',
+        () => {
+          requestAnimationFrame(() => {
+            resizeAllCharts();
+          });
+        }
+      );
     }
     async function loadChart(chartType, animated = false, year = "all", refresh = false, log = false, chartOpts = {}, month = (/* @__PURE__ */ new Date()).getMonth() + 1, onComplete = null) {
       const logMessage = (...args2) => {
@@ -17137,6 +18615,12 @@
           }
         }
       });
+      const comparisonDatasets = chartInstances[type].data.datasets || [];
+      const previousDataset = comparisonDatasets.find(
+        (dataset) => /previous/i.test(dataset.label || "")
+      ) || comparisonDatasets[0];
+      const previousValues = Array.isArray(data?.prevYear) ? prev : previousDataset?.data || [];
+      updateHomepageActivitySummary("previous", REPORT_MONTHS, previousValues);
       if (typeof onComplete === "function") {
         onComplete();
       }
@@ -17535,6 +19019,9 @@
           }
         }
       });
+      if (type === "monthly") {
+        updateHomepageActivitySummary("current", labels, values);
+      }
       if (showTooltip && peakIndex >= 0) {
         setTimeout(
           () => {
@@ -17923,6 +19410,47 @@
         onComplete();
       } else {
         hideChartLoading(type);
+      }
+    }
+    function updateHomepageActivitySummary(period, labels = [], values = []) {
+      const summary = document.getElementById(`homepage-${period}-year-summary`);
+      if (!summary) {
+        return;
+      }
+      const metrics = {
+        total: summary.querySelector(
+          `[data-homepage-chart-metric="${period}-total"]`
+        ),
+        average: summary.querySelector(
+          `[data-homepage-chart-metric="${period}-average"]`
+        ),
+        peak: summary.querySelector(
+          `[data-homepage-chart-metric="${period}-peak"]`
+        ),
+        peakHours: summary.querySelector(
+          `[data-homepage-chart-metric="${period}-peak-hours"]`
+        )
+      };
+      const numberFormat = new Intl.NumberFormat("en-PH", {
+        maximumFractionDigits: 2
+      });
+      const monthlyValues = values.map((value) => Number(value) || 0);
+      const total = monthlyValues.reduce((sum, value) => sum + value, 0);
+      const activeMonths = monthlyValues.filter((value) => value > 0);
+      const average = activeMonths.length ? total / activeMonths.length : 0;
+      const peakIndex = getPeakIndex(monthlyValues);
+      const peakValue = peakIndex >= 0 ? monthlyValues[peakIndex] : 0;
+      if (metrics.total) {
+        metrics.total.textContent = numberFormat.format(total);
+      }
+      if (metrics.average) {
+        metrics.average.textContent = activeMonths.length ? numberFormat.format(average) : "--";
+      }
+      if (metrics.peak) {
+        metrics.peak.textContent = peakValue > 0 ? String(labels[peakIndex] || "--") : "--";
+      }
+      if (metrics.peakHours) {
+        metrics.peakHours.textContent = peakValue > 0 ? `${numberFormat.format(peakValue)} hrs` : "No recorded activity";
       }
     }
     function hasChartInstance(chartType) {
@@ -19672,6 +21200,7 @@
     let paidOwedTableInitialLoad = true;
     const ADMIN_PAID_OWED_CACHE_PREFIX = "adminPaidOwedClientsTable";
     const ADMIN_PAID_OWED_CACHE_EXPIRY = 5 * 60 * 1e3;
+    const HOMEPAGE_INSIGHTS_CACHE_EXPIRY = 5 * 60 * 1e3;
     const adminPaidOwedRequestVersion = 0;
     let adminPaidOwedLatestCacheIdentity = null;
     let forceAdminPaidOwedRefresh = false;
@@ -19806,6 +21335,7 @@
           processing: true,
           serverSide: false,
           searching: true,
+          scrollY: "620px",
           order: [[1, "asc"]],
           layout: {
             topStart: null,
@@ -20533,6 +22063,161 @@
         maximumFractionDigits: 2
       });
     }
+    async function loadHomepageClientInsights(isAdmin = false, reset = false) {
+      try {
+        const [sessionId, signature] = await getAuthArgs();
+        const cacheKey = isAdmin ? "adminHomepageClientInsights" : "homepageClientInsights";
+        const functionName = isAdmin ? "getAdminHomepageClientInsights" : "getHomepageClientInsights";
+        AppUtils.cachedGScriptCall(
+          cacheKey,
+          functionName,
+          [sessionId, signature],
+          (response) => {
+            if (!response || !response.health || !response.analytics) {
+              showHomepageInsightsError("Invalid client insights response.");
+              return;
+            }
+            renderHomepageClientInsights(response);
+          },
+          false,
+          reset,
+          HOMEPAGE_INSIGHTS_CACHE_EXPIRY
+        );
+      } catch (error) {
+        if (handleInvalidSessionError(error)) {
+          return;
+        }
+        showHomepageInsightsError(
+          error?.message || "Unable to load client insights."
+        );
+      }
+    }
+    function renderHomepageClientInsights(response) {
+      const health = response.health;
+      const analytics = response.analytics;
+      const setValue = (selector, value) => {
+        const element = document.querySelector(selector);
+        if (element) {
+          element.textContent = value;
+        }
+      };
+      const formatNumber = (value, decimals = 0) => (Number(value) || 0).toLocaleString("en-PH", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+      const formatPercent = (value) => `${formatNumber(value, 2)}%`;
+      setValue(
+        '[data-homepage-health="active-clients"]',
+        formatNumber(health.activeClients)
+      );
+      setValue(
+        '[data-homepage-health="online-clients"]',
+        formatNumber(health.onlineClients)
+      );
+      setValue(
+        '[data-homepage-health="idle-clients"]',
+        formatNumber(health.idleClients)
+      );
+      setValue(
+        '[data-homepage-health="owed-clients"]',
+        formatNumber(health.clientsWithOwedHours)
+      );
+      setValue(
+        '[data-homepage-health="monthly-active-clients"]',
+        formatNumber(health.clientsWithMonthlyActivity)
+      );
+      setValue(
+        '[data-homepage-health="monthly-hours"]',
+        `${formatNumber(health.totalMonthlyHours, 1)} hrs`
+      );
+      setValue(
+        '[data-homepage-analytics="total-paid"]',
+        `${formatNumber(analytics.totalPaid, 2)} hrs`
+      );
+      setValue(
+        '[data-homepage-analytics="total-owed"]',
+        `${formatNumber(analytics.totalOwed, 2)} hrs`
+      );
+      setValue(
+        '[data-homepage-analytics="collection-rate"]',
+        formatPercent(analytics.collectionRate)
+      );
+      setValue(
+        '[data-homepage-analytics="debt-exposure"]',
+        formatPercent(analytics.debtExposure)
+      );
+      setValue(
+        '[data-homepage-analytics="total-hours"]',
+        `${formatNumber(analytics.totalHours, 1)} hrs`
+      );
+      setValue(
+        '[data-homepage-analytics="total-projects"]',
+        formatNumber(analytics.totalProjects)
+      );
+      renderHomepageClientRankings(response.rankings || {});
+      const statusElement = document.querySelector(
+        "[data-homepage-insights-status]"
+      );
+      if (statusElement) {
+        const failedCount = response.failedManagers?.length || 0;
+        statusElement.hidden = !response.partial;
+        statusElement.textContent = response.partial ? `Partial organization data: ${failedCount} manager source(s) could not be loaded.` : "";
+      }
+    }
+    function renderHomepageClientRankings(rankings) {
+      const renderList = (selector, clients, metric, suffix) => {
+        const container = document.querySelector(selector);
+        if (!container) {
+          return;
+        }
+        if (!Array.isArray(clients) || !clients.length) {
+          container.innerHTML = `
+        <div class="text-muted small text-center py-3">
+          No client data available.
+        </div>
+      `;
+          return;
+        }
+        container.innerHTML = clients.map((client, index) => {
+          const name = AppUtils.escapeHtml(String(client.client || "").trim());
+          const manager = client.managerName ? `<div class="text-muted font-size-xs">${AppUtils.escapeHtml(client.managerName)}</div>` : "";
+          const value = formatAmount(client[metric]);
+          return `
+        <div class="d-flex justify-content-between align-items-center gap-3 py-2 ${index ? "border-top" : ""}">
+          <div class="min-w-0">
+            <div class="font-weight-bold text-truncate">${name}</div>
+            ${manager}
+          </div>
+          <div class="font-weight-bold text-nowrap">${value} ${suffix}</div>
+        </div>
+      `;
+        }).join("");
+      };
+      renderList(
+        '[data-homepage-ranking="highest-owed"]',
+        rankings.highestOwed,
+        "owed",
+        "hrs"
+      );
+      renderList(
+        '[data-homepage-ranking="highest-hours"]',
+        rankings.highestHours,
+        "hours",
+        "hrs"
+      );
+    }
+    function showHomepageInsightsError(message) {
+      const statusElement = document.querySelector(
+        "[data-homepage-insights-status]"
+      );
+      if (statusElement) {
+        statusElement.hidden = false;
+        statusElement.textContent = message;
+      }
+      document.querySelectorAll("[data-homepage-health], [data-homepage-analytics]").forEach((element) => {
+        element.textContent = "\u2014";
+      });
+    }
     async function renderAdminActivePaidOwedClients(debug = false, reset = false, callback) {
       const log = (...args) => debug && console.log(...args);
       const tableId = ACTIVE_CLIENTS_TABLE_ID;
@@ -20609,6 +22294,7 @@
           searching: true,
           order: [[1, "asc"]],
           scrollX: false,
+          scrollY: "620px",
           layout: {
             topStart: null,
             topEnd: null,
@@ -21023,6 +22709,7 @@
       renderActivePaidOwedClients,
       renderActiveClients,
       renderAdminActivePaidOwedClients,
+      loadHomepageClientInsights,
       destroy
     };
   })();
@@ -24050,10 +25737,16 @@
         el.style.width = "0%";
         el.setAttribute("aria-valuenow", "0");
       });
+      container.querySelectorAll("[data-performance-ring]").forEach((ring) => {
+        ring.style.setProperty("--performance-progress", "0%");
+      });
     }
     function setPerformanceError(container, growthEl) {
       container.querySelectorAll(".widget-numbers").forEach((el) => {
         el.textContent = "-";
+      });
+      container.querySelectorAll("[data-performance-ring]").forEach((ring) => {
+        ring.style.setProperty("--performance-progress", "0%");
       });
       if (growthEl) {
         growthEl.textContent = "-";
@@ -24072,6 +25765,9 @@
         const numericValue = Number(value) || 0;
         const displayValue = numericValue.toFixed(1);
         const progressValue = Math.max(0, Math.min(100, numericValue));
+        if (index === 0) {
+          updatePerformanceRing(container, suffix, progressValue);
+        }
         if (percentEl) {
           percentEl.textContent = `${displayValue}%`;
         }
@@ -24110,6 +25806,13 @@
       growthEl.classList.remove("text-success", "text-danger", "text-warning");
       growthEl.classList.add(growthClass);
       growthEl.innerHTML = `${growthIcon} ${displayValue}%`;
+    }
+    function updatePerformanceRing(container, suffix, progressValue) {
+      const ring = container.querySelector(`[data-performance-ring="${suffix}"]`);
+      if (!ring) {
+        return;
+      }
+      ring.style.setProperty("--performance-progress", `${progressValue}%`);
     }
     async function loadAdminPerformanceSummary(containerId, growthId, yearType, reset = false) {
       const container = document.getElementById(containerId);
@@ -24211,6 +25914,7 @@
       clientRankings.renderAdminRankings();
       ProjectRankings.renderAdminTopProjects();
       ClientDataService.renderAdminActivePaidOwedClients();
+      ClientDataService.loadHomepageClientInsights(true);
     }
     function loadMemberData() {
       HourSummary.loadHoursSummary("#hours-summary");
@@ -24231,6 +25935,7 @@
       clientRankings.renderTopPaidClients();
       ProjectRankings.renderTopProjects();
       ClientDataService.renderActivePaidOwedClients();
+      ClientDataService.loadHomepageClientInsights(false);
     }
     function bindEvents() {
       document.addEventListener("click", handleClientDetailsClick);
@@ -25438,8 +27143,8 @@
   // src/page-loader.js
   var PageLoaderModule = (() => {
     const DEFAULT_PAGE_META = {
-      title: "Lab Performance Dashboard",
-      desc: "Monitor all key metrics across clients, projects, and hours at a glance.",
+      title: "GCB Operations Dashboard",
+      desc: "A central view of client activity, project performance, tracked hours, and operational progress.",
       icon: "pe-7s-graph2 icon-gradient bg-malibu-beach"
     };
     const gradientBgs = [
@@ -25474,133 +27179,133 @@
     }
     const pageMeta = {
       clientDirectory: {
-        title: "Client Directory",
-        desc: "Browse and manage all clients in one place.",
+        title: "Client Portfolio",
+        desc: "Explore client accounts, associated projects, and overall client activity.",
         icon: "pe-7s-users icon-gradient " + getGradientBg(0)
       },
       clientRecords: {
-        title: "Client Records",
-        desc: "View client work records and manage invoiced, paid, and unpaid statuses.",
+        title: "Work & Billing Records",
+        desc: "Review tracked work records and monitor paid, unpaid, invoiced, and other billing statuses.",
         icon: "pe-7s-note2 icon-gradient " + getGradientBg(9)
       },
       clientActivity: {
-        title: "Client Activity",
-        desc: "Monitor client activity and recent work in real time.",
+        title: "Activity Insights",
+        desc: "Review recent work activity, completed tasks, and recorded hours.",
         icon: "pe-7s-hourglass icon-gradient " + getGradientBg(1)
       },
       clientRankings: {
-        title: "Client Ranking",
-        desc: "Performance leaders across your client portfolio.",
+        title: "Client Performance",
+        desc: "Compare client activity, tracked hours, collections, and performance indicators.",
         icon: "pe-7s-medal icon-gradient " + getGradientBg(2)
       },
       clientDetails: {
-        title: "Client Details",
-        desc: "View client information, activity, projects, and account records.",
+        title: "Account Overview",
+        desc: "Explore client information, associated projects, activity, and work records.",
         icon: "pe-7s-id icon-gradient " + getGradientBg(0)
       },
       clientOpportunities: {
-        title: "Client Opportunities",
-        desc: "Track approved upsell work and hourly client opportunities.",
+        title: "Growth Opportunities",
+        desc: "Identify potential upsells, legacy accounts, and hourly service opportunities.",
         icon: "pe-7s-target icon-gradient " + getGradientBg(3)
       },
       dailyOverview: {
-        title: "Daily Overview",
-        desc: "See daily performance at a glance.",
+        title: "Daily Performance",
+        desc: "Review daily work activity, recorded hours, and performance indicators.",
         icon: "pe-7s-graph3 icon-gradient " + getGradientBg(4)
       },
       growthComparisonOverview: {
-        title: "Growth Comparison Overview",
-        desc: "Track growth and spot trends quickly.",
+        title: "Growth & Trends",
+        desc: "Compare performance over time and identify changes in productivity and tracked hours.",
         icon: "pe-7s-graph3 icon-gradient " + getGradientBg(5)
       },
       monthlyOverview: {
-        title: "Monthly Overview",
-        desc: "See monthly performance at a glance.",
+        title: "Monthly Performance",
+        desc: "Analyze monthly activity, tracked hours, and performance trends.",
         icon: "pe-7s-graph3 icon-gradient " + getGradientBg(6)
       },
       yearlyOverview: {
-        title: "Yearly Overview",
-        desc: "See yearly trends and progress at a glance.",
+        title: "Annual Performance",
+        desc: "Explore yearly activity, performance trends, and progress over time.",
         icon: "pe-7s-graph3 icon-gradient " + getGradientBg(7)
       },
       projectDirectory: {
-        title: "Project Directory",
-        desc: "View and manage all projects.",
+        title: "Project Portfolio",
+        desc: "Explore projects, review their details, and monitor project activity.",
         icon: "pe-7s-portfolio icon-gradient " + getGradientBg(8)
       },
       projectRankings: {
-        title: "Project Rankings",
-        desc: "Explore project performance, activity, and rankings.",
+        title: "Project Performance",
+        desc: "Compare project activity, tracked hours, and performance rankings.",
         icon: "pe-7s-graph2 icon-gradient " + getGradientBg(9)
       },
       billingOverview: {
-        title: "Billing Overview",
-        desc: "Overview of billing status and tracked hours.",
+        title: "Billing & Hours",
+        desc: "Review tracked hours, billing statuses, and monthly billing activity.",
         icon: "pe-7s-graph icon-gradient " + getGradientBg(20)
       },
       billingPaidHours: {
-        title: "Paid Hours Summary",
-        desc: "Overview of hours currently marked as paid.",
+        title: "Paid Work Summary",
+        desc: "Review paid hours, related records, and the clients and projects with paid work.",
         icon: "pe-7s-cash icon-gradient " + getGradientBg(10)
       },
       billingOwedHours: {
-        title: "Owed Hours Summary",
-        desc: "Overview of hours currently marked as unpaid or invoiced.",
+        title: "Outstanding Work Summary",
+        desc: "Review unpaid and invoiced hours, related records, and outstanding work.",
         icon: "pe-7s-cash icon-gradient " + getGradientBg(11)
       },
       billingInvoiceStatus: {
-        title: "Invoice Status",
-        desc: "Overview of hours and records currently marked as invoiced.",
+        title: "Invoice Tracking",
+        desc: "Monitor invoiced hours, related records, and billing entries awaiting status updates.",
         icon: "pe-7s-note icon-gradient " + getGradientBg(12)
       },
       performanceOverview: {
-        title: "Performance Overview",
-        desc: "Overview of current-year hours, targets, and performance.",
+        title: "Performance Insights",
+        desc: "Review yearly hours, performance targets, completed tasks, and progress.",
         icon: "pe-7s-graph1 icon-gradient " + getGradientBg(13)
       },
       performanceTarget: {
-        title: "Performance Targets",
-        desc: "View goals, targets, achievements, and progress toward expected results.",
+        title: "Goals & Progress",
+        desc: "Monitor daily, monthly, and annual targets alongside actual performance.",
         icon: "pe-7s-target icon-gradient " + getGradientBg(14)
       },
       performanceProductivity: {
-        title: "Productivity",
-        desc: "Track work output, hours per task, and estimated hour value.",
+        title: "Work Productivity",
+        desc: "Analyze completed tasks, hours per task, and estimated productivity value.",
         icon: "pe-7s-graph3 icon-gradient " + getGradientBg(14)
       },
       reportsDataExport: {
-        title: "Report Center",
-        desc: "View, generate, and manage reports.",
+        title: "Reporting Workspace",
+        desc: "Access report history, generate PDF reports, and export billing records.",
         icon: "pe-7s-download icon-gradient " + getGradientBg(15)
       },
       reportsOrganizationReport: {
-        title: "Report Center",
-        desc: "Admin View, generate, and manage reports.",
+        title: "Organization Reporting",
+        desc: "Generate consolidated reports and review organization-wide reporting history.",
         icon: "pe-7s-download icon-gradient " + getGradientBg(11)
       },
       reportsMonthlyReport: {
-        title: "Monthly Reports",
-        desc: "Generate and manage monthly productivity reports.",
+        title: "Monthly Reporting",
+        desc: "Generate, access, and manage monthly productivity reports.",
         icon: "pe-7s-download icon-gradient " + getGradientBg(16)
       },
       reportsAnnualReport: {
-        title: "Annual Reports",
-        desc: "Generate and manage annual productivity reports.",
+        title: "Annual Reporting",
+        desc: "Generate, access, and manage annual productivity reports.",
         icon: "pe-7s-download icon-gradient " + getGradientBg(17)
       },
       settingsConfiguration: {
-        title: "Settings",
-        desc: "Control system configurations and customize platform behavior.",
+        title: "Platform Preferences",
+        desc: "Configure system settings and customize platform behavior.",
         icon: "pe-7s-config icon-gradient " + getGradientBg(18)
       },
       integrationsConfiguration: {
-        title: "Integrations",
-        desc: "Set up and verify connections to external services used by the platform.",
+        title: "Connected Services",
+        desc: "Configure and verify external services connected to the platform.",
         icon: "pe-7s-config icon-gradient " + getGradientBg(19)
       },
       manageUsers: {
-        title: "Manage Users",
-        desc: "Manage user access, roles, capabilities, and account status.",
+        title: "Access Management",
+        desc: "Manage user accounts, access roles, capabilities, and account status.",
         icon: "pe-7s-users icon-gradient " + getGradientBg(20)
       }
     };
@@ -31115,7 +32820,6 @@
           lengthChange: false,
           searching: false,
           order: [[0, "desc"]],
-          hideAllControls: true,
           scrollY: "450px",
           columns: [
             {
@@ -32548,6 +34252,7 @@
     const selectedRecords = /* @__PURE__ */ new Map();
     let dateRangePicker = null;
     const visibleRecords = /* @__PURE__ */ new Map();
+    const refreshedManagerClientIds = /* @__PURE__ */ new Set();
     let hasInitialTableLoadCompleted = false;
     function escapeHtml(value) {
       return String(value ?? "").replace(
@@ -32988,11 +34693,13 @@
     async function loadManagerSummary() {
       if (!managerId || !clients.length) {
         resetManagerSummary();
+        setSummaryLoading("manager", false);
         return;
       }
       const requestVersion = ++managerSummaryRequestVersion;
       const requestManagerId = managerId;
       const dateRange = getSelectedDateRange();
+      setSummaryLoading("manager", true);
       try {
         const response = await callServer("getAdminClientRecordsManagerSummary", [
           {
@@ -33013,6 +34720,10 @@
         }
         console.error("[ClientRecords] Manager summary error:", error);
         resetManagerSummary();
+      } finally {
+        if (requestVersion === managerSummaryRequestVersion && managerId === requestManagerId) {
+          setSummaryLoading("manager", false);
+        }
       }
     }
     function setManagerSummary(summary, prefix) {
@@ -33270,9 +34981,8 @@
       updateRecordsButton();
       updateBulkControls();
       managerId = String(selectedManagerId || "").trim();
-      const manager = managers.find(
-        (item) => String(item.managerId) === managerId
-      );
+      const requestManagerId = managerId;
+      const manager = managers.find((item) => String(item.managerId) === managerId);
       managerName = manager?.managerName || "";
       clientName = "";
       clientNames = [];
@@ -33305,54 +35015,104 @@
         target: "#client-records-feedback",
         type: "info"
       });
+      const cacheKey = `adminClientRecords_managerClients_${requestManagerId}`;
+      const shouldRefresh = !refreshedManagerClientIds.has(requestManagerId);
+      if (shouldRefresh) {
+        refreshedManagerClientIds.add(requestManagerId);
+      }
+      let lastClientDataKey = null;
       try {
-        const result = await callServer("getAdminManagerClientDetails", [
-          managerId
-        ]);
-        if (destroyed || version !== fetchVersion) {
-          return;
-        }
-        clients = Array.isArray(result?.clients) ? result.clients.filter((client) => client?.name).sort((a, b) => a.name.localeCompare(b.name)) : [];
-        loadManagerSummary();
-        const filteredClients = getFilteredClients();
-        populateSelect(
-          getElement("client-records-client"),
-          filteredClients,
-          filteredClients.length ? "Select client" : "No matching clients",
-          (client) => client.name,
-          (client) => client.name
+        AppUtils.cachedGScriptCall(
+          cacheKey,
+          "getAdminManagerClientDetails",
+          [requestManagerId],
+          // Called immediately with cached data, then again with fresh data.
+          (result) => {
+            if (destroyed || version !== fetchVersion || managerId !== requestManagerId) {
+              return;
+            }
+            const clientDataKey = JSON.stringify(result?.clients || []);
+            if (clientDataKey === lastClientDataKey) {
+              return;
+            }
+            lastClientDataKey = clientDataKey;
+            clients = Array.isArray(result?.clients) ? result.clients.filter((client) => client?.name).sort((a, b) => a.name.localeCompare(b.name)) : [];
+            if (!clients.length) {
+              resetManagerSummary();
+              resetSelect(
+                getElement("client-records-client"),
+                "No clients available",
+                true
+              );
+              AppUtils.showFeedback(`No clients were found for ${managerName}.`, {
+                target: "#client-records-feedback",
+                type: "info"
+              });
+              return;
+            }
+            loadManagerSummary();
+            const filteredClients = getFilteredClients();
+            populateSelect(
+              getElement("client-records-client"),
+              filteredClients,
+              filteredClients.length ? "Select client" : "No matching clients",
+              (client) => client.name,
+              (client) => client.name
+            );
+            renderActiveFilters();
+            AppUtils.showFeedback("", {
+              target: "#client-records-feedback"
+            });
+          },
+          false,
+          // log
+          shouldRefresh,
+          // reset: refresh on first visit this page load
+          24 * 60 * 60 * 1e3,
+          // cache expiry: 24 hours
+          null,
+          // onFreshData: callback already handles fresh data
+          // Background refresh error handling.
+          (error) => {
+            refreshedManagerClientIds.delete(requestManagerId);
+            if (destroyed || version !== fetchVersion || managerId !== requestManagerId) {
+              return;
+            }
+            if (clients.length) {
+              AppUtils.showFeedback(
+                "Showing saved client data. Unable to refresh the latest client list.",
+                {
+                  target: "#client-records-feedback",
+                  type: "error"
+                }
+              );
+            } else {
+              resetSelect(
+                getElement("client-records-client"),
+                "Unable to load clients",
+                true
+              );
+              AppUtils.showFeedback("Unable to load the manager's clients.", {
+                target: "#client-records-feedback",
+                type: "error"
+              });
+            }
+            console.error(
+              "[ClientRecords] Error loading manager clients:",
+              error?.message || error
+            );
+          }
         );
-        if (!clients.length) {
-          resetSelect(
-            getElement("client-records-client"),
-            "No clients available",
-            true
-          );
-          AppUtils.showFeedback(`No clients were found for ${managerName}.`, {
-            target: "#client-records-feedback",
-            type: "info"
-          });
-          return;
-        }
-        renderActiveFilters();
-        AppUtils.showFeedback("", {
-          target: "#client-records-feedback"
-        });
       } catch (error) {
-        if (destroyed || version !== fetchVersion) {
+        refreshedManagerClientIds.delete(requestManagerId);
+        if (destroyed || version !== fetchVersion || managerId !== requestManagerId) {
           return;
         }
-        resetSelect(
-          getElement("client-records-client"),
-          "Unable to load clients",
-          true
-        );
-        const message = "Unable to load the manager's clients.";
-        AppUtils.showFeedback(message, {
+        AppUtils.showFeedback("Unable to load the manager's clients.", {
           target: "#client-records-feedback",
           type: "error"
         });
-        console.error("[ClientRecords] Error:", error?.message || message);
+        console.error("[ClientRecords] Error:", error?.message || error);
       }
     }
     function loadClient(names) {
@@ -33403,6 +35163,15 @@
         });
         console.error("[ClientRecords] Error:", error?.message || message);
       }
+    }
+    function setSummaryLoading(type, loading) {
+      const id = type === "manager" ? "client-records-manager-summary-loading" : "client-records-summary-loading";
+      const element = getElement(id);
+      if (!element) {
+        return;
+      }
+      element.classList.toggle("d-none", !loading);
+      element.classList.toggle("d-flex", loading);
     }
     function clearRecordCache() {
       AppUtils.cacheClearByPrefix(CACHE_PREFIX);
@@ -33531,6 +35300,7 @@
         sheetUrl = response.sheetUrl;
         updateSheetLink();
       }
+      setSummaryLoading("client", true);
       DataTableModule.clearLoaderDelay(TABLE_ID, MOBILE_ID);
       TableModule.hideMobileStackLoader(MOBILE_ID);
     }
@@ -33820,6 +35590,7 @@
             getKey: getBatchCacheKey,
             isCurrent: isCurrentCache,
             onCacheMiss: () => {
+              setSummaryLoading("client", true);
               if (hasInitialTableLoadCompleted) {
                 return;
               }
@@ -33832,12 +35603,17 @@
             onCachedData: (response) => {
               hasInitialTableLoadCompleted = true;
               handleCachedResponse(response);
+              setSummaryLoading("client", false);
             },
             onFreshData: (response, context, request, isBackground) => {
               hasInitialTableLoadCompleted = true;
               handleCachedResponse(response);
+              setSummaryLoading("client", false);
             },
-            onError: handleTableError,
+            onError: (error) => {
+              setSummaryLoading("client", false);
+              handleTableError(error);
+            },
             errorResponse: {
               data: [],
               recordsTotal: 0,
@@ -35707,33 +37483,135 @@
       error.textContent = "";
       error.classList.add("d-none");
     }
-    function requestLoginUrl() {
+    const GITHUB_ORIGIN = "https://gcbops.github.io";
+    function requestLoginUrl(openerOrigin = "", loginAttemptKey = "") {
       return new Promise((resolve, reject) => {
-        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).createGcbLoginUrl();
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).createGcbLoginUrl(openerOrigin, loginAttemptKey);
+      });
+    }
+    function requestGcbOAuthLoginResult(loginAttemptKey) {
+      return new Promise((resolve, reject) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getGcbOAuthLoginResult(loginAttemptKey);
       });
     }
     async function login() {
       clearError();
       setLoading(true);
+      const isEmbedded = window.parent !== window && window.GCB_IS_GITHUB_EMBEDDED === true;
+      let popup = null;
+      let loginAttemptKey = "";
+      let polling = false;
+      if (isEmbedded) {
+        popup = window.open(
+          "about:blank",
+          "gcbGoogleAuth",
+          "popup=yes,width=520,height=720,resizable=yes,scrollbars=yes"
+        );
+      }
       try {
-        const loginUrl = await requestLoginUrl();
+        const popupAvailable = isEmbedded && popup && !popup.closed;
+        if (popupAvailable) {
+          const randomBytes = new Uint8Array(32);
+          if (!window.crypto?.getRandomValues) {
+            throw new Error(
+              "Secure browser authentication is unavailable. Please try another browser."
+            );
+          }
+          window.crypto.getRandomValues(randomBytes);
+          loginAttemptKey = btoa(String.fromCharCode(...randomBytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        }
+        const openerOrigin = popupAvailable ? window.location.origin : "";
+        console.log("[GCB Login] Starting authentication:", {
+          isEmbedded,
+          popupCreated: !!popup,
+          popupAvailable: !!popupAvailable,
+          openerOrigin
+        });
+        const loginUrl = await requestLoginUrl(openerOrigin, loginAttemptKey);
         if (!loginUrl) {
           throw new Error("Google login URL was not returned.");
         }
-        if (window.parent !== window && window.GCB_IS_GITHUB_EMBEDDED === true) {
+        if (popupAvailable && !popup.closed) {
+          popup.location.replace(loginUrl);
+          polling = true;
+          const POLL_INTERVAL = 1500;
+          const POLL_TIMEOUT = 11e4;
+          const startedAt = Date.now();
+          const pollForResult = async () => {
+            if (!polling) {
+              return;
+            }
+            if (Date.now() - startedAt >= POLL_TIMEOUT) {
+              polling = false;
+              setLoading(false);
+              showError("Authentication timed out. Please try signing in again.");
+              if (!popup.closed) {
+                popup.close();
+              }
+              return;
+            }
+            try {
+              const result = await requestGcbOAuthLoginResult(loginAttemptKey);
+              if (!polling) {
+                return;
+              }
+              if (result?.status === "success" && result.ticket) {
+                polling = false;
+                window.top.postMessage(
+                  {
+                    type: "GCB_AUTH_POPUP_SUCCESS",
+                    ticket: result.ticket
+                  },
+                  GITHUB_ORIGIN
+                );
+                console.log(
+                  "[GCB Login] Authentication completed. Handoff sent to wrapper."
+                );
+                setLoading(false);
+                return;
+              }
+              if (result?.status === "invalid" || result?.status === "expired") {
+                throw new Error(
+                  "The authentication handoff expired. Please try again."
+                );
+              }
+            } catch (error) {
+              console.error("[GCB Login] Authentication polling failed:", error);
+              polling = false;
+              setLoading(false);
+              showError(
+                error?.message || "Unable to verify authentication. Please try again."
+              );
+              if (!popup.closed) {
+                popup.close();
+              }
+              return;
+            }
+            if (polling) {
+              setTimeout(pollForResult, POLL_INTERVAL);
+            }
+          };
+          setTimeout(pollForResult, POLL_INTERVAL);
+          return;
+        }
+        if (isEmbedded) {
           window.top.postMessage(
             {
               type: "GCB_LOGIN_REQUEST",
               url: loginUrl
             },
-            "https://gcbops.github.io"
+            GITHUB_ORIGIN
           );
+          setLoading(false);
           return;
         }
         setLoading(false);
         window.location.href = loginUrl;
       } catch (error) {
         console.error("[GCB Login] Failed to start login:", error);
+        if (popup && !popup.closed) {
+          popup.close();
+        }
         showError(error?.message || "Unable to start Google sign-in.");
         setLoading(false);
       }

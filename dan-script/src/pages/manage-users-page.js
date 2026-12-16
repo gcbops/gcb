@@ -3,6 +3,7 @@ import {
   handleInvalidSessionError,
 } from "../auth/auth-error-handler.js";
 import { DataTableModule } from "../components/data-table.js";
+import { TableModule } from "../tables/tables.js";
 import { AppUtils } from "../utils/utils.js";
 
 const manageUsersPage = (() => {
@@ -21,6 +22,8 @@ const manageUsersPage = (() => {
   let users = [];
   let options = { roles: [], capabilities: [] };
   let savingEmails = new Set();
+
+  const deletingEmails = new Set();
 
   const $ = window.jQuery;
 
@@ -81,29 +84,770 @@ const manageUsersPage = (() => {
       <td class="action-btn-group" role="cell">
         <button
           type="button"
-          class="p-0 btn border-0"
+          class="p-0 btn border-0 me-2"
           data-manage-action="edit"
           data-email="${escapeHtml(user.email)}"
           title="Edit user"
+          aria-label="Edit user"
         >
           <i class="pe-7s-edit"></i>
+        </button>
+
+        <button
+          type="button"
+          class="p-0 btn border-0 text-danger"
+          data-manage-action="delete"
+          data-email="${escapeHtml(user.email)}"
+          title="Remove account access"
+          aria-label="Remove account access"
+        >
+          <i class="pe-7s-trash"></i>
         </button>
       </td>
     </tr>
   `;
   }
 
+  function renderUsersMobile(rows = []) {
+    const container = document.getElementById("manage-users-table-mobile");
+
+    if (!container) {
+      return;
+    }
+
+    container.replaceChildren();
+
+    if (!rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "admin-client-empty";
+
+      const icon = document.createElement("i");
+      icon.className = "pe-7s-users";
+
+      const title = document.createElement("strong");
+      title.textContent = "No users found";
+
+      const description = document.createElement("span");
+      description.textContent =
+        "There are no authorized user accounts to display.";
+
+      empty.append(icon, title, description);
+      container.appendChild(empty);
+
+      return;
+    }
+
+    rows.forEach((row) => {
+      const getCell = (index) => {
+        const value = row?.cells ? row.cells[index] : row?.[index];
+
+        if (value === null || value === undefined) {
+          return null;
+        }
+
+        if (value instanceof HTMLElement) {
+          return value;
+        }
+
+        const element = document.createElement("div");
+        element.innerHTML = String(value);
+
+        return element;
+      };
+
+      const getText = (index) => getCell(index)?.textContent?.trim() || "";
+
+      const card = document.createElement("div");
+      card.className = "table-details-mobile-stack-card";
+
+      // HEADER: EMAIL + STATUS
+      const heading = document.createElement("div");
+      heading.className = "table-details-mobile-stack-heading";
+
+      const identity = document.createElement("div");
+      identity.className = "table-details-mobile-stack-identity";
+
+      const email = document.createElement("strong");
+      email.className = "text-break";
+      email.textContent = getText(1) || "Unknown user";
+
+      const onlineCell = getCell(0);
+      const onlineBadge = onlineCell?.querySelector(".badge");
+
+      const identityMeta = document.createElement("div");
+      identityMeta.className = "d-flex align-items-center gap-2 mt-1";
+
+      if (onlineBadge) {
+        identityMeta.appendChild(onlineBadge.cloneNode(true));
+      }
+
+      identity.append(email, identityMeta);
+
+      // ACTIONS
+      const actions = document.createElement("div");
+      actions.className = "d-flex align-items-center gap-2 flex-shrink-0";
+
+      const actionCell = getCell(6);
+
+      actionCell?.querySelectorAll("button").forEach((button) => {
+        actions.appendChild(button.cloneNode(true));
+      });
+
+      heading.append(identity, actions);
+
+      // DETAILS
+      const details = document.createElement("div");
+      details.className = "table-details-mobile-stack-details";
+
+      const addDetail = (label, value) => {
+        const item = document.createElement("div");
+        item.className =
+          "d-flex align-items-start justify-content-between gap-3 py-1";
+
+        const title = document.createElement("span");
+        title.className = "text-muted font-size-xs";
+        title.textContent = label;
+
+        const content = document.createElement("span");
+        content.className = "font-size-xs text-end text-break";
+        content.textContent = value || "—";
+
+        item.append(title, content);
+        details.appendChild(item);
+      };
+
+      // ACCOUNT STATUS
+      const enabledCell = getCell(2);
+      const enabledBadge = enabledCell?.querySelector(".badge");
+
+      const enabledRow = document.createElement("div");
+      enabledRow.className =
+        "d-flex align-items-center justify-content-between gap-3 py-1";
+
+      const enabledLabel = document.createElement("span");
+      enabledLabel.className = "text-muted font-size-xs";
+      enabledLabel.textContent = "Account";
+
+      const enabledValue = document.createElement("span");
+
+      if (enabledBadge) {
+        enabledValue.appendChild(enabledBadge.cloneNode(true));
+      } else {
+        enabledValue.textContent = getText(2) || "—";
+      }
+
+      enabledRow.append(enabledLabel, enabledValue);
+      details.appendChild(enabledRow);
+
+      addDetail("Role", getText(3));
+
+      // CAPABILITIES
+      const capabilityCell = getCell(4);
+      const capabilityBadge = capabilityCell?.querySelector(".badge");
+
+      const capabilityRow = document.createElement("div");
+      capabilityRow.className =
+        "d-flex align-items-center justify-content-between gap-3 py-1";
+
+      const capabilityLabel = document.createElement("span");
+      capabilityLabel.className = "text-muted font-size-xs";
+      capabilityLabel.textContent = "Capabilities";
+
+      const capabilityValue = document.createElement("span");
+      capabilityValue.className = "text-end";
+
+      if (capabilityBadge) {
+        capabilityValue.appendChild(capabilityBadge.cloneNode(true));
+      } else {
+        capabilityValue.textContent = "—";
+      }
+
+      capabilityRow.append(capabilityLabel, capabilityValue);
+      details.appendChild(capabilityRow);
+
+      addDetail("Notes", getText(5));
+
+      card.append(heading, details);
+      container.appendChild(card);
+    });
+  }
+
+  function renderDeleteModalStep($modal, stage, email, message = "") {
+    const $body = $modal.find("#manage-user-delete-content");
+    const $footer = $modal.find("#manage-user-delete-footer");
+
+    const feedback = message
+      ? `<div class="alert alert-info py-2 small mb-3">${escapeHtml(message)}</div>`
+      : "";
+
+    if (stage === "request") {
+      $body.html(`
+        ${feedback}
+
+        <div class="d-flex align-items-center justify-content-center gap-3 mb-3">
+          <div class="rounded-circle bg-danger-subtle text-danger p-3">
+            <i class="fa fa-user-xmark fs-5"></i>
+          </div>
+
+          <div>
+            <div class="fw-semibold">Remove account access?</div>
+            <div class="text-muted small text-break">${escapeHtml(email)}</div>
+          </div>
+        </div>
+
+        <p class="small text-muted mb-3">
+          This action permanently removes the account from Authorized Users.
+          If the account belongs to a manager, the manager record will be
+          disabled while its spreadsheet, folders, clients, and historical
+          records are preserved.
+        </p>
+
+        <div class="alert alert-warning small mb-0">
+          <i class="fa fa-shield-halved me-1"></i>
+          Email verification is required before this action can proceed.
+        </div>
+
+        <p class="text-muted small mt-3 mb-0">
+          The verification code will be sent to the configured GCB security
+          mailbox.
+        </p>
+      `);
+
+      $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-danger"
+          data-delete-action="request"
+        >
+          <i class="fa fa-envelope me-1"></i>
+          Send verification code
+        </button>
+      `);
+
+      return;
+    }
+
+    if (stage === "verify") {
+      $body.html(`
+        ${feedback}
+
+        <div class="mb-3">
+          <div class="fw-semibold mb-1">Verify your request</div>
+          <div class="text-muted small">
+            Enter the 8-digit verification code sent to the GCB security mailbox.
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="manage-user-delete-otp">
+            Verification code
+          </label>
+
+          <input
+            type="text"
+            id="manage-user-delete-otp"
+            class="form-control text-center fw-semibold"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="8"
+            placeholder="Enter 8-digit code"
+          >
+        </div>
+
+        <div class="small text-muted">
+          The code expires after 5 minutes. You have a limited number of
+          verification attempts.
+        </div>
+      `);
+
+      $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-gc"
+          data-delete-action="verify"
+        >
+          <i class="fa fa-check me-1"></i>
+          Verify code
+        </button>
+      `);
+
+      return;
+    }
+
+    if (stage === "confirm") {
+      $body.html(`
+        ${feedback}
+
+        <div class="alert alert-danger small">
+          <i class="fa fa-triangle-exclamation me-1"></i>
+          Verification successful. This is the final step. The account
+          authorization will be permanently removed.
+        </div>
+
+        <div class="mb-3">
+          <div class="small text-muted mb-1">Account to be removed</div>
+          <div class="fw-semibold text-break">${escapeHtml(email)}</div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="manage-user-delete-confirm-email">
+            Type the account email to confirm
+          </label>
+
+          <input
+            type="email"
+            id="manage-user-delete-confirm-email"
+            class="form-control"
+            autocomplete="off"
+            placeholder="${escapeHtml(email)}"
+          >
+
+          <div class="form-text">
+            Enter the exact email address shown above.
+          </div>
+        </div>
+      `);
+
+      $footer.html(`
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          data-delete-action="cancel"
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-danger"
+          data-delete-action="confirm"
+        >
+          <i class="fa fa-trash me-1"></i>
+          Permanently remove access
+        </button>
+      `);
+    }
+  }
+
+  function openDeleteModal(email) {
+    const user = users.find(
+      (item) => String(item.email).toLowerCase() === String(email).toLowerCase(),
+    );
+
+    if (!user || deletingEmails.has(user.email)) {
+      return;
+    }
+
+    let deletionToken = "";
+    let currentStage = "request";
+    let isSubmitting = false;
+
+    AppUtils.openModal(MODAL_ID, {
+      size: "md",
+      placement: "center",
+      scrollable: true,
+
+      header: `
+        <strong>Remove Account Access</strong>
+        <div class="small text-muted ms-2">
+          <i class="fa fa-user-shield"></i>
+          Security verification required
+        </div>
+      `,
+
+      body: `
+        <div id="manage-user-delete-content"></div>
+      `,
+
+      footer: `
+        <div
+          id="manage-user-delete-footer"
+          class="d-flex justify-content-end gap-2"
+        ></div>
+      `,
+
+      onOpen($modal) {
+        $modal.off(MODAL_NS);
+
+        renderDeleteModalStep($modal, "request", user.email);
+
+        function setActionLoading($button, newTxt) {
+          return AppUtils.setButtonLoading($button[0], newTxt);
+        }
+
+        function showFailure(message) {
+          renderDeleteModalStep($modal, currentStage, user.email, message);
+        }
+
+        async function dispatchRequest($button) {
+          if (isSubmitting) {
+            return;
+          }
+
+          isSubmitting = true;
+
+          const loading = setActionLoading(
+            $button,
+            "Sending verification code",
+          );
+
+          try {
+            const [sessionId, signature] = await getAuth();
+
+            AppUtils.gScriptRun({
+              gscriptFunc: "requestAdminAccountDeletionOTP",
+              args: [sessionId, signature, user.email],
+
+              onSuccess: (result) => {
+                isSubmitting = false;
+                loading.restore();
+
+                if (!result?.success) {
+                  showFailure(
+                    result?.message || "Unable to send the verification code.",
+                  );
+                  return;
+                }
+
+                currentStage = "verify";
+
+                renderDeleteModalStep(
+                  $modal,
+                  "verify",
+                  user.email,
+                  result.message ||
+                    "A verification code has been sent to the security mailbox.",
+                );
+
+                $modal.find("#manage-user-delete-otp").trigger("focus");
+              },
+
+              onError: (error) => {
+                isSubmitting = false;
+                loading.restore();
+
+                if (handleInvalidSessionError(error)) {
+                  return;
+                }
+
+                showFailure(
+                  error?.message || "Unable to request the verification code.",
+                );
+              },
+            });
+          } catch (error) {
+            isSubmitting = false;
+            loading.restore();
+
+            if (handleInvalidSessionError(error)) {
+              return;
+            }
+
+            showFailure(
+              error?.message || "Unable to retrieve authentication details.",
+            );
+          }
+        }
+
+        async function dispatchVerification($button) {
+          if (isSubmitting) {
+            return;
+          }
+
+          const otp = String(
+            $modal.find("#manage-user-delete-otp").val() || "",
+          ).trim();
+
+          if (!/^\d{8}$/.test(otp)) {
+            showFailure("Enter the valid 8-digit verification code.");
+            $modal.find("#manage-user-delete-otp").trigger("focus");
+            return;
+          }
+
+          isSubmitting = true;
+
+          const loading = setActionLoading(
+            $button,
+            "Verifying authenticity",
+          );
+
+          try {
+            const [sessionId, signature] = await getAuth();
+
+            AppUtils.gScriptRun({
+              gscriptFunc: "verifyAdminAccountDeletionOTP",
+              args: [sessionId, signature, user.email, otp],
+
+              onSuccess: (result) => {
+                isSubmitting = false;
+                loading.restore();
+
+                if (!result?.success || !result.deletionToken) {
+                  showFailure(
+                    result?.message || "Verification was unsuccessful.",
+                  );
+                  return;
+                }
+
+                deletionToken = result.deletionToken;
+                currentStage = "confirm";
+
+                renderDeleteModalStep(
+                  $modal,
+                  "confirm",
+                  user.email,
+                  "Verification successful. Confirm the account email to continue.",
+                );
+
+                $modal.find("#manage-user-delete-confirm-email").trigger("focus");
+              },
+
+              onError: (error) => {
+                isSubmitting = false;
+                loading.restore();
+
+                if (handleInvalidSessionError(error)) {
+                  return;
+                }
+
+                showFailure(error?.message || "Unable to verify the code.");
+              },
+            });
+          } catch (error) {
+            isSubmitting = false;
+            loading.restore();
+
+            if (handleInvalidSessionError(error)) {
+              return;
+            }
+
+            showFailure(
+              error?.message || "Unable to retrieve authentication details.",
+            );
+          }
+        }
+
+        async function dispatchDeletion($button) {
+          if (isSubmitting || !deletionToken) {
+            return;
+          }
+
+          const confirmationEmail = String(
+            $modal.find("#manage-user-delete-confirm-email").val() || "",
+          )
+            .trim()
+            .toLowerCase();
+
+          if (confirmationEmail !== user.email.trim().toLowerCase()) {
+            showFailure(
+              "The confirmation email does not match the target account.",
+            );
+            $modal.find("#manage-user-delete-confirm-email").trigger("focus");
+            return;
+          }
+
+          if (deletingEmails.has(user.email)) {
+            return;
+          }
+
+          isSubmitting = true;
+          deletingEmails.add(user.email);
+
+          const loading = setActionLoading(
+            $button,
+            "Removing the account",
+          );
+
+          try {
+            const [sessionId, signature] = await getAuth();
+
+            AppUtils.gScriptRun({
+              gscriptFunc: "deleteAdminAuthorizedUser",
+              args: [
+                sessionId,
+                signature,
+                user.email,
+                deletionToken,
+                confirmationEmail,
+              ],
+
+              onSuccess: (result) => {
+                isSubmitting = false;
+                deletingEmails.delete(user.email);
+                loading.restore();
+
+                if (!result?.success) {
+                  deletionToken = "";
+
+                  showFailure(
+                    result?.message || "The account could not be removed.",
+                  );
+
+                  // The backend consumes the token before attempting mutation.
+                  // Require a fresh verification before another attempt.
+                  currentStage = "request";
+                  deletionToken = "";
+
+                  renderDeleteModalStep(
+                    $modal,
+                    "request",
+                    user.email,
+                    result?.message ||
+                      "Deletion was unsuccessful. Request a new verification code to try again.",
+                  );
+
+                  return;
+                }
+
+                deletionToken = "";
+                AppUtils.closeModal(MODAL_ID);
+
+                AppUtils.cacheClear(CACHE_KEY);
+
+                showMessage(
+                  [
+                    result.message || "Account access removed.",
+                    result.sessionRevocationWarning
+                      ? `Session revocation warning: ${result.sessionRevocationWarning}`
+                      : "",
+                    result.auditWarning
+                      ? `Audit warning: ${result.auditWarning}`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                  result.sessionRevocationWarning || result.auditWarning
+                    ? "warning"
+                    : "success",
+                );
+
+                refreshUsers(true);
+              },
+
+              onError: (error) => {
+                isSubmitting = false;
+                deletingEmails.delete(user.email);
+                loading.restore();
+
+                if (handleInvalidSessionError(error)) {
+                  return;
+                }
+
+                deletionToken = "";
+
+                currentStage = "request";
+
+                renderDeleteModalStep(
+                  $modal,
+                  "request",
+                  user.email,
+                  error?.message ||
+                    "Unable to complete account deletion. Request a new verification code to try again.",
+                );
+              },
+            });
+          } catch (error) {
+            isSubmitting = false;
+            deletingEmails.delete(user.email);
+            loading.restore();
+
+            if (handleInvalidSessionError(error)) {
+              return;
+            }
+
+            deletionToken = "";
+            currentStage = "request";
+
+            renderDeleteModalStep(
+              $modal,
+              "request",
+              user.email,
+              error?.message || "Unable to retrieve authentication details.",
+            );
+          }
+        }
+
+        $modal.on(`click${MODAL_NS}`, '[data-delete-action="cancel"]', () => {
+          if (isSubmitting) {
+            return;
+          }
+
+          deletionToken = "";
+          AppUtils.closeModal(MODAL_ID);
+        });
+
+        $modal.on(
+          `click${MODAL_NS}`,
+          '[data-delete-action="request"]',
+          function () {
+            dispatchRequest($(this));
+          },
+        );
+
+        $modal.on(
+          `click${MODAL_NS}`,
+          '[data-delete-action="verify"]',
+          function () {
+            dispatchVerification($(this));
+          },
+        );
+
+        $modal.on(
+          `click${MODAL_NS}`,
+          '[data-delete-action="confirm"]',
+          function () {
+            dispatchDeletion($(this));
+          },
+        );
+      },
+
+      onClose($modal) {
+        $modal.off(MODAL_NS);
+        deletionToken = "";
+      },
+    });
+  }
+
   function renderUsers() {
     const tbody = document.getElementById(TABLE_BODY_ID);
-    if (!tbody) {return;}
+    const mobileContainer = document.getElementById("manage-users-table-mobile");
+
+    if (!tbody) {
+      return;
+    }
+
+    // Destroy previous table and mobile controls.
+    TableModule.destroyMobileStackControls(TABLE_ID);
+    DataTableModule.destroy(TABLE_ID);
 
     DataTableModule.hideLoader(TABLE_ID);
-    DataTableModule.destroy(TABLE_ID);
-    tbody.innerHTML = "";
 
+    tbody.replaceChildren();
+    mobileContainer?.replaceChildren();
 
     if (!users.length) {
       DataTableModule.showEmpty(TABLE_ID, "No users found.");
+
+      if (mobileContainer) {
+        renderUsersMobile([]);
+      }
+
       return;
     }
 
@@ -115,16 +859,62 @@ const manageUsersPage = (() => {
       title: "Manage Users",
       tableId: TABLE_ID,
       debug: false,
+
       options: {
-        paging: false,
-        scrollY: "420px",
-        layout: {
-          topStart: null,
-          topEnd: null,
-          bottomStart: ["info"],
-          bottomEnd: ["search"],
+        paging: true,
+        pageLength: 10,
+        lengthMenu: [10, 25, 50],
+
+        searching: true,
+        searchDelay: 350,
+
+        ordering: true,
+        orderMulti: false,
+        order: [[1, "asc"]],
+
+        processing: false,
+        responsive: false,
+        deferRender: true,
+
+        columnDefs: [
+          {
+            targets: 6,
+            orderable: false,
+            searchable: false,
+          },
+        ],
+
+        emptyState: {
+          icon: "pe-7s-users",
+          title: "No users found",
+          message: "No accounts match your search.",
         },
       },
+    });
+
+    // Initialize mobile stack using the same DataTable instance.
+    TableModule.initMobileStackControls({
+      tableId: TABLE_ID,
+      containerId: "#manage-users-table-mobile",
+
+      searchable: true,
+      sortable: true,
+      pagination: true,
+      bottomControls: true,
+
+      pageSizes: [10, 25, 50],
+
+      sortColumns: [
+        { column: 1, label: "Email" },
+        { column: 0, label: "Online Status" },
+        { column: 2, label: "Account Status" },
+        { column: 3, label: "Role" },
+      ],
+
+      defaultSortColumn: 1,
+      defaultSortDirection: "asc",
+
+      onRender: (rows) => renderUsersMobile(rows),
     });
   }
 
@@ -1234,10 +2024,20 @@ const manageUsersPage = (() => {
     }
 
     const button = event.target.closest("[data-manage-action]");
-    if (!button) {return;}
+    if (!button) {
+      return;
+    }
 
-    if (button.dataset.manageAction === "edit") {
-      openEditModal(button.dataset.email);
+    const action = button.dataset.manageAction;
+    const email = button.dataset.email;
+
+    if (action === "edit") {
+      openEditModal(email);
+      return;
+    }
+
+    if (action === "delete") {
+      openDeleteModal(email);
     }
   }
 
@@ -1254,7 +2054,9 @@ const manageUsersPage = (() => {
   }
 
   function destroy() {
-    if (!initialized) {return;}
+    if (!initialized) {
+      return;
+    }
 
     stopRefresh();
     getRoot()?.removeEventListener("click", onClick);
@@ -1266,6 +2068,7 @@ const manageUsersPage = (() => {
     isRefreshing = false;
     users = [];
     savingEmails.clear();
+    deletingEmails.clear();
   }
 
   return {
