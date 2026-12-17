@@ -145,27 +145,12 @@ function handleGcbOAuthCallback(e) {
       handoffTicket,
     )}`;
 
-    // console.log(
-    //   "[GCB Auth] Redirect URL:",
-    //   redirectUrl,
-    // );
-
-    // return buildGcbAuthResultPage({
-    //   type: "success",
-    //   title: "Authentication successful",
-    //   message:
-    //     "Your Google account has been verified. Continue to Go Crayons GS to open the dashboard.",
-    //   buttonText: "Continue to Go Crayons GS",
-    //   buttonUrl: redirectUrl,
-    //   note: "You can close this tab after continuing.",
+    // console.log("[GCB Auth] OAuth state diagnostics:", {
+    //   popupMode: oauthState.popupMode,
+    //   openerOrigin: oauthState.openerOrigin,
+    //   hasHandoffTicket: !!handoffTicket,
+    //   ...oauthState.diagnostic,
     // });
-
-    console.log("[GCB Auth] OAuth state diagnostics:", {
-      popupMode: oauthState.popupMode,
-      openerOrigin: oauthState.openerOrigin,
-      hasHandoffTicket: !!handoffTicket,
-      ...oauthState.diagnostic,
-    });
 
     return buildGcbAuthResultPage({
       type: "success",
@@ -1480,10 +1465,10 @@ function consumeGcbOAuthState_(state) {
       return null;
     }
 
-    console.log("[GCB OAuth] State retrieval:", {
-      stateProvided: !!state,
-      cacheEntryFound: !!cachedState,
-    });
+    // console.log("[GCB OAuth] State retrieval:", {
+    //   stateProvided: !!state,
+    //   cacheEntryFound: !!cachedState,
+    // });
 
     Logger.log(
       "[GCB OAuth] State retrieval: " +
