@@ -37567,6 +37567,19 @@
                 console.log(
                   "[GCB Login] Authentication completed. Handoff sent to wrapper."
                 );
+                if (popup && !popup.closed) {
+                  try {
+                    popup.close();
+                    console.log(
+                      "[GCB Login] Authentication popup close requested."
+                    );
+                  } catch (error) {
+                    console.warn(
+                      "[GCB Login] Unable to close authentication popup.",
+                      error
+                    );
+                  }
+                }
                 setLoading(false);
                 return;
               }

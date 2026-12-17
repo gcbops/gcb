@@ -249,6 +249,12 @@ const GcbLoginModule = (() => {
             if (result?.status === "success" && result.ticket) {
               polling = false;
 
+              console.log("[GCB Login] Sending authentication ticket:", {
+                targetOrigin: GITHUB_ORIGIN,
+                hasTicket: !!result.ticket,
+                topAvailable: !!window.top,
+              });
+              
               // 1. Send the one-time ticket to the GitHub wrapper.
               window.top.postMessage(
                 {

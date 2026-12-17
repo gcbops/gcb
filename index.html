@@ -272,7 +272,15 @@
       return;
     }
 
+    console.log("[GCB Wrapper] Message received:", {
+      origin: event.origin,
+      type: event.data?.type,
+      sourceIsCurrentIframe: event.source === iframe.contentWindow,
+      hasTicket: !!event.data?.ticket,
+    });
+
     if (event.source !== iframe.contentWindow) {
+      console.warn("[GCB Wrapper] Message rejected: source mismatch.");
       return;
     }
 
