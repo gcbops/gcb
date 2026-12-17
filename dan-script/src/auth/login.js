@@ -3,6 +3,8 @@ import { LoaderModule } from "../components/loader.js";
 const GcbLoginModule = (() => {
   let initialized = false;
 
+  const GITHUB_ORIGIN = "https://gcbops.github.io";
+
   function getElements() {
     return {
       screen: document.getElementById("gcb-login-screen"),
@@ -77,68 +79,6 @@ const GcbLoginModule = (() => {
     error.classList.add("d-none");
   }
 
-  // function requestLoginUrl() {
-  //   return new Promise((resolve, reject) => {
-  //     google.script.run
-  //       .withSuccessHandler(resolve)
-  //       .withFailureHandler(reject)
-  //       .createGcbLoginUrl();
-  //   });
-  // }
-
-  // async function login() {
-  //   clearError();
-  //   setLoading(true);
-
-  //   try {
-  //     const loginUrl = await requestLoginUrl();
-
-  //     // console.log("[GCB Login] Google login URL received:", loginUrl);
-
-  //     if (!loginUrl) {
-  //       throw new Error("Google login URL was not returned.");
-  //     }
-
-  //     /*
-  //      * GAS is running inside the GitHub Pages iframe.
-  //      *
-  //      * Let the GitHub wrapper perform the
-  //      * top-level navigation to Google.
-  //      */
-  //     if (window.parent !== window && window.GCB_IS_GITHUB_EMBEDDED === true) {
-  //       // console.log("[GCB Login] Sending login request to GitHub wrapper.");
-
-  //       // console.log("[GCB Login] window.top:", window.top);
-
-  //       window.top.postMessage(
-  //         {
-  //           type: "GCB_LOGIN_REQUEST",
-  //           url: loginUrl,
-  //         },
-  //         "https://gcbops.github.io",
-  //       );
-
-  //       // console.log("[GCB Login] Login request sent to GitHub wrapper.");
-
-  //       return;
-  //     }
-
-  //     /*
-  //      * Direct GAS access fallback.
-  //      */
-  //     setLoading(false);
-  //     window.location.href = loginUrl;
-  //   } catch (error) {
-  //     console.error("[GCB Login] Failed to start login:", error);
-
-  //     showError(error?.message || "Unable to start Google sign-in.");
-
-  //     setLoading(false);
-  //   }
-  // }
-
-  const GITHUB_ORIGIN = "https://gcbops.github.io";
-
   function requestLoginUrl(openerOrigin = "", loginAttemptKey = "") {
     return new Promise((resolve, reject) => {
       google.script.run
@@ -199,12 +139,12 @@ const GcbLoginModule = (() => {
 
       const openerOrigin = popupAvailable ? window.location.origin : "";
 
-      console.log("[GCB Login] Starting authentication:", {
-        isEmbedded,
-        popupCreated: !!popup,
-        popupAvailable: !!popupAvailable,
-        openerOrigin,
-      });
+      // console.log("[GCB Login] Starting authentication:", {
+      //   isEmbedded,
+      //   popupCreated: !!popup,
+      //   popupAvailable: !!popupAvailable,
+      //   openerOrigin,
+      // });
 
       const loginUrl = await requestLoginUrl(openerOrigin, loginAttemptKey);
 
@@ -249,11 +189,11 @@ const GcbLoginModule = (() => {
             if (result?.status === "success" && result.ticket) {
               polling = false;
 
-              console.log("[GCB Login] Sending authentication ticket:", {
-                targetOrigin: GITHUB_ORIGIN,
-                hasTicket: !!result.ticket,
-                topAvailable: !!window.top,
-              });
+              // console.log("[GCB Login] Sending authentication ticket:", {
+              //   targetOrigin: GITHUB_ORIGIN,
+              //   hasTicket: !!result.ticket,
+              //   topAvailable: !!window.top,
+              // });
               
               // 1. Send the one-time ticket to the GitHub wrapper.
               window.top.postMessage(
@@ -264,18 +204,18 @@ const GcbLoginModule = (() => {
                 GITHUB_ORIGIN,
               );
 
-              console.log(
-                "[GCB Login] Authentication completed. Handoff sent to wrapper.",
-              );
+              // console.log(
+              //   "[GCB Login] Authentication completed. Handoff sent to wrapper.",
+              // );
 
               // 2. Close the popup from the original tab.
               if (popup && !popup.closed) {
                 try {
                   popup.close();
 
-                  console.log(
-                    "[GCB Login] Authentication popup close requested.",
-                  );
+                  // console.log(
+                  //   "[GCB Login] Authentication popup close requested.",
+                  // );
                 } catch (error) {
                   console.warn(
                     "[GCB Login] Unable to close authentication popup.",

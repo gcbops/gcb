@@ -232,14 +232,19 @@
                 // Apps Script can send messages from a nested frame.
                 // Allow the authentication handoff from a trusted GAS origin,
                 // even when its source is not the direct iframe window.
-                const isTrustedAuthHandoff =
+                const isTrustedNestedGasMessage =
                     isGcbGasOrigin &&
-                    ((event.data?.type === "GCB_AUTH_POPUP_SUCCESS" &&
-                        typeof event.data?.ticket === "string" &&
-                        event.data.ticket.trim().length > 0) ||
-                        event.data?.type === "GCB_AUTH_HANDOFF_COMPLETE");
+                    (
+                        (
+                            event.data?.type === "GCB_AUTH_POPUP_SUCCESS" &&
+                            typeof event.data?.ticket === "string" &&
+                            event.data.ticket.trim().length > 0
+                        ) ||
+                        event.data?.type === "GCB_AUTH_HANDOFF_COMPLETE" ||
+                        event.data?.type === "GCB_RELOAD_REQUEST"
+                    );
 
-                if (!isCurrentIframe && !isTrustedAuthHandoff) {
+                if (!isCurrentIframe && !isTrustedNestedGasMessage) {
                     console.warn("[GCB Wrapper] Message rejected:", {
                         type: event.data?.type,
                         sourceIsCurrentIframe: isCurrentIframe,

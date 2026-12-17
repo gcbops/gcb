@@ -31,28 +31,31 @@ const ActionRouterModule = (() => {
 
     if (!pageBtn) {
       if (e.target.closest("#logout")) {
-        
         AppUtils.openConfirmationModal({
           ns: "logout",
           title: "Sign Out & Clear Session?",
           message:
             "This will sign you out of GCB dashboard and clear temporary session data from your browser. You will need to sign in again to continue.",
-          onProceed: ($modal, $btn) => {
+          onProceed: () => {
             LoaderModule.show("logout");
-          },
-        });
 
-        GcbAuthModule.logout().finally(() => {
-          if (window.GCB_IS_GITHUB_EMBEDDED === true) {
-            window.top.postMessage(
-              {
-                type: "GCB_RELOAD_REQUEST",
-              },
-              "https://gcbops.github.io",
-            );
-          } else {
-            window.location.reload();
-          }
+            GcbAuthModule.logout()
+              .catch((error) => {
+                console.error("[GCB Auth] Logout failed:", error);
+              })
+              .finally(() => {
+                if (window.GCB_IS_GITHUB_EMBEDDED === true) {
+                  window.top.postMessage(
+                    {
+                      type: "GCB_RELOAD_REQUEST",
+                    },
+                    "https://gcbops.github.io",
+                  );
+                } else {
+                  window.location.reload();
+                }
+              });
+          },
         });
 
         return;

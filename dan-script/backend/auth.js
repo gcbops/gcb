@@ -3,12 +3,6 @@ const GCB_SESSION_PROPERTY_PREFIX = "GCB_SESSION_RECORD_";
 
 function handleGcbOAuthCallback(e) {
   const startedAt = Date.now();
-  // const state = String(e?.parameter?.state || "").trim();
-  // let authStage = "INITIALIZATION";
-
-  // authStage = "VALIDATE_OAUTH_STATE";
-
-  // if (!validateGcbOAuthState_(state)) {
 
   const state = String(e?.parameter?.state || "").trim();
   let authStage = "INITIALIZATION";
@@ -222,15 +216,6 @@ function handleGcbOAuthCallback(e) {
     });
   }
 }
-
-// function buildGcbAuthResultPage({
-//   type = "error",
-//   title = "Authentication failed",
-//   message = "",
-//   buttonText = "",
-//   buttonUrl = "",
-//   note = "",
-// } = {}) {
 
 function buildGcbAuthResultPage({
   type = "error",
@@ -1282,31 +1267,6 @@ function validateGcbSession_(sessionId, signature) {
   };
 }
 
-// function isValidGcbOAuthOpenerOrigin_(origin) {
-//   const value = String(origin || "").trim();
-
-//   if (!value) {
-//     return false;
-//   }
-
-//   try {
-//     const url = new URL(value);
-
-//     if (url.protocol !== "https:" || url.origin !== value) {
-//       return false;
-//     }
-
-//     const hostname = url.hostname.toLowerCase();
-
-//     return (
-//       hostname === "script.google.com" ||
-//       hostname.endsWith("-script.googleusercontent.com")
-//     );
-//   } catch (error) {
-//     return false;
-//   }
-// }
-
 function isValidGcbOAuthOpenerOrigin_(origin) {
   const value = String(origin || "").trim();
 
@@ -1360,23 +1320,6 @@ function cleanupExpiredGcbSessions_(maxDeletes = 20) {
   return deleted;
 }
 
-// function createGcbOAuthState_() {
-//   const state = Utilities.getUuid() + "-" + Utilities.getUuid();
-
-//   const cacheKey = `gcb_oauth_state_${state}`;
-
-//   CacheService.getScriptCache().put(
-//     cacheKey,
-//     JSON.stringify({
-//       state,
-//       createdAt: Date.now(),
-//     }),
-//     600, // 10 minutes
-//   );
-
-//   return state;
-// }
-
 function createGcbOAuthState_(openerOrigin = "", loginAttemptKey = "") {
   const state = Utilities.getUuid() + "-" + Utilities.getUuid();
 
@@ -1408,51 +1351,19 @@ function createGcbOAuthState_(openerOrigin = "", loginAttemptKey = "") {
   return state;
 }
 
-// function createGcbLoginUrl() {
-//   const props = PropertiesService.getScriptProperties();
-
-//   const clientId = props.getProperty("GCB_OAUTH_CLIENT_ID");
-
-//   if (!clientId) {
-//     throw new Error("GCB_OAUTH_CLIENT_ID is not configured.");
-//   }
-
-//   const redirectUri =
-//     "https://script.google.com/macros/s/AKfycbwdipuZqlldoU7utdQ6gAK0XLsog96TMCg02MUYvNz8ix6LWsOt-cqX5R5YCvsQ4OnT/exec";
-
-//   const state = createGcbOAuthState_();
-
-//   const params = {
-//     client_id: clientId,
-//     redirect_uri: redirectUri,
-//     response_type: "code",
-//     scope: "openid email profile",
-//     state,
-//     prompt: "select_account",
-//   };
-
-//   const query = Object.entries(params)
-//     .map(
-//       ([key, value]) =>
-//         `${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
-//     )
-//     .join("&");
-
-//   const url = `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
-
-//   // Logger.log("[GCB Auth] Login URL: %s", url);
-
-//   return url;
-// }
-
 function consumeGcbOAuthState_(state) {
   if (!state) {
     return null;
   }
 
   const lock = LockService.getScriptLock();
+  const lockAcquired = lock.tryLock(5000);
 
-  if (!lock.tryLock(5000)) {
+  if (!lockAcquired) {
+    Logger.log(
+      "[GCB OAuth] State retrieval failed: Could not acquire ScriptLock within 10 seconds.",
+    );
+
     return null;
   }
 
@@ -1460,6 +1371,15 @@ function consumeGcbOAuthState_(state) {
     const cache = CacheService.getScriptCache();
     const cacheKey = `gcb_oauth_state_${state}`;
     const cachedState = cache.get(cacheKey);
+
+    Logger.log(
+      "[GCB OAuth] State retrieval: " +
+        JSON.stringify({
+          stateProvided: !!state,
+          cacheEntryFound: !!cachedState,
+          lockAcquired: true,
+        }),
+    );
 
     if (!cachedState) {
       return null;
@@ -1469,14 +1389,6 @@ function consumeGcbOAuthState_(state) {
     //   stateProvided: !!state,
     //   cacheEntryFound: !!cachedState,
     // });
-
-    Logger.log(
-      "[GCB OAuth] State retrieval: " +
-        JSON.stringify({
-          stateProvided: !!state,
-          cacheEntryFound: !!cachedState,
-        }),
-    );
 
     let data;
 
@@ -1524,39 +1436,6 @@ function consumeGcbOAuthState_(state) {
     lock.releaseLock();
   }
 }
-
-// function createGcbLoginUrl(openerOrigin = "") {
-//   const props = PropertiesService.getScriptProperties();
-
-//   const clientId = props.getProperty("GCB_OAUTH_CLIENT_ID");
-
-//   if (!clientId) {
-//     throw new Error("GCB_OAUTH_CLIENT_ID is not configured.");
-//   }
-
-//   const redirectUri =
-//     "https://script.google.com/macros/s/AKfycbwdipuZqlldoU7utdQ6gAK0XLsog96TMCg02MUYvNz8ix6LWsOt-cqX5R5YCvsQ4OnT/exec";
-
-//   const state = createGcbOAuthState_(openerOrigin);
-
-//   const params = {
-//     client_id: clientId,
-//     redirect_uri: redirectUri,
-//     response_type: "code",
-//     scope: "openid email profile",
-//     state,
-//     prompt: "select_account",
-//   };
-
-//   const query = Object.entries(params)
-//     .map(
-//       ([key, value]) =>
-//         `${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
-//     )
-//     .join("&");
-
-//   return `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
-// }
 
 function createGcbLoginUrl(openerOrigin = "", loginAttemptKey = "") {
   const props = PropertiesService.getScriptProperties();
@@ -1699,63 +1578,6 @@ function requireAllCapabilities(sessionId, signature, requiredCapabilities) {
   }
 
   return session;
-}
-
-// function validateGcbOAuthState_(state) {
-//   if (!state) {
-//     return false;
-//   }
-
-//   const lock = LockService.getScriptLock();
-
-//   if (!lock.tryLock(5000)) {
-//     return false;
-//   }
-
-//   try {
-//     const cache = CacheService.getScriptCache();
-
-//     const cacheKey = `gcb_oauth_state_${state}`;
-
-//     const cachedState = cache.get(cacheKey);
-
-//     if (!cachedState) {
-//       return false;
-//     }
-
-//     let data;
-
-//     try {
-//       data = JSON.parse(cachedState);
-//     } catch (error) {
-//       cache.remove(cacheKey);
-//       return false;
-//     }
-
-//     if (!data || data.state !== state || !Number.isFinite(data.createdAt)) {
-//       cache.remove(cacheKey);
-//       return false;
-//     }
-
-//     const STATE_LIFETIME = 10 * 60 * 1000;
-//     const age = Date.now() - data.createdAt;
-
-//     if (age < 0 || age > STATE_LIFETIME) {
-//       cache.remove(cacheKey);
-//       return false;
-//     }
-
-//     // Consume the state so it cannot be reused.
-//     cache.remove(cacheKey);
-
-//     return true;
-//   } finally {
-//     lock.releaseLock();
-//   }
-// }
-
-function validateGcbOAuthState_(state) {
-  return consumeGcbOAuthState_(state) !== null;
 }
 
 function authenticateGcbGoogleCode_(code) {
@@ -1986,120 +1808,6 @@ function getGcbOAuthLoginAttemptHash_(loginAttemptKey) {
   );
 
   return Utilities.base64EncodeWebSafe(digest).replace(/=+$/, "");
-}
-
-/**
- * Publishes the one-time handoff ticket for the original login tab.
- * Called by the OAuth callback after creating the GCB session.
- */
-function publishGcbOAuthLoginResult_(
-  loginAttemptKey,
-  handoffTicket,
-) {
-  const attemptHash =
-    getGcbOAuthLoginAttemptHash_(loginAttemptKey);
-
-  const ticket = String(handoffTicket || "").trim();
-
-  if (!ticket) {
-    throw new Error("Authentication handoff ticket is required.");
-  }
-
-  const cache = CacheService.getScriptCache();
-  const cacheKey = `gcb_oauth_login_result_${attemptHash}`;
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(5000)) {
-    throw new Error("Authentication service is busy.");
-  }
-
-  try {
-    // Never overwrite an existing result for the same attempt.
-    if (cache.get(cacheKey)) {
-      throw new Error("Authentication result already exists.");
-    }
-
-    cache.put(
-      cacheKey,
-      JSON.stringify({
-        ticket,
-        createdAt: Date.now(),
-      }),
-      120,
-    );
-  } finally {
-    lock.releaseLock();
-  }
-
-  return true;
-}
-
-/**
- * Retrieves and consumes the completed OAuth result.
- * The ticket is returned only once.
- */
-function getGcbOAuthLoginResult(loginAttemptKey) {
-  const attemptHash =
-    getGcbOAuthLoginAttemptHash_(loginAttemptKey);
-
-  const cache = CacheService.getScriptCache();
-  const resultKey = `gcb_oauth_login_result_${attemptHash}`;
-  const pollKey = `gcb_oauth_login_poll_${attemptHash}`;
-
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(5000)) {
-    throw new Error("Authentication service is busy. Please try again.");
-  }
-
-  try {
-    // Limit polling to approximately one request per second per attempt.
-    const lastPoll = Number(cache.get(pollKey) || 0);
-    const now = Date.now();
-
-    if (lastPoll && now - lastPoll < 1000) {
-      return { status: "pending" };
-    }
-
-    cache.put(pollKey, String(now), 120);
-
-    const cached = cache.get(resultKey);
-
-    if (!cached) {
-      return { status: "pending" };
-    }
-
-    let result;
-
-    try {
-      result = JSON.parse(cached);
-    } catch (error) {
-      cache.remove(resultKey);
-      throw new Error("Authentication result is invalid.");
-    }
-
-    if (
-      !result ||
-      typeof result.ticket !== "string" ||
-      !result.ticket ||
-      !Number.isFinite(result.createdAt) ||
-      now - result.createdAt < 0 ||
-      now - result.createdAt > 120000
-    ) {
-      cache.remove(resultKey);
-      throw new Error("Authentication result is invalid or expired.");
-    }
-
-    // Consume before returning the ticket.
-    cache.remove(resultKey);
-
-    return {
-      status: "success",
-      ticket: result.ticket,
-    };
-  } finally {
-    lock.releaseLock();
-  }
 }
 
 /**
@@ -2574,136 +2282,6 @@ function authorizeSpreadsheetAccess() {
     );
   }
 }
-
-
-/**
- * Authorize and verify Apps Script Trigger Management.
- *
- * Tests:
- * 1. ScriptApp.getProjectTriggers()
- * 2. ScriptApp.newTrigger()
- * 3. ScriptApp.deleteTrigger()
- *
- * Creates a temporary trigger and immediately deletes it.
- * No permanent test trigger should remain.
- *
- * Run manually once from the Apps Script editor
- * using the account that owns the scheduled triggers.
- */
-// function authorizeTriggerManagement() {
-//   const startedAt = Date.now();
-
-//   let testTrigger = null;
-
-//   try {
-//     Logger.log("[AUTH][TRIGGERS] Starting authorization...");
-
-//     // 1. Verify permission to inspect project triggers.
-//     const existingTriggers = ScriptApp.getProjectTriggers();
-
-//     Logger.log(
-//       "[AUTH][TRIGGERS] getProjectTriggers successful. Existing triggers: " +
-//         existingTriggers.length,
-//     );
-
-//     // 2. Verify trigger creation permission.
-//     // Use an existing handler instead of creating a separate test function.
-//     testTrigger = ScriptApp.newTrigger("dailyNotification")
-//       .timeBased()
-//       .after(60 * 60 * 1000)
-//       .create();
-
-//     const testTriggerId = testTrigger.getUniqueId();
-
-//     Logger.log("[AUTH][TRIGGERS] Temporary trigger created.");
-//     Logger.log(
-//       "[AUTH][TRIGGERS] Test trigger ID: " + testTriggerId,
-//     );
-
-//     // 3. Verify that the newly created trigger is visible.
-//     const updatedTriggers = ScriptApp.getProjectTriggers();
-
-//     const found = updatedTriggers.some(
-//       (trigger) => trigger.getUniqueId() === testTriggerId,
-//     );
-
-//     if (!found) {
-//       throw new Error(
-//         "Temporary trigger was created but could not be found in project triggers.",
-//       );
-//     }
-
-//     Logger.log("[AUTH][TRIGGERS] Trigger inspection successful.");
-
-//     // 4. Verify permission to delete triggers.
-//     ScriptApp.deleteTrigger(testTrigger);
-
-//     testTrigger = null;
-
-//     Logger.log(
-//       "[AUTH][TRIGGERS] Temporary trigger deleted successfully.",
-//     );
-
-//     // 5. Verify that the temporary trigger no longer exists.
-//     const remainingTriggers = ScriptApp.getProjectTriggers();
-
-//     const testTriggerRemaining = remainingTriggers.some(
-//       (trigger) => trigger.getUniqueId() === testTriggerId,
-//     );
-
-//     if (testTriggerRemaining) {
-//       throw new Error(
-//         "The temporary authorization trigger still exists.",
-//       );
-//     }
-
-//     Logger.log(
-//       "[AUTH][TRIGGERS] All trigger management permissions verified.",
-//     );
-
-//     return {
-//       success: true,
-//       service: "Apps Script Trigger Management",
-//       permissions: {
-//         getProjectTriggers: true,
-//         createTrigger: true,
-//         deleteTrigger: true,
-//       },
-//       existingTriggerCount: remainingTriggers.length,
-//     };
-
-//   } catch (error) {
-//     Logger.log(
-//       "[AUTH][TRIGGERS][ERROR] " +
-//         String(error?.message || error),
-//     );
-
-//     throw error;
-
-//   } finally {
-//     // Safety cleanup if execution fails after trigger creation.
-//     if (testTrigger) {
-//       try {
-//         ScriptApp.deleteTrigger(testTrigger);
-
-//         Logger.log(
-//           "[AUTH][TRIGGERS] Temporary trigger removed during cleanup.",
-//         );
-
-//       } catch (cleanupError) {
-//         Logger.log(
-//           "[AUTH][TRIGGERS][CLEANUP ERROR] " +
-//             String(cleanupError?.message || cleanupError),
-//         );
-//       }
-//     }
-
-//     Logger.log(
-//       `[AUTH][TRIGGERS] Finished in ${Date.now() - startedAt}ms.`,
-//     );
-//   }
-// }
-
 
 /**
  * Authorize and verify Apps Script Trigger Management.

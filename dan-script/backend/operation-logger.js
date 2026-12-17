@@ -293,53 +293,57 @@ function sanitizeOperationLogText_(value, maxLength) {
  * not replace the result or exception from the operation being logged.
  */
 function recordGcbOperationLog_(entry = {}) {
+  // Prepare data before acquiring the global ScriptLock.
+  const completedAt = entry.completedAt
+    ? new Date(entry.completedAt)
+    : entry.timestamp
+      ? new Date(entry.timestamp)
+      : new Date();
+
+  const durationMs = Math.max(0, Number(entry.durationMs) || 0);
+
+  const startedAt = entry.startedAt
+    ? new Date(entry.startedAt)
+    : new Date(completedAt.getTime() - durationMs);
+
+  const row = [
+    completedAt,
+    startedAt,
+    completedAt,
+    sanitizeOperationLogText_(entry.requestId || "", 150),
+    sanitizeOperationLogText_(entry.managerId || "", 150),
+    sanitizeOperationLogText_(entry.category || "GENERAL", 100),
+    sanitizeOperationLogText_(entry.operation || "UNKNOWN", 150),
+    sanitizeOperationLogText_(entry.status || "UNKNOWN", 30),
+    sanitizeOperationLogText_(entry.trigger || "UNKNOWN", 30),
+    durationMs,
+    Math.max(0, Number(entry.processed) || 0),
+    Math.max(0, Number(entry.succeeded) || 0),
+    Math.max(0, Number(entry.failed) || 0),
+    sanitizeOperationLogText_(entry.target || "", 250),
+    sanitizeOperationLogText_(entry.message || "", 1000),
+    sanitizeOperationLogText_(entry.error || "", 2000),
+  ];
+
   const lock = LockService.getScriptLock();
 
   if (!lock.tryLock(5000)) {
-    console.error("Could not acquire lock to write GCB operation log.");
+    console.error(
+      "[Operation Logs] Could not acquire ScriptLock. Log entry skipped.",
+    );
     return false;
   }
 
   try {
     const sheet = getGcbOperationLogSheet_();
 
-    const completedAt = entry.completedAt
-      ? new Date(entry.completedAt)
-      : entry.timestamp
-        ? new Date(entry.timestamp)
-        : new Date();
+    const nextRow = sheet.getLastRow() + 1;
 
-    const durationMs = Math.max(0, Number(entry.durationMs) || 0);
-
-    const startedAt = entry.startedAt
-      ? new Date(entry.startedAt)
-      : new Date(completedAt.getTime() - durationMs);
-
-    sheet.appendRow([
-      completedAt, // Timestamp
-      startedAt,
-      completedAt,
-      sanitizeOperationLogText_(entry.requestId || "", 150),
-      sanitizeOperationLogText_(entry.managerId || "", 150),
-
-      sanitizeOperationLogText_(entry.category || "GENERAL", 100),
-      sanitizeOperationLogText_(entry.operation || "UNKNOWN", 150),
-      sanitizeOperationLogText_(entry.status || "UNKNOWN", 30),
-      sanitizeOperationLogText_(entry.trigger || "UNKNOWN", 30),
-
-      durationMs,
-      Math.max(0, Number(entry.processed) || 0),
-      Math.max(0, Number(entry.succeeded) || 0),
-      Math.max(0, Number(entry.failed) || 0),
-
-      sanitizeOperationLogText_(entry.target || "", 250),
-      sanitizeOperationLogText_(entry.message || "", 1000),
-      sanitizeOperationLogText_(entry.error || "", 2000),
-    ]);
+    sheet.getRange(nextRow, 1, 1, row.length).setValues([row]);
 
     return true;
   } catch (error) {
-    console.error("Failed to write GCB operation log:", error);
+    console.error("[Operation Logs] Failed to write:", error);
     return false;
   } finally {
     lock.releaseLock();
