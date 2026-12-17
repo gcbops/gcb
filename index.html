@@ -279,8 +279,22 @@
       hasTicket: !!event.data?.ticket,
     });
 
-    if (event.source !== iframe.contentWindow) {
-      console.warn("[GCB Wrapper] Message rejected: source mismatch.");
+    const isCurrentIframe = event.source === iframe.contentWindow;
+
+    // Apps Script can send messages from a nested frame.
+    // Allow the authentication handoff from a trusted GAS origin,
+    // even when its source is not the direct iframe window.
+    const isTrustedAuthHandoff =
+      event.data?.type === "GCB_AUTH_POPUP_SUCCESS" &&
+      isGcbGasOrigin &&
+      typeof event.data?.ticket === "string" &&
+      event.data.ticket.trim().length > 0;
+
+    if (!isCurrentIframe && !isTrustedAuthHandoff) {
+      console.warn("[GCB Wrapper] Message rejected:", {
+        type: event.data?.type,
+        sourceIsCurrentIframe: isCurrentIframe,
+      });
       return;
     }
 

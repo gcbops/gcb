@@ -37557,6 +37557,11 @@
               }
               if (result?.status === "success" && result.ticket) {
                 polling = false;
+                console.log("[GCB Login] Sending authentication ticket:", {
+                  targetOrigin: GITHUB_ORIGIN,
+                  hasTicket: !!result.ticket,
+                  topAvailable: !!window.top
+                });
                 window.top.postMessage(
                   {
                     type: "GCB_AUTH_POPUP_SUCCESS",
