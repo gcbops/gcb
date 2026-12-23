@@ -65,7 +65,7 @@ const ReportHistory = (() => {
           lengthChange: false,
           scrollY: "420px",
 
-          order: [[0, "desc"]],
+          order: [[1, "asc"]],
 
           ajax: (request, dtCallback) => {
             AppUtils.cachedGScriptCall(

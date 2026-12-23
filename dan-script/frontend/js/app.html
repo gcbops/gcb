@@ -43,6 +43,7 @@
     let currentRole = "";
     const GOOGLE_SUB_KEY = "gcb_account_sub";
     let currentGoogleSub = "";
+    let freshLoginCompleted = false;
     function getGoogleSub() {
       return currentGoogleSub;
     }
@@ -162,6 +163,7 @@
             throw new Error("No authenticated session after handoff.");
           }
           await loadAuthorizationState();
+          freshLoginCompleted = true;
           notifyHandoffComplete();
           initialized = true;
           return true;
@@ -179,6 +181,13 @@
         }
       })();
       return initializing;
+    }
+    function consumeFreshLogin() {
+      if (!freshLoginCompleted) {
+        return false;
+      }
+      freshLoginCompleted = false;
+      return true;
     }
     async function getAuthArgs2() {
       const authenticated = await init();
@@ -258,6 +267,7 @@
       logout,
       handleInvalidSession,
       getGoogleSub,
+      consumeFreshLogin,
       getRole,
       getCapabilities,
       hasCapability,
@@ -13118,7 +13128,7 @@
           pageLength: 10,
           lengthChange: false,
           searching: false,
-          order: [[0, "desc"]],
+          order: [[1, "desc"]],
           layout: {
             topStart: null,
             topEnd: null,
@@ -14494,7 +14504,7 @@
             pageLength: 10,
             lengthChange: false,
             scrollY: "420px",
-            order: [[0, "desc"]],
+            order: [[1, "desc"]],
             ajax: (request, dtCallback) => {
               AppUtils.cachedGScriptCall(
                 cacheKey,
@@ -37497,6 +37507,24 @@
       integrationsConfiguration: integrationsConfigurationPage,
       manageUsers: manageUsersPage
     };
+    let lastWelcomeMessageIndex = -1;
+    const WELCOME_MESSAGES = [
+      "Welcome back! Ready to make today productive?",
+      "Great to have you back. Let's get things moving!",
+      "You're all set! Here's to another productive day.",
+      "Welcome back to your workspace. Let's make things happen!",
+      "Good to see you again! Your GCB workspace is ready.",
+      "You're signed in and ready to go. Have a great day!",
+      "Welcome aboard! Let's keep the momentum going.",
+      "Back in action! Your workspace is waiting for you.",
+      "Glad you're here. Let's make today count!",
+      "Welcome back! Time to turn plans into progress.",
+      "Your workspace is ready. Let's get things done!",
+      "Good to have you back! Wishing you a productive day.",
+      "Another day, another opportunity to make progress. Welcome back!",
+      "Everything is ready. Let's have a great day!",
+      "Welcome back! Let's keep building something great."
+    ];
     const getPageToken = () => pageToken;
     function isValidRoute(pageName) {
       return typeof pageName === "string" && !!routes[pageName];
@@ -37549,6 +37577,22 @@
       if (isDirectGas) {
         return;
       }
+    }
+    function showWelcomeMessage() {
+      if (!GcbAuthModule.consumeFreshLogin()) {
+        return;
+      }
+      let randomIndex;
+      do {
+        randomIndex = Math.floor(Math.random() * WELCOME_MESSAGES.length);
+      } while (WELCOME_MESSAGES.length > 1 && randomIndex === lastWelcomeMessageIndex);
+      lastWelcomeMessageIndex = randomIndex;
+      AppUtils.showDashboardToast(
+        WELCOME_MESSAGES[randomIndex],
+        "success",
+        8e3,
+        "top-center"
+      );
     }
     async function init() {
       if (initialized) {
@@ -37645,6 +37689,7 @@
         AppUI.initPageSelect2();
         requestAnimationFrame(() => {
           AppUI.playSkeletonReveal();
+          showWelcomeMessage();
         });
       });
     }

@@ -18,6 +18,7 @@ const GcbAuthModule = (() => {
   const GOOGLE_SUB_KEY = "gcb_account_sub";
 
   let currentGoogleSub = "";
+  let freshLoginCompleted = false;
 
   function getGoogleSub() {
     return currentGoogleSub;
@@ -224,9 +225,17 @@ const GcbAuthModule = (() => {
         await loadAuthorizationState();
 
         /*
-        * 5. Only now tell the GitHub wrapper
-        * that the handoff has completed.
-        */
+         * 5. Mark this as a fresh login.
+         *
+         * Only set this after the handoff and
+         * authorization validation succeed.
+         */
+        freshLoginCompleted = true;
+
+        /*
+         * 6. Only now tell the GitHub wrapper
+         * that the handoff has completed.
+         */
         notifyHandoffComplete();
 
         initialized = true;
@@ -248,6 +257,15 @@ const GcbAuthModule = (() => {
     })();
 
     return initializing;
+  }
+
+  function consumeFreshLogin() {
+    if (!freshLoginCompleted) {
+      return false;
+    }
+
+    freshLoginCompleted = false;
+    return true;
   }
 
   async function getAuthArgs() {
@@ -357,6 +375,7 @@ const GcbAuthModule = (() => {
     logout,
     handleInvalidSession,
     getGoogleSub,
+    consumeFreshLogin,
 
     getRole,
     getCapabilities,

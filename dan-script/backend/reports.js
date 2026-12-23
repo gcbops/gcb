@@ -421,7 +421,7 @@ function saveReportPDFInternal(config, workspace) {
       }
 
       reportNum = `${year}-${String(month).padStart(2, "0")}`;
-      reportName = "Monthly Performance Report";
+      reportName = String(config.reportName || "Monthly Performance Report");
       pdfName = `MonthlyReport_${reportNum}.pdf`;
 
       logResponse(

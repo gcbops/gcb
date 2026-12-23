@@ -245,6 +245,7 @@
                             event.data.ticket.trim().length > 0
                         ) ||
                         event.data?.type === "GCB_AUTH_HANDOFF_COMPLETE" ||
+                        event.data?.type === "GCB_RELOAD_REQUEST" ||
                         (
                             event.data?.type === "GCB_NAVIGATION" &&
                             typeof event.data?.page === "string" &&

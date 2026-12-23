@@ -33,6 +33,7 @@ import { AppPopoverModule } from "./components/app-popover.js";
 import { ClientRecordsPage } from "./pages/client-records-page.js";
 import { Select2Module } from "./components/select2.js";
 import { reportsOrganizationPage } from "./pages/reports-organization-page.js";
+import { GcbAuthModule } from "./auth/auth.js";
 
 const RouterModule = (() => {
   let currentPage = "home";
@@ -98,6 +99,26 @@ const RouterModule = (() => {
     integrationsConfiguration: integrationsConfigurationPage,
     manageUsers: manageUsersPage,
   };
+
+  let lastWelcomeMessageIndex = -1;
+
+  const WELCOME_MESSAGES = [
+    "Welcome back! Ready to make today productive?",
+    "Great to have you back. Let's get things moving!",
+    "You're all set! Here's to another productive day.",
+    "Welcome back to your workspace. Let's make things happen!",
+    "Good to see you again! Your GCB workspace is ready.",
+    "You're signed in and ready to go. Have a great day!",
+    "Welcome aboard! Let's keep the momentum going.",
+    "Back in action! Your workspace is waiting for you.",
+    "Glad you're here. Let's make today count!",
+    "Welcome back! Time to turn plans into progress.",
+    "Your workspace is ready. Let's get things done!",
+    "Good to have you back! Wishing you a productive day.",
+    "Another day, another opportunity to make progress. Welcome back!",
+    "Everything is ready. Let's have a great day!",
+    "Welcome back! Let's keep building something great.",
+  ];
 
   const getPageToken = () => pageToken;
 
@@ -189,6 +210,30 @@ const RouterModule = (() => {
     /*
      * GitHub owns browser history when embedded.
      */
+  }
+
+  function showWelcomeMessage() {
+    if (!GcbAuthModule.consumeFreshLogin()) {
+      return;
+    }
+
+    let randomIndex;
+
+    do {
+      randomIndex = Math.floor(Math.random() * WELCOME_MESSAGES.length);
+    } while (
+      WELCOME_MESSAGES.length > 1 &&
+      randomIndex === lastWelcomeMessageIndex
+    );
+
+    lastWelcomeMessageIndex = randomIndex;
+
+    AppUtils.showDashboardToast(
+      WELCOME_MESSAGES[randomIndex],
+      "success",
+      8000,
+      "top-center",
+    );
   }
 
   /**
@@ -406,6 +451,9 @@ const RouterModule = (() => {
 
       requestAnimationFrame(() => {
         AppUI.playSkeletonReveal();
+
+        showWelcomeMessage();
+
         // AppUI.playStaggerReveal();
       });
     });

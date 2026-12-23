@@ -56,7 +56,7 @@ const ReportsOverview = (() => {
         lengthChange: false,
         searching: false,
 
-        order: [[0, "desc"]],
+        order: [[1, "asc"]],
 
         layout: {
           topStart: null,
