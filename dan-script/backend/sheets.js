@@ -703,88 +703,168 @@ function applyFormulaInjection(
   sheetName,
   cellRef,
   formula,
+  requestId = "",
 ) {
   requireRole(sessionId, signature, "admin");
 
+  const startedAt = new Date();
   const validatedTarget = String(target || "").trim();
   const validatedScope = String(scope || "").trim();
   const validatedSheetName = String(sheetName || "").trim();
+  const validatedRequestId = String(requestId || "").trim();
 
   const validScopes = {
     main: ["all", "individual"],
     "external-main": ["all", "project", "individual"],
   };
 
-  if (!Object.prototype.hasOwnProperty.call(validScopes, validatedTarget)) {
-    throw new Error("Invalid formula injection target.");
-  }
+  const logOperation = (status, result = {}, error = "") => {
+    const results = Array.isArray(result.results) ? result.results : [];
 
-  if (!validScopes[validatedTarget].includes(validatedScope)) {
-    throw new Error("Invalid deployment scope for the selected target.");
-  }
+    const failedCount = Math.max(
+      Number(result.failed) || 0,
+      results.reduce(
+        (total, item) =>
+          total +
+          (item.success === false ? Math.max(1, Number(item.failed) || 0) : 0),
+        0,
+      ),
+    );
 
-  if (validatedScope === "individual" && !validatedSheetName) {
-    throw new Error("Please enter a sheet tab name.");
-  }
+    const updatedCount = Math.max(0, Number(result.updated) || 0);
 
-  // ---------------------------------------------------------
-  // MAIN SHEET
-  // ---------------------------------------------------------
+    const finalStatus =
+      status === "FAILED"
+        ? "FAILED"
+        : failedCount > 0
+          ? updatedCount > 0
+            ? "PARTIAL"
+            : "FAILED"
+          : "SUCCESS";
 
-  if (validatedTarget === "main") {
-    if (validatedScope === "all") {
-      return applyFormulaToMainSheets(sessionId, signature, cellRef, formula);
-    }
+    const targetDescription = [
+      validatedTarget,
+      validatedScope,
+      validatedSheetName || "All eligible sheets",
+      result.cellRef || String(cellRef || ""),
+    ].join(" | ");
 
-    if (validatedScope === "individual") {
-      return applyFormulaToMainSheetTab_(
-        sessionId,
-        signature,
-        validatedSheetName,
-        cellRef,
-        formula,
+    try {
+      recordGcbOperationLog_({
+        startedAt,
+        completedAt: new Date(),
+        durationMs: Date.now() - startedAt.getTime(),
+
+        requestId: validatedRequestId,
+
+        category: "TEMPLATE",
+        operation: "APPLY_FORMULA",
+        status: finalStatus,
+        trigger: "REQUEST_MANAGER",
+
+        processed: updatedCount + failedCount,
+        succeeded: updatedCount,
+        failed: failedCount,
+
+        target: targetDescription,
+
+        message:
+          `Formula injection ${finalStatus.toLowerCase()}. ` +
+          `Updated: ${updatedCount}, Failed: ${failedCount}.`,
+
+        error:
+          error ||
+          (failedCount > 0
+            ? results
+                .filter((item) => item.success === false)
+                .map(
+                  (item) =>
+                    `${item.managerId || item.target || "Unknown"}: ${item.error || "Update failed"}`,
+                )
+                .join(" | ")
+                .slice(0, 2000)
+            : ""),
+      });
+    } catch (loggingError) {
+      console.error(
+        "[FormulaInjection] Operation logging failed:",
+        loggingError,
       );
     }
+  };
+
+  try {
+    if (!Object.prototype.hasOwnProperty.call(validScopes, validatedTarget)) {
+      throw new Error("Invalid formula injection target.");
+    }
+
+    if (!validScopes[validatedTarget].includes(validatedScope)) {
+      throw new Error("Invalid deployment scope for the selected target.");
+    }
+
+    if (validatedScope === "individual" && !validatedSheetName) {
+      throw new Error("Please enter a sheet tab name.");
+    }
+
+    let result;
+
+    if (validatedTarget === "main") {
+      if (validatedScope === "all") {
+        result = applyFormulaToMainSheets(
+          sessionId,
+          signature,
+          cellRef,
+          formula,
+        );
+      } else {
+        result = applyFormulaToMainSheetTab_(
+          sessionId,
+          signature,
+          validatedSheetName,
+          cellRef,
+          formula,
+        );
+      }
+    } else if (validatedTarget === "external-main") {
+      if (validatedScope === "all") {
+        result = applyFormulaToExternalProjectSheets(
+          sessionId,
+          signature,
+          cellRef,
+          formula,
+        );
+      } else if (validatedScope === "project") {
+        result = applyFormulaToExternalProjects(
+          sessionId,
+          signature,
+          cellRef,
+          formula,
+        );
+      } else {
+        result = applyFormulaToExternalProjectTab_(
+          sessionId,
+          signature,
+          validatedSheetName,
+          cellRef,
+          formula,
+        );
+      }
+    } else {
+      throw new Error("Unable to process formula injection request.");
+    }
+
+    if (!result || typeof result !== "object") {
+      throw new Error("Formula injection returned an invalid result.");
+    }
+
+    logOperation("COMPLETED", result);
+
+    return result;
+  } catch (error) {
+    logOperation("FAILED", {}, String(error?.message || error).slice(0, 2000));
+
+    throw error;
   }
-
-  // ---------------------------------------------------------
-  // EXTERNAL CLIENT SHEET
-  // ---------------------------------------------------------
-
-  if (validatedTarget === "external-main") {
-    // All internal client/project tabs.
-    if (validatedScope === "all") {
-      return applyFormulaToExternalProjectSheets(
-        sessionId,
-        signature,
-        cellRef,
-        formula,
-      );
-    }
-
-    // External spreadsheet's Projects tab.
-    if (validatedScope === "project") {
-      return applyFormulaToExternalProjects(
-        sessionId,
-        signature,
-        cellRef,
-        formula,
-      );
-    }
-
-    // Any exact existing tab in each external spreadsheet.
-    if (validatedScope === "individual") {
-      return applyFormulaToExternalProjectTab_(
-        sessionId,
-        signature,
-        validatedSheetName,
-        cellRef,
-        formula,
-      );
-    }
-  }
-
-  throw new Error("Unable to process formula injection request.");
 }
 
 function applyFormulaToMainSheetTab_(
@@ -1286,72 +1366,186 @@ function buildFormulaCloneBackupTxt_(destinations, target, sheetName) {
   return lines.join("\n");
 }
 
-
 /**
- * Creates a persistent formula clone deployment record.
+ * Creates a persistent Formula Clone deployment record
+ * inside its dedicated operation folder.
  */
-function createFormulaCloneDeploymentState_(operationId, data) {
-  const properties = PropertiesService.getScriptProperties();
+function createFormulaCloneDeploymentState_(
+  operationId,
+  data,
+  operationFolder,
+) {
+  const id = String(operationId || "").trim();
 
-  const folderId = String(
-    properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
-  ).trim();
-
-  if (!folderId) {
-    throw new Error("FORMULA_CLONE_BACKUP_FOLDER_ID is not configured.");
+  if (!id) {
+    throw new Error("Formula Clone operation ID is required.");
   }
 
-  const folder = DriveApp.getFolderById(folderId);
-
-  const existing = findFormulaCloneDeploymentState_(operationId);
-
-  if (existing) {
+  if (!operationFolder || !operationFolder.getId()) {
     throw new Error(
-      "A deployment with this operation ID already exists.",
+      "A valid Formula Clone operation folder is required.",
     );
   }
 
-  const state = {
-    operationId,
-    status: "initialized",
-    phase: "backups",
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    ...data,
-  };
+  const lock = LockService.getScriptLock();
 
-  const file = folder.createFile(
-    `Formula Clone Deployment - ${operationId}.json`,
-    JSON.stringify(state, null, 2),
-    MimeType.PLAIN_TEXT,
-  );
+  if (!lock.tryLock(10000)) {
+    throw new Error(
+      "Unable to create the Formula Clone deployment record. Please retry.",
+    );
+  }
 
-  return {
-    fileId: file.getId(),
-    state,
-  };
+  let file = null;
+  let registryKey = "";
+  let registryWritten = false;
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    const existing = findFormulaCloneDeploymentState_(id);
+
+    if (existing) {
+      throw new Error(
+        "A deployment with this operation ID already exists.",
+      );
+    }
+
+    const now = new Date().toISOString();
+
+    const state = {
+      ...data,
+      operationId: id,
+      status: "initialized",
+      phase: "backups",
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    file = operationFolder.createFile(
+      `Formula Clone Deployment - ${id}.json`,
+      JSON.stringify(state, null, 2),
+      MimeType.PLAIN_TEXT,
+    );
+
+    registryKey = getFormulaCloneRegistryKey_(id);
+
+    const registry = {
+      operationId: id,
+      fileId: file.getId(),
+      folderId: operationFolder.getId(),
+      status: "initialized",
+      createdAt: now,
+    };
+
+    properties.setProperty(
+      registryKey,
+      JSON.stringify(registry),
+    );
+
+    registryWritten = true;
+
+    return {
+      fileId: file.getId(),
+      folderId: operationFolder.getId(),
+      state,
+    };
+
+  } catch (error) {
+    if (file && !registryWritten) {
+      try {
+        const registered = registryKey
+          ? PropertiesService.getScriptProperties()
+              .getProperty(registryKey)
+          : null;
+
+        // Do not trash a file if its registry was actually committed.
+        if (!registered) {
+          file.setTrashed(true);
+        }
+      } catch (cleanupError) {
+        console.error(
+          "[FormulaClone] Could not clean up deployment state file:",
+          cleanupError,
+        );
+      }
+    }
+
+    throw error;
+
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
  * Finds a deployment state file by operation ID.
+ *
+ * Supports:
+ * 1. New registry-based operation folders.
+ * 2. Existing legacy JSON files in the backup root.
  */
 function findFormulaCloneDeploymentState_(operationId) {
-  const properties = PropertiesService.getScriptProperties();
+  const id = String(operationId || "").trim();
 
-  const folderId = String(
-    properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
-  ).trim();
-
-  if (!folderId) {
-    throw new Error("FORMULA_CLONE_BACKUP_FOLDER_ID is not configured.");
+  if (!id) {
+    throw new Error("Formula Clone operation ID is required.");
   }
 
-  const folder = DriveApp.getFolderById(folderId);
+  const properties = PropertiesService.getScriptProperties();
+  const registryKey = getFormulaCloneRegistryKey_(id);
+  const registryRaw = properties.getProperty(registryKey);
 
-  const fileName =
-    `Formula Clone Deployment - ${operationId}.json`;
+  // NEW: Resolve deployment through its registry entry.
+  if (registryRaw) {
+    let registry;
 
-  const files = folder.getFilesByName(fileName);
+    try {
+      registry = JSON.parse(registryRaw);
+    } catch (error) {
+      throw new Error(
+        `Formula Clone registry is invalid for operation ${id}.`,
+      );
+    }
+
+    if (!registry.fileId) {
+      throw new Error(
+        `Formula Clone registry has no state file ID for operation ${id}.`,
+      );
+    }
+
+    let file;
+
+    try {
+      file = DriveApp.getFileById(registry.fileId);
+    } catch (error) {
+      throw new Error(
+        `Formula Clone state file is missing for operation ${id}.`,
+      );
+    }
+
+    const state = JSON.parse(file.getBlob().getDataAsString());
+
+    if (String(state.operationId || "") !== id) {
+      throw new Error(
+        `Formula Clone state file does not match operation ${id}.`,
+      );
+    }
+
+    return {
+      fileId: file.getId(),
+      file,
+      folderId: registry.folderId || "",
+      state,
+      legacy: false,
+    };
+  }
+
+  // LEGACY: Existing deployments stored JSON files in the root folder.
+  const rootFolder = getFormulaCloneBackupRoot_();
+
+  const fileName = `Formula Clone Deployment - ${id}.json`;
+  const files = rootFolder.getFilesByName(fileName);
 
   if (!files.hasNext()) {
     return null;
@@ -1359,11 +1553,169 @@ function findFormulaCloneDeploymentState_(operationId) {
 
   const file = files.next();
 
+  // Never silently choose between duplicate legacy records.
+  if (files.hasNext()) {
+    throw new Error(
+      `Multiple legacy Formula Clone deployment records were found for operation ${id}. Manual review is required.`,
+    );
+  }
+
+  const state = JSON.parse(file.getBlob().getDataAsString());
+
+  if (String(state.operationId || "") !== id) {
+    throw new Error(
+      `Legacy Formula Clone state does not match operation ${id}.`,
+    );
+  }
+
   return {
     fileId: file.getId(),
     file,
-    state: JSON.parse(file.getBlob().getDataAsString()),
+    folderId: "",
+    state,
+    legacy: true,
   };
+}
+
+const FORMULA_CLONE_INITIALIZATION = {
+  PROPERTY_PREFIX: "FORMULA_CLONE_INIT_RESERVATION_",
+  DURATION_MS: 10 * 60 * 1000,
+  LOCK_TIMEOUT_MS: 10000,
+};
+
+/**
+ * Reserves an operation ID for initialization.
+ *
+ * Only one execution can initialize a given operation ID.
+ * Existing deployments are returned instead of being recreated.
+ */
+function reserveFormulaCloneInitialization_(operationId) {
+  const id = String(operationId || "").trim();
+
+  if (!id) {
+    throw new Error("Formula Clone operation ID is required.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(FORMULA_CLONE_INITIALIZATION.LOCK_TIMEOUT_MS)) {
+    throw new Error(
+      "Unable to coordinate Formula Clone initialization. Please retry.",
+    );
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    // Check both new registry-based and legacy deployments.
+    const existing = findFormulaCloneDeploymentState_(id);
+
+    if (existing) {
+      return {
+        acquired: false,
+        existing,
+      };
+    }
+
+    const propertyKey = FORMULA_CLONE_INITIALIZATION.PROPERTY_PREFIX + id;
+
+    const now = Date.now();
+    const existingRaw = properties.getProperty(propertyKey);
+
+    if (existingRaw) {
+      let reservation = null;
+
+      try {
+        reservation = JSON.parse(existingRaw);
+      } catch (error) {
+        reservation = null;
+      }
+
+      if (
+        reservation &&
+        reservation.token &&
+        Number(reservation.expiresAt) > now
+      ) {
+        throw new Error(
+          "This Formula Clone operation is already being initialized. " +
+            "Please wait and try again.",
+        );
+      }
+    }
+
+    const token = Utilities.getUuid();
+
+    const reservation = {
+      operationId: id,
+      token,
+      acquiredAt: now,
+      expiresAt: now + FORMULA_CLONE_INITIALIZATION.DURATION_MS,
+    };
+
+    properties.setProperty(propertyKey, JSON.stringify(reservation));
+
+    return {
+      acquired: true,
+      operationId: id,
+      token,
+      propertyKey,
+      expiresAt: reservation.expiresAt,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Releases an initialization reservation only if its token matches.
+ */
+function releaseFormulaCloneInitialization_(reservation) {
+  if (
+    !reservation ||
+    !reservation.acquired ||
+    !reservation.token ||
+    !reservation.propertyKey
+  ) {
+    return false;
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(FORMULA_CLONE_INITIALIZATION.LOCK_TIMEOUT_MS)) {
+    console.warn(
+      "[FormulaClone] Could not acquire lock to release initialization reservation.",
+    );
+
+    return false;
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    const currentRaw = properties.getProperty(reservation.propertyKey);
+
+    if (!currentRaw) {
+      return false;
+    }
+
+    let current;
+
+    try {
+      current = JSON.parse(currentRaw);
+    } catch (error) {
+      return false;
+    }
+
+    if (current.token !== reservation.token) {
+      return false;
+    }
+
+    properties.deleteProperty(reservation.propertyKey);
+
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -1379,17 +1731,139 @@ function getFormulaCloneDeploymentState_(operationId) {
   return record;
 }
 
+
 /**
- * Saves deployment state.
+ * Saves deployment state with revision and optional worker-lease protection.
+ *
+ * When leaseToken is supplied, the current execution must own the
+ * active worker lease for this operation.
+ *
+ * Existing non-worker callers can continue using the two-argument form.
  */
-function saveFormulaCloneDeploymentState_(fileId, state) {
-  const file = DriveApp.getFileById(fileId);
+function saveFormulaCloneDeploymentState_(
+  fileId,
+  state,
+  leaseToken,
+) {
+  if (!fileId || !state || typeof state !== "object") {
+    throw new Error("Invalid Formula Clone deployment state.");
+  }
 
-  state.updatedAt = new Date().toISOString();
+  const operationId = String(state.operationId || "").trim();
 
-  file.setContent(JSON.stringify(state, null, 2));
+  if (leaseToken && !operationId) {
+    throw new Error(
+      "Operation ID is required when saving with a worker lease.",
+    );
+  }
 
-  return state;
+  const lock = LockService.getScriptLock();
+  const alreadyHeld = lock.hasLock();
+
+  if (!alreadyHeld && !lock.tryLock(10000)) {
+    throw new Error(
+      "Unable to save Formula Clone deployment state. Please retry.",
+    );
+  }
+
+  try {
+    // Verify worker ownership when this is a batch save.
+    if (leaseToken) {
+      const properties = PropertiesService.getScriptProperties();
+      const propertyKey = getFormulaCloneWorkerLeaseKey_(operationId);
+      const leaseRaw = properties.getProperty(propertyKey);
+
+      if (!leaseRaw) {
+        throw new Error(
+          "FORMULA_CLONE_LEASE_LOST: Worker lease no longer exists.",
+        );
+      }
+
+      let currentLease;
+
+      try {
+        currentLease = JSON.parse(leaseRaw);
+      } catch (error) {
+        throw new Error(
+          "FORMULA_CLONE_LEASE_LOST: Worker lease is invalid.",
+        );
+      }
+
+      if (
+        currentLease.token !== leaseToken ||
+        Number(currentLease.expiresAt) <= Date.now()
+      ) {
+        throw new Error(
+          "FORMULA_CLONE_LEASE_LOST: Worker ownership expired or was replaced.",
+        );
+      }
+    }
+
+    const file = DriveApp.getFileById(fileId);
+
+    let currentState;
+
+    try {
+      currentState = JSON.parse(
+        file.getBlob().getDataAsString(),
+      );
+    } catch (error) {
+      throw new Error(
+        "The existing Formula Clone deployment state is invalid.",
+      );
+    }
+
+    if (
+      String(currentState.operationId || "") !== operationId
+    ) {
+      throw new Error(
+        "Formula Clone state file does not match the current operation.",
+      );
+    }
+
+    const currentRevision = Math.max(
+      0,
+      Number(currentState.revision) || 0,
+    );
+
+    const expectedRevision = Math.max(
+      0,
+      Number(state.revision) || 0,
+    );
+
+    if (currentRevision !== expectedRevision) {
+      throw new Error(
+        "FORMULA_CLONE_STATE_CONFLICT: " +
+          `Expected revision ${expectedRevision}, ` +
+          `but the stored deployment is at revision ${currentRevision}. ` +
+          "The state was not overwritten.",
+      );
+    }
+
+    const nextRevision = currentRevision + 1;
+    const updatedAt = new Date().toISOString();
+
+    const nextState = {
+      ...state,
+      revision: nextRevision,
+      updatedAt,
+    };
+
+    file.setContent(
+      JSON.stringify(nextState, null, 2),
+    );
+
+    // Update the caller's in-memory state only after a successful write.
+    state.revision = nextRevision;
+    state.updatedAt = updatedAt;
+
+    return state;
+
+  } finally {
+    if (!alreadyHeld && lock.hasLock()) {
+      lock.releaseLock();
+    }
+  }
 }
 
 
@@ -1405,6 +1879,7 @@ function initializeFormulaCloneDeployment(
   target,
   sheetName,
   cloneMode,
+  manualInputStrategy = "PRESERVE",
 ) {
   requireRole(sessionId, signature, "admin");
 
@@ -1412,6 +1887,9 @@ function initializeFormulaCloneDeployment(
   const validatedTarget = String(target || "").trim();
   const validatedSheetName = String(sheetName || "").trim();
   const validatedMode = String(cloneMode || "").trim();
+
+  const validatedManualInputStrategy =
+    manualInputStrategy === "OVERRIDE" ? "OVERRIDE" : "PRESERVE";
 
   if (
     !validatedOperationId ||
@@ -1433,12 +1911,19 @@ function initializeFormulaCloneDeployment(
     throw new Error("Invalid formula clone mode.");
   }
 
-  const existing = findFormulaCloneDeploymentState_(
-    validatedOperationId,
-  );
+  const initializationReservation =
+    reserveFormulaCloneInitialization_(validatedOperationId);
 
-  if (existing) {
-    const state = existing.state;
+  // Another execution already initialized this operation.
+  if (!initializationReservation.acquired) {
+    const state = initializationReservation.existing.state;
+
+    if (!state.sourceSnapshot || !state.sourceSnapshot.spreadsheetId) {
+      throw new Error(
+        "This deployment was initialized without a source snapshot. " +
+          "Please use a new operation ID to start a consistent deployment.",
+      );
+    }
 
     if (
       state.target !== validatedTarget ||
@@ -1456,90 +1941,216 @@ function initializeFormulaCloneDeployment(
       operationId: validatedOperationId,
       status: state.status,
       phase: state.phase,
-      totalDestinations: state.destinations.length,
+      totalDestinations: (state.destinations || []).length,
     };
   }
 
-  // Validate the source before resolving destinations.
-  const { sheet: sourceSheet } = getFormulaCloneSource_(
-    validatedTarget,
-    validatedSheetName,
-    sessionId,
-    signature,
-  );
+  try {
+    let operationFolder = null;
+    let sourceSnapshot = null;
+    let deployment = null;
 
-  const { eligible, skipped } = inspectFormulaCloneDestinations_(
-    validatedTarget,
-    validatedSheetName,
-    sessionId,
-    signature,
-  );
+    try {
+      // Validate source before resolving destinations.
+      const { sheet: sourceSheet } = getFormulaCloneSource_(
+        validatedTarget,
+        validatedSheetName,
+        sessionId,
+        signature,
+      );
 
-  if (!eligible.length) {
-    throw new Error("No eligible destination tabs were found.");
+      const { eligible, skipped } = inspectFormulaCloneDestinations_(
+        validatedTarget,
+        validatedSheetName,
+        sessionId,
+        signature,
+      );
+
+      if (!eligible.length) {
+        throw new Error("No eligible destination tabs were found.");
+      }
+
+      const destinations = eligible.map((item) => ({
+        managerId: item.managerId || "",
+        spreadsheetId: item.spreadsheetId,
+        spreadsheetName: item.spreadsheetName,
+        sheetName: item.sheetName,
+        source: item.source || "",
+
+        backupCompleted: false,
+        deploymentCompleted: false,
+        status: "Pending Backup",
+
+        backup: null,
+        txtBackup: null,
+        error: "",
+        details: null,
+      }));
+
+      // Create the dedicated folder for this operation.
+      operationFolder = createFormulaCloneOperationFolder_(
+        validatedOperationId,
+        destinations.length === 1 ? destinations[0].managerId : "MULTI",
+      );
+
+      // Create one full-spreadsheet snapshot for all destinations.
+      sourceSnapshot = createFormulaCloneSourceSnapshot_(
+        sourceSheet.getParent(),
+        validatedSheetName,
+        operationFolder,
+      );
+
+      const stateData = {
+        target: validatedTarget,
+        sheetName: validatedSheetName,
+        cloneMode: validatedMode,
+
+        sourceSnapshot,
+
+        sourceRows: sourceSnapshot.sourceRows,
+        sourceColumns: sourceSnapshot.sourceColumns,
+
+        destinations,
+        skipped,
+
+        updated: 0,
+        failed: 0,
+        backupCompleted: 0,
+        deploymentCompleted: 0,
+        results: [],
+
+        manualInputStrategy: validatedManualInputStrategy,
+      };
+
+      // Create exactly one deployment state record.
+      deployment = createFormulaCloneDeploymentState_(
+        validatedOperationId,
+        stateData,
+        operationFolder,
+      );
+
+      recordFormulaCloneLifecycleLog_(stateData, {
+        operation: "INITIALIZE_FORMULA_CLONE",
+        status: "SUCCESS",
+        processed: 0,
+        succeeded: 0,
+        failed: 0,
+        message: "Formula Clone deployment initialized.",
+      });
+
+      return {
+        success: true,
+        operationId: validatedOperationId,
+        status: deployment.state.status,
+        phase: deployment.state.phase,
+        totalDestinations: destinations.length,
+        skippedCount: skipped.length,
+      };
+    } catch (error) {
+      // Determine whether a deployment record was committed.
+      // Never remove resources belonging to an existing deployment.
+      let deploymentCommitted = Boolean(deployment);
+
+      if (!deploymentCommitted) {
+        try {
+          const existing =
+            findFormulaCloneDeploymentState_(validatedOperationId);
+
+          deploymentCommitted = Boolean(existing);
+        } catch (lookupError) {
+          // If state ownership cannot be verified, do not delete
+          // potentially committed deployment resources.
+          console.error(
+            "[FormulaClone] Could not verify deployment state:",
+            lookupError,
+          );
+
+          deploymentCommitted = true;
+        }
+      }
+
+      if (!deploymentCommitted) {
+        if (sourceSnapshot && sourceSnapshot.spreadsheetId) {
+          try {
+            DriveApp.getFileById(sourceSnapshot.spreadsheetId).setTrashed(true);
+          } catch (cleanupError) {
+            console.error(
+              "[FormulaClone] Could not clean up source snapshot:",
+              cleanupError,
+            );
+          }
+        }
+
+        if (operationFolder) {
+          try {
+            operationFolder.setTrashed(true);
+          } catch (cleanupError) {
+            console.error(
+              "[FormulaClone] Could not clean up operation folder:",
+              cleanupError,
+            );
+          }
+        }
+      }
+
+      throw error;
+    }
+  } finally {
+    releaseFormulaCloneInitialization_(initializationReservation);
   }
-
-  const destinations = eligible.map((item) => ({
-    managerId: item.managerId || "",
-    spreadsheetId: item.spreadsheetId,
-    spreadsheetName: item.spreadsheetName,
-    sheetName: item.sheetName,
-    source: item.source || "",
-    backupCompleted: false,
-    deploymentCompleted: false,
-    status: "Pending Backup",
-    backup: null,
-    txtBackup: null,
-    error: "",
-    details: null,
-  }));
-
-  const stateData = {
-    target: validatedTarget,
-    sheetName: validatedSheetName,
-    cloneMode: validatedMode,
-    sourceRows: sourceSheet.getMaxRows(),
-    sourceColumns: sourceSheet.getMaxColumns(),
-    destinations,
-    skipped,
-    updated: 0,
-    failed: 0,
-    backupCompleted: 0,
-    deploymentCompleted: 0,
-    results: [],
-  };
-
-  const created = createFormulaCloneDeploymentState_(
-    validatedOperationId,
-    stateData,
-  );
-
-  return {
-    success: true,
-    operationId: validatedOperationId,
-    status: created.state.status,
-    phase: created.state.phase,
-    totalDestinations: destinations.length,
-    skippedCount: skipped.length,
-  };
 }
 
-
 /**
- * Returns the dated folder used for formula clone backups.
+ * Returns the dated folder used for Formula Clone backups.
  */
 function getFormulaCloneDateFolder_() {
-  const properties = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
 
+  if (!lock.tryLock(10000)) {
+    throw new Error(
+      "Unable to access the Formula Clone backup folder. Please retry.",
+    );
+  }
+
+  try {
+    return getFormulaCloneDateFolderUnlocked_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const FORMULA_CLONE_REGISTRY_PREFIX = "FORMULA_CLONE_DEPLOYMENT_REGISTRY_";
+
+/**
+ * Returns the configured Formula Clone backup root.
+ */
+function getFormulaCloneBackupRoot_() {
   const folderId = String(
-    properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
+    PropertiesService.getScriptProperties().getProperty(
+      "FORMULA_CLONE_BACKUP_FOLDER_ID",
+    ) || "",
   ).trim();
 
   if (!folderId) {
     throw new Error("FORMULA_CLONE_BACKUP_FOLDER_ID is not configured.");
   }
 
-  const backupFolder = DriveApp.getFolderById(folderId);
+  return DriveApp.getFolderById(folderId);
+}
+
+/**
+ * Returns the registry property key for an operation.
+ */
+function getFormulaCloneRegistryKey_(operationId) {
+  return FORMULA_CLONE_REGISTRY_PREFIX + String(operationId || "").trim();
+}
+
+/**
+ * Returns an existing dated folder or creates it.
+ * Caller must hold the ScriptLock.
+ */
+function getFormulaCloneDateFolderUnlocked_() {
+  const backupFolder = getFormulaCloneBackupRoot_();
 
   const date = Utilities.formatDate(
     new Date(),
@@ -1549,14 +2160,65 @@ function getFormulaCloneDateFolder_() {
 
   const folders = backupFolder.getFoldersByName(date);
 
-  return folders.hasNext()
-    ? folders.next()
-    : backupFolder.createFolder(date);
+  return folders.hasNext() ? folders.next() : backupFolder.createFolder(date);
 }
 
+/**
+ * Creates one dedicated folder for a Formula Clone operation.
+ *
+ * Caller must hold the ScriptLock.
+ */
+function createFormulaCloneOperationFolderUnlocked_(
+  operationId,
+  managerId = "MULTI",
+) {
+  const dateFolder = getFormulaCloneDateFolderUnlocked_();
+
+  const timestamp = Utilities.formatDate(
+    new Date(),
+    Session.getScriptTimeZone(),
+    "yyyy-MM-dd-HHmmss",
+  );
+
+  const safeManagerId = String(managerId || "MULTI")
+    .replace(/[^a-zA-Z0-9_-]/g, "-")
+    .slice(0, 40);
+
+  const shortOperationId =
+    String(operationId || "")
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .slice(0, 8) || "UNKNOWN";
+
+  const folderName = `${timestamp}-${safeManagerId}-${shortOperationId}`;
+
+  return dateFolder.createFolder(folderName);
+}
+
+/**
+ * Creates a dedicated operation folder.
+ */
+function createFormulaCloneOperationFolder_(operationId, managerId = "MULTI") {
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(10000)) {
+    throw new Error(
+      "Unable to prepare the Formula Clone backup folder. Please retry.",
+    );
+  }
+
+  try {
+    return createFormulaCloneOperationFolderUnlocked_(operationId, managerId);
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 /**
  * Processes one batch of formula clone backup or deployment work.
+ *
+ * Each operation has its own worker lease.
+ * The project-wide ScriptLock is held only during short coordination
+ * and state-persistence operations.
  *
  * Backups must all complete before deployment can begin.
  */
@@ -1583,20 +2245,37 @@ function processFormulaCloneDeploymentBatch(
     Math.min(Number(batchSize) || 2, 5),
   );
 
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(10000)) {
-    throw new Error(
-      "Another formula clone operation is running. Please try again.",
-    );
-  }
+  // Acquire exclusive processing ownership for this operation.
+  const workerLease = acquireFormulaCloneWorkerLease_(
+    validatedOperationId,
+  );
 
   try {
     const record = getFormulaCloneDeploymentState_(
       validatedOperationId,
     );
 
+    if (!record || !record.state) {
+      throw new Error(
+        "Formula Clone deployment state could not be found.",
+      );
+    }
+
     const state = record.state;
+
+    state.destinations = state.destinations || [];
+    state.results = state.results || [];
+    state.skipped = state.skipped || [];
+
+    state.updated = Number(state.updated) || 0;
+    state.failed = Number(state.failed) || 0;
+    state.backupCompleted = Number(state.backupCompleted) || 0;
+    state.deploymentCompleted =
+      Number(state.deploymentCompleted) || 0;
+
+    // -------------------------------------------------------
+    // COMPLETED DEPLOYMENT
+    // -------------------------------------------------------
 
     if (state.status === "completed") {
       return {
@@ -1614,17 +2293,33 @@ function processFormulaCloneDeploymentBatch(
       };
     }
 
+    // -------------------------------------------------------
+    // BLOCK PREVIOUSLY FAILED OPERATIONS
+    // -------------------------------------------------------
+
     if (
       state.status === "backup_failed" ||
       state.status === "failed"
     ) {
       throw new Error(
-        "This deployment cannot continue because a previous backup operation failed. " +
-        "Review its backup status before starting a new deployment.",
+        "This deployment cannot continue because a previous backup " +
+          "operation failed. Review its backup status before starting " +
+          "a new deployment.",
       );
     }
 
-    const dateFolder = getFormulaCloneDateFolder_();
+    // -------------------------------------------------------
+    // RESOLVE BACKUP DESTINATION
+    // -------------------------------------------------------
+
+    let backupFolder;
+
+    if (record.folderId) {
+      backupFolder = DriveApp.getFolderById(record.folderId);
+    } else {
+      // Backward compatibility for legacy root-level deployments.
+      backupFolder = getFormulaCloneDateFolder_();
+    }
 
     let processed = 0;
 
@@ -1635,9 +2330,18 @@ function processFormulaCloneDeploymentBatch(
     if (state.phase === "backups") {
       state.status = "running";
 
+      saveFormulaCloneDeploymentState_(
+        record.fileId,
+        state,
+        workerLease.token,
+      );
+
       for (const destination of state.destinations) {
         if (processed >= size) break;
         if (destination.backupCompleted) continue;
+
+        // Renew ownership before starting another destination.
+        renewFormulaCloneWorkerLease_(workerLease);
 
         try {
           const spreadsheet = openSpreadsheetById(
@@ -1654,12 +2358,23 @@ function processFormulaCloneDeploymentBatch(
             );
           }
 
-          const backup = createFormulaCloneDriveBackup_(sheet, dateFolder);
+          // Create the full destination backup.
+          const backup = createFormulaCloneDriveBackup_(
+            sheet,
+            backupFolder,
+            destination.managerId,
+          );
 
           destination.backup = backup;
 
-          saveFormulaCloneDeploymentState_(record.fileId, state);
+          // Persist the Drive backup reference immediately.
+          saveFormulaCloneDeploymentState_(
+            record.fileId,
+            state,
+            workerLease.token,
+          );
 
+          // Create the TXT audit backup.
           const auditContent = buildFormulaCloneBackupTxt_(
             [
               {
@@ -1676,17 +2391,18 @@ function processFormulaCloneDeploymentBatch(
           ).replace(/[^a-zA-Z0-9_-]/g, "-");
 
           const txtBackup = createFormulaCloneTxtBackup_(
-            dateFolder,
+            backupFolder,
             `Formula Clone - ${safeManagerId} - ${Date.now()}.txt`,
             auditContent,
           );
 
-          destination.backup = backup;
           destination.txtBackup = txtBackup;
           destination.backupCompleted = true;
           destination.status = "Ready to Deploy";
+          destination.error = "";
 
           state.backupCompleted++;
+
         } catch (error) {
           destination.status = "Backup Failed";
           destination.error = String(
@@ -1695,29 +2411,50 @@ function processFormulaCloneDeploymentBatch(
 
           state.status = "backup_failed";
 
-          saveFormulaCloneDeploymentState_(
-            record.fileId,
-            state,
-          );
+          try {
+            saveFormulaCloneDeploymentState_(
+              record.fileId,
+              state,
+              workerLease.token,
+            );
+
+            recordFormulaCloneLifecycleLog_(state, {
+              operation: "BACKUP_FORMULA_CLONE",
+              status: "FAILED",
+              processed: Math.min(
+                state.destinations.length,
+                (Number(state.backupCompleted) || 0) + 1,
+              ),
+              succeeded: Number(state.backupCompleted) || 0,
+              failed: 1,
+              message: "Formula Clone backup phase failed.",
+              error: error.message || String(error),
+            });
+          } catch (saveError) {
+            console.error(
+              "[FormulaClone] Could not persist backup failure:",
+              saveError,
+            );
+          }
 
           throw new Error(
             `Backup failed for "${destination.spreadsheetName}". ` +
-            `No destinations have been modified. ${destination.error}`,
+              `No destinations have been modified. ${destination.error}`,
           );
         }
 
         processed++;
 
-        // Persist after every destination so completed backups
-        // are not repeated if this execution times out.
+        // Persist after each completed destination.
         saveFormulaCloneDeploymentState_(
           record.fileId,
           state,
+          workerLease.token,
         );
       }
 
       const allBackupsComplete = state.destinations.every(
-        (item) => item.backupCompleted,
+        (item) => item.backupCompleted && item.backup && item.txtBackup,
       );
 
       if (allBackupsComplete) {
@@ -1725,10 +2462,19 @@ function processFormulaCloneDeploymentBatch(
         state.status = "running";
       }
 
-      saveFormulaCloneDeploymentState_(
-        record.fileId,
-        state,
-      );
+      saveFormulaCloneDeploymentState_(record.fileId, state, workerLease.token);
+
+      // Log only when every destination backup is complete.
+      if (allBackupsComplete) {
+        recordFormulaCloneLifecycleLog_(state, {
+          operation: "BACKUP_FORMULA_CLONE",
+          status: "SUCCESS",
+          processed: state.destinations.length,
+          succeeded: state.backupCompleted,
+          failed: 0,
+          message: "All destination backups completed successfully.",
+        });
+      }
 
       return {
         success: true,
@@ -1748,9 +2494,12 @@ function processFormulaCloneDeploymentBatch(
     // -------------------------------------------------------
 
     if (state.phase === "deployment") {
-      // Defensive safeguard: never deploy unless every backup exists.
+      // Defensive safeguard: never deploy without every backup.
       const allBackupsComplete = state.destinations.every(
-        (item) => item.backupCompleted && item.backup && item.txtBackup,
+        (item) =>
+          item.backupCompleted &&
+          item.backup &&
+          item.txtBackup,
       );
 
       if (!allBackupsComplete) {
@@ -1759,16 +2508,16 @@ function processFormulaCloneDeploymentBatch(
         );
       }
 
-      const { sheet: sourceSheet } = getFormulaCloneSource_(
-        state.target,
-        state.sheetName,
-        sessionId,
-        signature,
-      );
+      // Resolve the same source snapshot for every destination.
+      const { sheet: sourceSheet } =
+        getFormulaCloneSnapshotSource_(state);
 
       for (const destination of state.destinations) {
         if (processed >= size) break;
         if (destination.deploymentCompleted) continue;
+
+        // Renew ownership before starting another destination.
+        renewFormulaCloneWorkerLease_(workerLease);
 
         try {
           const spreadsheet = openSpreadsheetById(
@@ -1792,23 +2541,32 @@ function processFormulaCloneDeploymentBatch(
               sourceSheet,
               destinationSheet,
               spreadsheet,
+              state.manualInputStrategy || "OVERRIDE",
             );
+
           } else if (state.cloneMode === "formulas") {
             details = applyFormulaCloneFormulas_(
               sourceSheet,
               destinationSheet,
             );
+
           } else if (state.cloneMode === "formatting") {
             details = applyFormulaCloneFormatting_(
               sourceSheet,
               destinationSheet,
               spreadsheet,
             );
+
+          } else {
+            throw new Error(
+              `Unsupported formula clone mode: ${state.cloneMode}`,
+            );
           }
 
           destination.deploymentCompleted = true;
           destination.status = "Updated";
           destination.details = details;
+          destination.error = "";
 
           state.updated++;
 
@@ -1820,9 +2578,13 @@ function processFormulaCloneDeploymentBatch(
             success: true,
             details,
           });
+
         } catch (error) {
+          // Do not automatically repeat a destination that may have
+          // been partially modified before the error occurred.
           destination.deploymentCompleted = true;
           destination.status = "Failed";
+
           destination.error = String(
             error?.message || error,
           ).slice(0, 500);
@@ -1842,7 +2604,12 @@ function processFormulaCloneDeploymentBatch(
         processed++;
         state.deploymentCompleted++;
 
-        saveFormulaCloneDeploymentState_(record.fileId, state);
+        // Persist every destination result.
+        saveFormulaCloneDeploymentState_(
+          record.fileId,
+          state,
+          workerLease.token,
+        );
       }
 
       const allDeploymentsComplete = state.destinations.every(
@@ -1852,18 +2619,47 @@ function processFormulaCloneDeploymentBatch(
       if (allDeploymentsComplete) {
         state.phase = "completed";
         state.status = "completed";
-
-        logResponse(
-          `Formula clone completed. Target: ${state.target}, ` +
-          `Tab: ${state.sheetName}, Mode: ${state.cloneMode}, ` +
-          `Updated: ${state.updated}, Failed: ${state.failed}.`,
-        );
       }
 
-      saveFormulaCloneDeploymentState_(
-        record.fileId,
-        state,
-      );
+      // Save the final phase/status.
+      saveFormulaCloneDeploymentState_(record.fileId, state, workerLease.token);
+
+      // Log only after every destination has been processed.
+      if (allDeploymentsComplete) {
+        const deploymentSucceeded = Number(state.updated) || 0;
+        const deploymentFailed = Number(state.failed) || 0;
+
+        const deploymentStatus =
+          deploymentFailed === 0
+            ? "SUCCESS"
+            : deploymentSucceeded > 0
+              ? "PARTIAL"
+              : "FAILED";
+
+        recordFormulaCloneLifecycleLog_(state, {
+          operation: "DEPLOY_FORMULA_CLONE",
+          status: deploymentStatus,
+          processed: deploymentSucceeded + deploymentFailed,
+          succeeded: deploymentSucceeded,
+          failed: deploymentFailed,
+          message:
+            deploymentStatus === "SUCCESS"
+              ? "Formula Clone deployment completed successfully."
+              : deploymentStatus === "PARTIAL"
+                ? "Formula Clone deployment completed with some failures."
+                : "Formula Clone deployment failed.",
+        });
+
+        try {
+          logResponse(
+            `Formula clone completed. Target: ${state.target}, ` +
+              `Tab: ${state.sheetName}, Mode: ${state.cloneMode}, ` +
+              `Updated: ${state.updated}, Failed: ${state.failed}.`,
+          );
+        } catch (logError) {
+          console.warn("[FormulaClone] Completion log failed:", logError);
+        }
+      }
 
       return {
         success: state.failed === 0,
@@ -1884,10 +2680,10 @@ function processFormulaCloneDeploymentBatch(
     );
 
   } finally {
-    lock.releaseLock();
+    // Release only this execution's lease.
+    releaseFormulaCloneWorkerLease_(workerLease);
   }
 }
-
 
 /**
  * Retrieves formula clone deployment progress and results.
@@ -1935,6 +2731,8 @@ function getFormulaCloneDeploymentStatus(
     skipped: state.skipped,
     destinations: state.destinations,
     results: state.results,
+
+    sourceSnapshot: state.sourceSnapshot || null,
   };
 }
 
@@ -1983,6 +2781,58 @@ function previewFormulaClone(
     );
   }
 
+  const destinationPreviews = eligible.map((destination) => {
+    const destinationSpreadsheet = SpreadsheetApp.openById(
+      destination.spreadsheetId,
+    );
+
+    const destinationSheet = destinationSpreadsheet.getSheetByName(
+      destination.sheetName,
+    );
+
+    if (!destinationSheet) {
+      throw new Error(`Destination sheet not found: ${destination.sheetName}`);
+    }
+
+    const analysis =
+      validatedMode === "full"
+        ? analyzeFormulaCloneDestinationInputs_(sourceSheet, destinationSheet)
+        : {
+            manualInputCount: 0,
+            manualInputCells: [],
+            hasMoreManualInputs: false,
+            formulaConflictCount: 0,
+            formulaConflictCells: [],
+            hasMoreFormulaConflicts: false,
+          };
+
+    return {
+      managerId: destination.managerId,
+      spreadsheetName: destination.spreadsheetName,
+      spreadsheetId: destination.spreadsheetId,
+      sheetName: destination.sheetName,
+      status: "Ready",
+
+      manualInputCount: analysis.manualInputCount,
+      manualInputCells: analysis.manualInputCells,
+      hasMoreManualInputs: analysis.hasMoreManualInputs,
+
+      formulaConflictCount: analysis.formulaConflictCount,
+      formulaConflictCells: analysis.formulaConflictCells,
+      hasMoreFormulaConflicts: analysis.hasMoreFormulaConflicts,
+    };
+  });
+
+  const manualInputTotal = destinationPreviews.reduce(
+    (total, item) => total + item.manualInputCount,
+    0,
+  );
+
+  const formulaConflictTotal = destinationPreviews.reduce(
+    (total, item) => total + item.formulaConflictCount,
+    0,
+  );
+
   const date = Utilities.formatDate(
     new Date(),
     Session.getScriptTimeZone(),
@@ -2002,16 +2852,11 @@ function previewFormulaClone(
     sourceColumns: sourceSheet.getMaxColumns(),
     eligibleCount: eligible.length,
     skippedCount: skipped.length,
-    destinations: eligible.map((item) => ({
-      managerId: item.managerId,
-      spreadsheetName: item.spreadsheetName,
-      spreadsheetId: item.spreadsheetId,
-      sheetName: item.sheetName,
-      status: "Ready",
-    })),
+    destinations: destinationPreviews,
+    manualInputTotal,
+    formulaConflictTotal,
     skipped,
-    backupFileName:
-      `Formula-Clone-Backup-${safeSheetName}-${date}.txt`,
+    backupFileName: `Formula-Clone-Backup-${safeSheetName}-${date}.txt`,
   };
 }
 
@@ -2019,13 +2864,17 @@ function previewFormulaClone(
  * Creates a recoverable full-spreadsheet Drive backup.
  * The backup is created before any destination is modified.
  */
-function createFormulaCloneDriveBackup_(destinationSheet, backupFolder) {
+function createFormulaCloneDriveBackup_(
+  destinationSheet,
+  backupFolder,
+  managerId = "",
+) {
   const sourceSS = destinationSheet.getParent();
   const sourceFile = DriveApp.getFileById(sourceSS.getId());
 
-  const managerId = String(
-    getManagerIdFromSpreadsheet_(sourceSS.getId()) || "Unknown",
-  );
+  const safeManagerId = String(
+    managerId || "Unknown",
+  ).trim().replace(/[^a-zA-Z0-9_-]/g, "-");
 
   const timestamp = Utilities.formatDate(
     new Date(),
@@ -2035,7 +2884,7 @@ function createFormulaCloneDriveBackup_(destinationSheet, backupFolder) {
 
   const backupName = [
     sourceSS.getName(),
-    managerId,
+    safeManagerId,
     destinationSheet.getName(),
     "Backup",
     timestamp,
@@ -2380,9 +3229,13 @@ function applyFormulaCloneFormatting_(
   }
 }
 
+
 /**
  * Full copy: clears the existing destination tab and copies
  * the source tab's cell contents and formatting into it.
+ *
+ * When PRESERVE is selected, potential manual static inputs
+ * are restored after the template has been copied.
  *
  * The destination sheet itself is never deleted.
  */
@@ -2390,20 +3243,42 @@ function applyFormulaCloneFull_(
   sourceSheet,
   destinationSheet,
   destinationSpreadsheet,
+  manualInputStrategy = "PRESERVE",
 ) {
+  const strategy =
+    manualInputStrategy === "OVERRIDE"
+      ? "OVERRIDE"
+      : "PRESERVE";
+
+  // Capture potential manual inputs BEFORE clearing the destination.
+  const inputAnalysis =
+    strategy === "PRESERVE"
+      ? analyzeFormulaCloneDestinationInputs_(
+          sourceSheet,
+          destinationSheet,
+        )
+      : { manualInputs: [], manualInputCount: 0 };
+
   const temporarySheet = sourceSheet.copyTo(
     destinationSpreadsheet,
   );
 
+  let preservedInputCount = 0;
+
   try {
-    temporarySheet.setName(`__GCB_CLONE_${Utilities.getUuid().slice(0, 12)}`);
+    temporarySheet.setName(
+      `__GCB_CLONE_${Utilities.getUuid().slice(0, 12)}`,
+    );
 
     const rows = temporarySheet.getMaxRows();
     const columns = temporarySheet.getMaxColumns();
 
-    ensureFormulaCloneGrid_(destinationSheet, rows, columns);
+    ensureFormulaCloneGrid_(
+      destinationSheet,
+      rows,
+      columns,
+    );
 
-    // Remove existing merges before replacing the tab contents.
     destinationSheet
       .getRange(
         1,
@@ -2430,9 +3305,11 @@ function applyFormulaCloneFull_(
       .getRange(1, 1, rows, columns)
       .copyTo(destinationSheet.getRange(1, 1));
 
-    // Reapply the original template formulas exactly.
-    // This avoids retaining references to the temporary copied tab.
-    applyFormulaCloneFormulas_(sourceSheet, destinationSheet);
+    // Reapply original template formulas exactly.
+    applyFormulaCloneFormulas_(
+      sourceSheet,
+      destinationSheet,
+    );
 
     const dimensionDetails = copyFormulaCloneDimensions_(
       temporarySheet,
@@ -2442,240 +3319,64 @@ function applyFormulaCloneFull_(
       columns,
     );
 
-    // Copy selected sheet-level layout settings.
-    destinationSheet.setFrozenRows(temporarySheet.getFrozenRows());
+    destinationSheet.setFrozenRows(
+      temporarySheet.getFrozenRows(),
+    );
 
-    destinationSheet.setFrozenColumns(temporarySheet.getFrozenColumns());
+    destinationSheet.setFrozenColumns(
+      temporarySheet.getFrozenColumns(),
+    );
 
-    destinationSheet.setHiddenGridlines(temporarySheet.hasHiddenGridlines());
+    destinationSheet.setHiddenGridlines(
+      temporarySheet.hasHiddenGridlines(),
+    );
 
-    destinationSheet.setRightToLeft(temporarySheet.isRightToLeft());
+    destinationSheet.setRightToLeft(
+      temporarySheet.isRightToLeft(),
+    );
 
-    // Rebuild conditional formatting rules for the destination tab.
     const conditionalRules = temporarySheet
       .getConditionalFormatRules()
       .map((rule) => {
         const destinationRanges = rule
           .getRanges()
-          .map((range) => destinationSheet.getRange(range.getA1Notation()));
+          .map((range) =>
+            destinationSheet.getRange(range.getA1Notation()),
+          );
 
-        return rule.copy().setRanges(destinationRanges).build();
+        return rule.copy()
+          .setRanges(destinationRanges)
+          .build();
       });
 
-    destinationSheet.setConditionalFormatRules(conditionalRules);
+    destinationSheet.setConditionalFormatRules(
+      conditionalRules,
+    );
+
+    // Restore only the captured static values.
+    // The template's formulas and formatting remain in place.
+    if (
+      strategy === "PRESERVE" &&
+      inputAnalysis.manualInputs.length
+    ) {
+      preservedInputCount =
+        restoreFormulaCloneManualInputs_(
+          destinationSpreadsheet,
+          destinationSheet,
+          inputAnalysis.manualInputs,
+        );
+    }
 
     return {
       rows,
       columns,
       ...dimensionDetails,
+
+      manualInputStrategy: strategy,
+      preservedInputCount,
     };
   } finally {
-    // Always remove the temporary source copy.
     destinationSpreadsheet.deleteSheet(temporarySheet);
-  }
-}
-
-/**
- * Main deployment endpoint.
- */
-function executeFormulaClone(
-  sessionId,
-  signature,
-  target,
-  sheetName,
-  cloneMode,
-  backupConfirmed,
-) {
-  requireRole(sessionId, signature, "admin");
-
-  if (backupConfirmed !== true) {
-    throw new Error(
-      "Please review and confirm the Drive backup before proceeding.",
-    );
-  }
-
-  const validatedTarget = String(target || "").trim();
-  const validatedSheetName = String(sheetName || "").trim();
-  const validatedMode = String(cloneMode || "").trim();
-
-  if (!["main", "external-main"].includes(validatedTarget)) {
-    throw new Error("Invalid formula clone target.");
-  }
-
-  if (!validatedSheetName || validatedSheetName.length > 100) {
-    throw new Error("Invalid source sheet tab.");
-  }
-
-  if (!["full", "formulas", "formatting"].includes(validatedMode)) {
-    throw new Error("Invalid formula clone mode.");
-  }
-
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(10000)) {
-    throw new Error(
-      "Another deployment is currently running. Please try again shortly.",
-    );
-  }
-
-  try {
-    const properties = PropertiesService.getScriptProperties();
-
-    const folderId = String(
-      properties.getProperty("FORMULA_CLONE_BACKUP_FOLDER_ID") || "",
-    ).trim();
-
-    if (!folderId) {
-      throw new Error("FORMULA_CLONE_BACKUP_FOLDER_ID is not configured.");
-    }
-
-    const backupFolder = DriveApp.getFolderById(folderId);
-
-    const date = Utilities.formatDate(
-      new Date(),
-      Session.getScriptTimeZone(),
-      "yyyy-MM-dd",
-    );
-
-    const dateFolderIterator = backupFolder.getFoldersByName(date);
-
-    const dateFolder = dateFolderIterator.hasNext()
-      ? dateFolderIterator.next()
-      : backupFolder.createFolder(date);
-
-    const { sheet: sourceSheet } = getFormulaCloneSource_(
-      validatedTarget,
-      validatedSheetName,
-      sessionId,
-      signature,
-    );
-
-    const { eligible, skipped } = inspectFormulaCloneDestinations_(
-      validatedTarget,
-      validatedSheetName,
-      sessionId,
-      signature,
-    );
-
-    if (!eligible.length) {
-      throw new Error("No eligible destination tabs were found.");
-    }
-
-    const spreadsheetBackups = [];
-
-    // 1. Back up every eligible destination tab first.
-    for (const item of eligible) {
-      const backup = createFormulaCloneDriveBackup_(item.sheet, dateFolder);
-
-      spreadsheetBackups.push({
-        spreadsheetName: item.spreadsheetName,
-        sheetName: item.sheetName,
-        ...backup,
-      });
-    }
-
-    // 2. Create the TXT audit backup in the same date folder.
-    // Use your existing helper to collect formulas and static displayed values.
-    const txtContent = buildFormulaCloneBackupTxt_(
-      eligible,
-      validatedTarget,
-      validatedSheetName,
-    );
-
-    const txtBackup = createFormulaCloneTxtBackup_(
-      dateFolder,
-      `Formula Clone - ${target} - ${sheetName} - ${Date.now()}.txt`,
-      txtContent,
-    );
-
-    // 3. Only after all backups succeed, proceed with the clone operations.
-
-    // -------------------------------------------------------
-    // APPLY CLONE
-    // Every eligible destination now has a Drive backup.
-    // -------------------------------------------------------
-
-    let updated = 0;
-    let failed = 0;
-
-    const results = [];
-
-    eligible.forEach((destination) => {
-      try {
-        const destinationSheet = destination.sheet;
-        
-        if (!destinationSheet) {
-          throw new Error(
-            `Destination tab "${validatedSheetName}" was not found.`,
-          );
-        }
-        
-        const ss = destinationSheet.getParent();
-
-        let details = {};
-
-        if (validatedMode === "full") {
-          details = applyFormulaCloneFull_(sourceSheet, destinationSheet, ss);
-        } else if (validatedMode === "formulas") {
-          details = applyFormulaCloneFormulas_(sourceSheet, destinationSheet);
-        } else if (validatedMode === "formatting") {
-          details = applyFormulaCloneFormatting_(
-            sourceSheet,
-            destinationSheet,
-            ss,
-          );
-        }
-
-        updated++;
-
-        results.push({
-          managerId: destination.managerId,
-          spreadsheetId: destination.spreadsheetId,
-          spreadsheetName: destination.spreadsheetName,
-          sheetName: destination.sheetName,
-          success: true,
-          details,
-        });
-      } catch (error) {
-        failed++;
-
-        results.push({
-          managerId: destination.managerId,
-          spreadsheetId: destination.spreadsheetId,
-          spreadsheetName: destination.spreadsheetName,
-          sheetName: destination.sheetName,
-          success: false,
-          error: String(error?.message || error).slice(0, 300),
-        });
-
-        console.warn(
-          `[Formula Clone] Failed for ${destination.managerId} → ` +
-            `${destination.sheetName}:`,
-          error,
-        );
-      }
-    });
-
-    logResponse(
-      `Formula clone completed. Target: ${validatedTarget}, ` +
-        `Tab: ${validatedSheetName}, Mode: ${validatedMode}, ` +
-        `Updated: ${updated}, Failed: ${failed}.`,
-    );
-
-    return {
-      success: failed === 0,
-      target: validatedTarget,
-      sheetName: validatedSheetName,
-      cloneMode: validatedMode,
-      updated,
-      failed,
-      skipped,
-      backups: spreadsheetBackups,
-      txtBackup,
-      results,
-    };
-  } finally {
-    lock.releaseLock();
   }
 }
 
@@ -2862,3 +3563,727 @@ function columnToLetter_(column) {
   return result;
 }
 
+/**
+ * Creates a persistent full-spreadsheet source snapshot.
+ *
+ * All destinations in a deployment must use this same snapshot.
+ * The snapshot is stored in the operation-specific folder.
+ */
+function createFormulaCloneSourceSnapshot_(
+  sourceSpreadsheet,
+  sheetName,
+  operationFolder,
+) {
+  if (!sourceSpreadsheet || !sourceSpreadsheet.getId()) {
+    throw new Error("A valid formula clone source spreadsheet is required.");
+  }
+
+  if (!operationFolder || !operationFolder.getId()) {
+    throw new Error("A valid formula clone operation folder is required.");
+  }
+
+  const sourceSheet = sourceSpreadsheet.getSheetByName(sheetName);
+
+  if (!sourceSheet) {
+    throw new Error(
+      `Source tab "${sheetName}" was not found in the source spreadsheet.`,
+    );
+  }
+
+  const timestamp = Utilities.formatDate(
+    new Date(),
+    Session.getScriptTimeZone(),
+    "yyyyMMdd-HHmmss",
+  );
+
+  const safeName = sourceSpreadsheet
+    .getName()
+    .replace(/[\\/:*?"<>|]/g, "-")
+    .slice(0, 100);
+
+  const snapshotName =
+    `Formula Clone Source Snapshot - ${safeName} - ${timestamp}`;
+
+  const snapshotFile = DriveApp
+    .getFileById(sourceSpreadsheet.getId())
+    .makeCopy(snapshotName, operationFolder);
+
+  try {
+    const snapshotSpreadsheet = openSpreadsheetById(
+      snapshotFile.getId(),
+    );
+
+    const snapshotSheet = snapshotSpreadsheet.getSheetByName(sheetName);
+
+    if (!snapshotSheet) {
+      throw new Error(
+        `The source snapshot does not contain tab "${sheetName}".`,
+      );
+    }
+
+    return {
+      spreadsheetId: snapshotSpreadsheet.getId(),
+      spreadsheetName: snapshotSpreadsheet.getName(),
+      sheetName,
+      createdAt: new Date().toISOString(),
+      sourceRows: snapshotSheet.getMaxRows(),
+      sourceColumns: snapshotSheet.getMaxColumns(),
+      url: snapshotFile.getUrl(),
+    };
+  } catch (error) {
+    try {
+      snapshotFile.setTrashed(true);
+    } catch (cleanupError) {
+      console.error(
+        "[FormulaClone] Could not remove invalid source snapshot:",
+        cleanupError,
+      );
+    }
+
+    throw new Error(
+      `Could not create a valid formula clone source snapshot: ${
+        error?.message || error
+      }`,
+    );
+  }
+}
+
+/**
+ * Opens and validates the source snapshot saved in a deployment.
+ */
+function getFormulaCloneSnapshotSource_(state) {
+  const snapshot = state?.sourceSnapshot;
+
+  if (
+    !snapshot ||
+    !snapshot.spreadsheetId ||
+    !snapshot.sheetName
+  ) {
+    throw new Error(
+      "This deployment does not have a valid source snapshot. " +
+      "Please initialize a new formula clone deployment.",
+    );
+  }
+
+  const spreadsheet = openSpreadsheetById(
+    snapshot.spreadsheetId,
+  );
+
+  const sheet = spreadsheet.getSheetByName(snapshot.sheetName);
+
+  if (!sheet) {
+    throw new Error(
+      `Source snapshot tab "${snapshot.sheetName}" could not be found.`,
+    );
+  }
+
+  return { spreadsheet, sheet };
+}
+
+
+const FORMULA_CLONE_WORKER_LEASE = {
+  PROPERTY_PREFIX: "FORMULA_CLONE_WORKER_LEASE_",
+  DURATION_MS: 35 * 60 * 1000,
+  LOCK_TIMEOUT_MS: 10000,
+};
+
+/**
+ * Returns the worker lease property key.
+ */
+function getFormulaCloneWorkerLeaseKey_(operationId) {
+  return (
+    FORMULA_CLONE_WORKER_LEASE.PROPERTY_PREFIX +
+    String(operationId || "").trim()
+  );
+}
+
+/**
+ * Acquires exclusive processing ownership for one deployment.
+ */
+function acquireFormulaCloneWorkerLease_(operationId) {
+  const id = String(operationId || "").trim();
+
+  if (!id) {
+    throw new Error("Formula Clone operation ID is required.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(FORMULA_CLONE_WORKER_LEASE.LOCK_TIMEOUT_MS)) {
+    throw new Error(
+      "Unable to coordinate Formula Clone processing. Please retry.",
+    );
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const propertyKey = getFormulaCloneWorkerLeaseKey_(id);
+    const now = Date.now();
+
+    const existingRaw = properties.getProperty(propertyKey);
+
+    if (existingRaw) {
+      let existing = null;
+
+      try {
+        existing = JSON.parse(existingRaw);
+      } catch (error) {
+        existing = null;
+      }
+
+      if (existing && existing.token && Number(existing.expiresAt) > now) {
+        throw new Error(
+          "This Formula Clone deployment is already being processed. " +
+            "Please wait for the current batch to finish.",
+        );
+      }
+    }
+
+    const lease = {
+      operationId: id,
+      token: Utilities.getUuid(),
+      acquiredAt: now,
+      renewedAt: now,
+      expiresAt: now + FORMULA_CLONE_WORKER_LEASE.DURATION_MS,
+    };
+
+    properties.setProperty(propertyKey, JSON.stringify(lease));
+
+    return {
+      acquired: true,
+      operationId: id,
+      token: lease.token,
+      propertyKey,
+      expiresAt: lease.expiresAt,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Renews an existing worker lease.
+ *
+ * An expired or replaced lease cannot be renewed.
+ */
+function renewFormulaCloneWorkerLease_(lease) {
+  if (!lease || !lease.acquired || !lease.token || !lease.propertyKey) {
+    throw new Error("Invalid Formula Clone worker lease.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(FORMULA_CLONE_WORKER_LEASE.LOCK_TIMEOUT_MS)) {
+    throw new Error(
+      "Unable to renew Formula Clone processing ownership. Please retry.",
+    );
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const currentRaw = properties.getProperty(lease.propertyKey);
+
+    if (!currentRaw) {
+      throw new Error("Formula Clone worker lease no longer exists.");
+    }
+
+    let current;
+
+    try {
+      current = JSON.parse(currentRaw);
+    } catch (error) {
+      throw new Error("Formula Clone worker lease is invalid.");
+    }
+
+    if (
+      current.token !== lease.token ||
+      Number(current.expiresAt) <= Date.now()
+    ) {
+      throw new Error(
+        "Formula Clone worker ownership expired or was replaced. " +
+          "Stop processing and retry the batch.",
+      );
+    }
+
+    const now = Date.now();
+
+    current.renewedAt = now;
+    current.expiresAt = now + FORMULA_CLONE_WORKER_LEASE.DURATION_MS;
+
+    properties.setProperty(lease.propertyKey, JSON.stringify(current));
+
+    lease.expiresAt = current.expiresAt;
+
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Releases a worker lease only when its token matches.
+ */
+function releaseFormulaCloneWorkerLease_(lease) {
+  if (!lease || !lease.acquired || !lease.token || !lease.propertyKey) {
+    return false;
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(FORMULA_CLONE_WORKER_LEASE.LOCK_TIMEOUT_MS)) {
+    console.warn(
+      "[FormulaClone] Could not acquire lock to release worker lease.",
+    );
+
+    return false;
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const currentRaw = properties.getProperty(lease.propertyKey);
+
+    if (!currentRaw) {
+      return false;
+    }
+
+    let current;
+
+    try {
+      current = JSON.parse(currentRaw);
+    } catch (error) {
+      return false;
+    }
+
+    if (current.token !== lease.token) {
+      return false;
+    }
+
+    properties.deleteProperty(lease.propertyKey);
+
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+
+/**
+ * Records a Formula Clone lifecycle event in GCB_Operation_Logs.
+ *
+ * Logging is intentionally non-blocking: a logging failure must never
+ * interrupt or roll back a Formula Clone operation.
+ */
+function recordFormulaCloneLifecycleLog_(state, event = {}) {
+  try {
+    if (!state || !state.operationId) {
+      console.warn("[FormulaClone] Cannot log lifecycle event: missing operationId.");
+      return false;
+    }
+
+    const destinations = Array.isArray(state.destinations)
+      ? state.destinations
+      : [];
+
+    const managerIds = [
+      ...new Set(
+        destinations
+          .map(destination => String(destination.managerId || "").trim())
+          .filter(Boolean)
+      ),
+    ];
+
+    const managerId =
+      managerIds.length === 1
+        ? managerIds[0]
+        : managerIds.length > 1
+          ? "MULTI"
+          : String(state.managerId || "");
+
+    const target = [
+      state.target,
+      state.sheetName,
+      state.cloneMode,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+
+    return recordGcbOperationLog_({
+      requestId: state.operationId,
+      managerId,
+      category: "TEMPLATE",
+      operation: event.operation || "FORMULA_CLONE",
+      status: event.status || "SUCCESS",
+      trigger: "REQUEST_MANAGER",
+      startedAt: event.startedAt || state.createdAt || new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      processed: Number(event.processed) || 0,
+      succeeded: Number(event.succeeded) || 0,
+      failed: Number(event.failed) || 0,
+      target,
+      message: event.message || "",
+      error: event.error || "",
+    });
+  } catch (error) {
+    console.warn(
+      "[FormulaClone] Lifecycle logging failed:",
+      error.message || error
+    );
+
+    return false;
+  }
+}
+
+
+
+/**
+ * Compares source and destination contents to identify:
+ * - Potential manual inputs: independently entered static values
+ *   that differ from the template.
+ * - Formula conflicts: destination formulas different from the
+ *   source formulas.
+ *
+ * Uses Google Sheets API cell metadata to exclude calculated
+ * array/spill results from manual-input detection.
+ *
+ * Supports ARRAYFORMULA, SEQUENCE, BYCOL, BYROW, MAP,
+ * LAMBDA, and other formula-generated results without
+ * hardcoding individual formula types.
+ *
+ * Formatting-only differences are ignored.
+ */
+function analyzeFormulaCloneDestinationInputs_(
+  sourceSheet,
+  destinationSheet,
+) {
+  const sourceRows = Math.max(1, sourceSheet.getLastRow());
+  const sourceColumns = Math.max(1, sourceSheet.getLastColumn());
+
+  const destinationRows = Math.max(1, destinationSheet.getLastRow());
+  const destinationColumns = Math.max(1, destinationSheet.getLastColumn());
+
+  const rows = Math.max(sourceRows, destinationRows);
+  const columns = Math.max(sourceColumns, destinationColumns);
+
+  const sourceRange = sourceSheet.getRange(
+    1,
+    1,
+    sourceRows,
+    sourceColumns,
+  );
+
+  const destinationRange = destinationSheet.getRange(
+    1,
+    1,
+    destinationRows,
+    destinationColumns,
+  );
+
+  const sourceValues = sourceRange.getValues();
+  const sourceFormulas = sourceRange.getFormulas();
+
+  const destinationValues = destinationRange.getValues();
+  const destinationFormulas = destinationRange.getFormulas();
+
+  // Retrieve actual cell-entry metadata.
+  // Calculated spill results have an effectiveValue but no
+  // independently entered userEnteredValue.
+  const spreadsheetId = destinationSheet
+    .getParent()
+    .getId();
+
+  const destinationA1Range =
+    `'${destinationSheet.getName().replace(/'/g, "''")}'!A1:` +
+    `${toFormulaCloneColumn_(columns)}${rows}`;
+
+  const spreadsheetData = Sheets.Spreadsheets.get(
+    spreadsheetId,
+    {
+      ranges: [destinationA1Range],
+      includeGridData: true,
+      fields:
+        "sheets(data(rowData(values(userEnteredValue,effectiveValue))))",
+    },
+  );
+
+  const gridData =
+    spreadsheetData.sheets?.[0]?.data?.[0];
+
+  const destinationCellData = gridData?.rowData || [];
+
+  const manualInputs = [];
+  const formulaConflicts = [];
+
+  let ignoredCalculatedOutputCount = 0;
+
+  const getValue = (values, row, column) =>
+    values[row]?.[column] ?? "";
+
+  const getFormula = (formulas, row, column) =>
+    formulas[row]?.[column] ?? "";
+
+  const getCellData = (row, column) =>
+    destinationCellData[row]?.values?.[column] || {};
+
+  const isBlank = (value) =>
+    value === "" || value === null || value === undefined;
+
+  const valuesEqual = (a, b) => {
+    if (a instanceof Date && b instanceof Date) {
+      return a.getTime() === b.getTime();
+    }
+
+    return typeof a === typeof b && a === b;
+  };
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const sourceValue = getValue(
+        sourceValues,
+        row,
+        column,
+      );
+
+      const sourceFormula = getFormula(
+        sourceFormulas,
+        row,
+        column,
+      );
+
+      const destinationValue = getValue(
+        destinationValues,
+        row,
+        column,
+      );
+
+      const destinationFormula = getFormula(
+        destinationFormulas,
+        row,
+        column,
+      );
+
+      const cellData = getCellData(row, column);
+
+      const enteredValue = cellData.userEnteredValue;
+      const effectiveValue = cellData.effectiveValue;
+
+      // Destination formula differs from the template.
+      if (destinationFormula) {
+        if (destinationFormula !== sourceFormula) {
+          formulaConflicts.push({
+            cell: `${toFormulaCloneColumn_(column + 1)}${row + 1}`,
+            sourceHasFormula: Boolean(sourceFormula),
+          });
+        }
+
+        continue;
+      }
+
+      // No independently entered value:
+      // This may be a calculated array/spill result.
+      if (!enteredValue) {
+        if (effectiveValue && !isBlank(destinationValue)) {
+          ignoredCalculatedOutputCount++;
+        }
+
+        continue;
+      }
+
+      // Ignore empty independently entered values.
+      if (isBlank(destinationValue)) {
+        continue;
+      }
+
+      // Only independently entered static values can be
+      // considered potential manual inputs.
+      const isDifferent =
+        Boolean(sourceFormula) ||
+        !valuesEqual(sourceValue, destinationValue);
+
+      if (isDifferent) {
+        manualInputs.push({
+          cell: `${toFormulaCloneColumn_(column + 1)}${row + 1}`,
+          row: row + 1,
+          column: column + 1,
+          value: destinationValue,
+        });
+      }
+    }
+  }
+
+  return {
+    manualInputCount: manualInputs.length,
+    formulaConflictCount: formulaConflicts.length,
+
+    manualInputs,
+
+    manualInputCells: manualInputs
+      .slice(0, 30)
+      .map((item) => item.cell),
+
+    formulaConflictCells: formulaConflicts
+      .slice(0, 30)
+      .map((item) => item.cell),
+
+    hasMoreManualInputs: manualInputs.length > 30,
+    hasMoreFormulaConflicts: formulaConflicts.length > 30,
+
+    // Useful for diagnostics; these are excluded from preservation.
+    ignoredCalculatedOutputCount,
+  };
+}
+
+/**
+ * Converts a 1-based column number into an A1 column reference.
+ */
+function toFormulaCloneColumn_(column) {
+  let result = "";
+  let number = column;
+
+  while (number > 0) {
+    const remainder = (number - 1) % 26;
+
+    result =
+      String.fromCharCode(65 + remainder) + result;
+
+    number = Math.floor((number - 1) / 26);
+  }
+
+  return result;
+}
+
+
+/**
+ * Converts a destination value into a Sheets API ExtendedValue.
+ * Using userEnteredValue avoids accidentally interpreting a
+ * manually entered string beginning with "=" as a formula.
+ */
+function getFormulaCloneExtendedValue_(value, timeZone) {
+  if (value instanceof Date) {
+    const formatted = Utilities.formatDate(
+      value,
+      timeZone,
+      "yyyy-MM-dd'T'HH:mm:ss.SSS",
+    );
+
+    const [datePart, timePart] = formatted.split("T");
+    const [year, month, day] = datePart.split("-").map(Number);
+    const [hour, minute, second] = timePart.replace("Z", "").split(":");
+
+    const [seconds, milliseconds = "0"] = second.split(".");
+
+    const localDateAsUtc = Date.UTC(
+      year,
+      month - 1,
+      day,
+      Number(hour),
+      Number(minute),
+      Number(seconds),
+      Number(milliseconds),
+    );
+
+    return {
+      numberValue: localDateAsUtc / 86400000 + 25569,
+    };
+  }
+
+  if (typeof value === "number") {
+    return { numberValue: value };
+  }
+
+  if (typeof value === "boolean") {
+    return { boolValue: value };
+  }
+
+  return { stringValue: String(value) };
+}
+
+/**
+ * Restores captured manual values without changing formatting.
+ *
+ * Adjacent cells on the same row are grouped into updateCells
+ * requests. Requests are submitted in smaller batches to avoid
+ * oversized Sheets API requests.
+ */
+function restoreFormulaCloneManualInputs_(
+  destinationSpreadsheet,
+  destinationSheet,
+  manualInputs,
+) {
+  if (!manualInputs || !manualInputs.length) {
+    return 0;
+  }
+
+  const sorted = [...manualInputs].sort(
+    (a, b) => a.row - b.row || a.column - b.column,
+  );
+
+  const requests = [];
+  let group = [];
+
+  const flushGroup = () => {
+    if (!group.length) return;
+
+    requests.push({
+      updateCells: {
+        start: {
+          sheetId: destinationSheet.getSheetId(),
+          rowIndex: group[0].row - 1,
+          columnIndex: group[0].column - 1,
+        },
+        rows: [
+          {
+            values: group.map((item) => ({
+              userEnteredValue: getFormulaCloneExtendedValue_(
+                item.value,
+                destinationSpreadsheet.getSpreadsheetTimeZone(),
+              ),
+            })),
+          },
+        ],
+        fields: "userEnteredValue",
+      },
+    });
+
+    group = [];
+  };
+
+  sorted.forEach((item) => {
+    const previous = group[group.length - 1];
+
+    const isAdjacent =
+      previous &&
+      previous.row === item.row &&
+      previous.column + 1 === item.column;
+
+    if (group.length && !isAdjacent) {
+      flushGroup();
+    }
+
+    group.push(item);
+  });
+
+  flushGroup();
+
+  // Keep individual batchUpdate payloads manageable.
+  const BATCH_SIZE = 100;
+  const spreadsheetId = destinationSpreadsheet.getId();
+
+  for (
+    let index = 0;
+    index < requests.length;
+    index += BATCH_SIZE
+  ) {
+    const batch = requests.slice(
+      index,
+      index + BATCH_SIZE,
+    );
+
+    Sheets.Spreadsheets.batchUpdate(
+      { requests: batch },
+      spreadsheetId,
+    );
+  }
+
+  return manualInputs.length;
+}

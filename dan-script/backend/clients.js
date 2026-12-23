@@ -582,8 +582,6 @@ function updateClientRecordStatusInternal_(spreadsheet, payload) {
     statusCell.setValue(statusLabel);
   }
 
-  SpreadsheetApp.flush();
-
   return {
     success: true,
     unchanged: false,
@@ -649,6 +647,9 @@ function updateClientRecordStatuses(sessionId, signature, payload) {
           });
         }
       });
+
+      // Commit all successful status updates before releasing the lock.
+      SpreadsheetApp.flush();
     } finally {
       lock.releaseLock();
     }
@@ -809,6 +810,8 @@ function createClientSheet(sessionId, signature, input, requestId) {
           : null;
 
         if (existingSheet && existingSheet.getName() === sheetName) {
+          registerClientName_(ss, sheetName);
+
           result = {
             success: true,
             alreadyCompleted: true,
@@ -821,11 +824,12 @@ function createClientSheet(sessionId, signature, input, requestId) {
           );
         }
       } else if (operation?.status === "PROCESSING") {
+        // Include the intended sheet name because execution may have
+        // stopped after the temporary sheet was renamed.
         const markedSheets = ss.getSheets().filter((sheet) => {
           return (
-            sheet.getName() !== sheetName &&
             String(sheet.getRange("L1").getDisplayValue()).trim() ===
-              recoveryMarker
+            recoveryMarker
           );
         });
 
@@ -836,29 +840,42 @@ function createClientSheet(sessionId, signature, input, requestId) {
           );
         }
 
-        const temporarySheet = markedSheets[0] || null;
+        const recoveredSheet = markedSheets[0] || null;
 
-        if (temporarySheet) {
-          if (ss.getSheetByName(sheetName)) {
+        if (recoveredSheet) {
+          const existingTargetSheet = ss.getSheetByName(sheetName);
+
+          // Never overwrite or rename over an unrelated existing sheet.
+          if (
+            existingTargetSheet &&
+            existingTargetSheet.getSheetId() !== recoveredSheet.getSheetId()
+          ) {
             throw new Error(
               `Sheet "${sheetName}" already exists alongside the recovery sheet. ` +
                 "Reconcile this operation before continuing.",
             );
           }
 
-          temporarySheet.setName(sheetName);
-          temporarySheet.showSheet();
-          temporarySheet.getRange("E1").setValue(sheetName);
-          temporarySheet.getRange("L1").clearContent();
+          // Rename only when the recovered sheet still has its temporary name.
+          if (recoveredSheet.getName() !== sheetName) {
+            recoveredSheet.setName(sheetName);
+          }
 
-          ss.setActiveSheet(temporarySheet);
+          recoveredSheet.showSheet();
+          recoveredSheet.getRange("E1").setValue(sheetName);
+          recoveredSheet.getRange("L1").clearContent();
+
+          // Register the client before marking the operation completed.
+          registerClientName_(ss, sheetName);
+
+          ss.setActiveSheet(recoveredSheet);
           ss.moveActiveSheet(1);
           SpreadsheetApp.flush();
 
           writeClientCreationOperation_(journal, operation.row, {
             ...operation,
             status: "COMPLETED",
-            sheetId: String(temporarySheet.getSheetId()),
+            sheetId: String(recoveredSheet.getSheetId()),
             note: "Recovered using the request-specific L1 marker.",
           });
 
@@ -937,6 +954,9 @@ function createClientSheet(sessionId, signature, input, requestId) {
           // Clear the marker after the sheet has its intended name and client value.
           newSheet.getRange("L1").clearContent();
 
+          // Register the client before marking the operation completed.
+          registerClientName_(ss, sheetName);
+
           ss.setActiveSheet(newSheet);
           ss.moveActiveSheet(1);
           SpreadsheetApp.flush();
@@ -1006,6 +1026,55 @@ function createClientSheet(sessionId, signature, input, requestId) {
 
     throw error;
   }
+}
+
+/**
+ * Registers a client name in the Client Names sheet.
+ * Prevents duplicate entries and safely retries interrupted registrations.
+ */
+function registerClientName_(ss, clientName) {
+  const sheet = ss.getSheetByName("Client Names");
+
+  if (!sheet) {
+    throw new Error('The "Client Names" sheet was not found.');
+  }
+
+  const name = String(clientName || "").trim();
+
+  if (!name) {
+    throw new Error("Cannot register an empty client name.");
+  }
+
+  const lastRow = sheet.getLastRow();
+
+  // Check existing names, starting from A2.
+  if (lastRow >= 2) {
+    const existingNames = sheet
+      .getRange(2, 1, lastRow - 1, 1)
+      .getDisplayValues()
+      .flat();
+
+    const normalizedName = name.toLowerCase();
+
+    const alreadyRegistered = existingNames.some(
+      (existingName) =>
+        String(existingName).trim().toLowerCase() === normalizedName,
+    );
+
+    if (alreadyRegistered) {
+      return false;
+    }
+  }
+
+  // Append the new client name.
+  const nextRow = Math.max(2, lastRow + 1);
+
+  sheet.getRange(nextRow, 1).setValue(name);
+
+  // Ensure registration is persisted before completing the journal.
+  SpreadsheetApp.flush();
+
+  return true;
 }
 
 function logClientSheetCreation_(
@@ -3974,6 +4043,9 @@ function updateAdminClientRecordStatuses(sessionId, signature, payload) {
           });
         }
       });
+
+      // Commit all successful status updates before releasing the lock.
+      SpreadsheetApp.flush();
     } finally {
       lock.releaseLock();
     }

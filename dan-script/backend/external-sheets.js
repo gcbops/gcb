@@ -1328,35 +1328,72 @@ function createExternalClientSheet(
   }
 
   const normalizedClientName = normalizeText(clientName);
+  const expectedSpreadsheetId = String(externalSpreadsheetId).trim();
 
   let clientSheet = ss
     .getSheets()
     .find((sheet) => normalizeText(sheet.getName()) === normalizedClientName);
 
-  const externalUrl = `https://docs.google.com/spreadsheets/d/${externalSpreadsheetId}/edit`;
+  const externalUrl = `https://docs.google.com/spreadsheets/d/${expectedSpreadsheetId}/edit`;
 
   const linkText = `${clientName} - Go to actual sheet`;
 
   if (clientSheet) {
     const e1 = clientSheet.getRange("E1");
     const richText = e1.getRichTextValue();
-    const existingUrl = richText ? richText.getLinkUrl() : null;
+    const formula = e1.getFormula();
     const existingText = String(e1.getDisplayValue() || "").trim();
 
+    const linkUrls = [];
+
+    // Check cell-level rich-text hyperlink.
+    if (richText) {
+      const wholeCellUrl = richText.getLinkUrl();
+
+      if (wholeCellUrl) {
+        linkUrls.push(wholeCellUrl);
+      }
+
+      // Check individual text runs, including links on "here".
+      richText.getRuns().forEach((run) => {
+        const runUrl = run.getLinkUrl();
+
+        if (runUrl) {
+          linkUrls.push(runUrl);
+        }
+      });
+    }
+
+    // Check HYPERLINK() formulas.
+    const hyperlinkMatch = formula.match(
+      /^\s*=\s*HYPERLINK\s*\(\s*"((?:[^"]|"")*)"/i,
+    );
+
+    if (hyperlinkMatch) {
+      linkUrls.push(hyperlinkMatch[1].replace(/""/g, '"'));
+    }
+
+    // Every discovered link must point to the expected spreadsheet.
+    const linkedSpreadsheetIds = linkUrls.map((url) => {
+      const match = String(url).match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+
+      return match ? match[1] : null;
+    });
+
+    const hasLinks = linkUrls.length > 0;
+
     const isCorrectLink =
-      existingUrl &&
-      existingUrl.includes(`/spreadsheets/d/${externalSpreadsheetId}`);
+      hasLinks &&
+      linkedSpreadsheetIds.every((id) => id === expectedSpreadsheetId);
 
     const isExpectedUnlinkedText =
-      !existingUrl &&
+      !hasLinks &&
       (existingText === linkText ||
         existingText === `${clientName} - Go to actual sheet here`);
 
-    const isBlankCell = !existingText && !existingUrl;
+    const isBlankCell = !existingText && !hasLinks;
 
-    if (isCorrectLink || isExpectedUnlinkedText || isBlankCell) {
-      // Safe to repair or refresh the expected client link.
-    } else {
+    if (!isCorrectLink && !isExpectedUnlinkedText && !isBlankCell) {
       throw new Error(
         `A manager client tab named "${clientSheet.getName()}" contains ` +
           "conflicting content or a different external link. " +
@@ -1369,6 +1406,7 @@ function createExternalClientSheet(
     });
   }
 
+  // Set the standard whole-cell hyperlink.
   const richText = SpreadsheetApp.newRichTextValue()
     .setText(linkText)
     .setLinkUrl(externalUrl)
@@ -1376,17 +1414,26 @@ function createExternalClientSheet(
 
   clientSheet.getRange("E1").setRichTextValue(richText);
 
-  // Read Projects!E3:I directly through Apps Script.
+  // Refresh the internal snapshot from external Projects!E3:I.
   const syncResult = syncExternalClientSheetData_(
     clientSheet,
-    externalSpreadsheetId,
+    expectedSpreadsheetId,
   );
+
+  if (!syncResult || syncResult.success !== true) {
+    throw new Error(
+      syncResult?.message ||
+        `Failed to synchronize the internal snapshot for "${clientName}".`,
+    );
+  }
 
   clientSheet.showSheet();
 
   return {
+    success: true,
+    synced: true,
     sheetName: clientSheet.getName(),
-    externalSpreadsheetId,
+    externalSpreadsheetId: expectedSpreadsheetId,
     externalUrl,
     syncedRows: syncResult.rows,
   };
@@ -1415,16 +1462,64 @@ function refreshExistingExternalClientSnapshot_(
   // Protect an existing tab linked to a different workbook.
   const e1 = clientSheet.getRange("E1");
   const richText = e1.getRichTextValue();
-  const existingUrl = richText ? richText.getLinkUrl() : null;
+  const formula = e1.getFormula();
   const existingText = String(e1.getDisplayValue() || "").trim();
 
-  const expectedUrlPart = `/spreadsheets/d/${externalSpreadsheetId}`;
-  const linkMatches = existingUrl && existingUrl.includes(expectedUrlPart);
+  const linkUrls = [];
+
+  // Check a cell-level hyperlink.
+  if (richText) {
+    const wholeCellUrl = richText.getLinkUrl();
+
+    if (wholeCellUrl) {
+      linkUrls.push(wholeCellUrl);
+    }
+
+    // Check individual text runs.
+    // Important for hyperlinks applied only to words such as "here".
+    richText.getRuns().forEach((run) => {
+      const runUrl = run.getLinkUrl();
+
+      if (runUrl) {
+        linkUrls.push(runUrl);
+      }
+    });
+  }
+
+  // Also support a literal HYPERLINK() formula.
+  const hyperlinkMatch = formula.match(
+    /^\s*=\s*HYPERLINK\s*\(\s*"((?:[^"]|"")*)"/i,
+  );
+
+  if (hyperlinkMatch) {
+    linkUrls.push(hyperlinkMatch[1].replace(/""/g, '"'));
+  }
+
+  // Extract the actual spreadsheet ID from discovered URLs.
+  const linkedSpreadsheetIds = [
+    ...new Set(
+      linkUrls
+        .map((url) => {
+          const match = String(url).match(
+            /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/,
+          );
+
+          return match ? match[1] : null;
+        })
+        .filter(Boolean),
+    ),
+  ];
+
+  const linkMatches = linkedSpreadsheetIds.includes(
+    String(externalSpreadsheetId).trim(),
+  );
+
+  const hasAnyLink = linkUrls.length > 0;
 
   const expectedUnlinkedText =
-    !existingUrl && existingText === `${clientName} - Go to actual sheet`;
+    !hasAnyLink && existingText === `${clientName} - Go to actual sheet`;
 
-  const blankCell = !existingText && !existingUrl;
+  const blankCell = !existingText && !hasAnyLink;
 
   if (!linkMatches && !expectedUnlinkedText && !blankCell) {
     logResponse(
@@ -1582,10 +1677,27 @@ function syncExternalClientSheetData_(
   SpreadsheetApp.flush();
 
   const sourceLastRow = projectsSheet.getLastRow();
-  const destinationLastRow = internalClientSheet.getLastRow();
-
   const sourceRowCount = Math.max(0, sourceLastRow - 2);
+
+  const destinationLastRow = internalClientSheet.getLastRow();
   const destinationRowCount = Math.max(0, destinationLastRow - 2);
+
+  let existingDestinationRows = 0;
+
+  if (destinationRowCount > 0) {
+    const destinationValues = internalClientSheet
+      .getRange(3, 5, destinationRowCount, 5)
+      .getValues();
+
+    for (let i = destinationValues.length - 1; i >= 0; i--) {
+      if (
+        destinationValues[i].some((value) => value !== "" && value !== null)
+      ) {
+        existingDestinationRows = i + 1;
+        break;
+      }
+    }
+  }
 
   let values = [];
 
@@ -1596,7 +1708,7 @@ function syncExternalClientSheetData_(
 
   // Clear stale imported values if the source has fewer rows now.
   // Only E:I from row 3 downward is affected.
-  const rowsToClear = Math.max(sourceRowCount, destinationRowCount);
+  const rowsToClear = Math.max(sourceRowCount, existingDestinationRows);
 
   if (rowsToClear > 0) {
     internalClientSheet.getRange(3, 5, rowsToClear, 5).clearContent();
@@ -1613,3 +1725,4 @@ function syncExternalClientSheetData_(
     sheetName: internalClientSheet.getName(),
   };
 }
+

@@ -227,7 +227,15 @@ const GCB_TODAY_HOURS_OPERATION_LEDGER = {
     "Client",
     "Result JSON",
     "Applied At",
+    "Sync Status",
+    "Sync Updated At",
   ],
+};
+
+const GCB_TODAY_HOURS_SYNC_LEASE = {
+  PROPERTY_PREFIX: "GCB_TODAY_HOURS_SYNC_LEASE_",
+  DURATION_MS: 10 * 60 * 1000,
+  LOCK_TIMEOUT_MS: 10000,
 };
 
 function withHoursSaveLock_(callback) {
@@ -1179,9 +1187,22 @@ function saveEditedTodayClientHours(sessionId, signature, formData) {
   const session = requireRole(sessionId, signature, "manager");
   const workspace = getManagerWorkspaceForSession_(session);
 
-  return withHoursSaveLock_(() =>
+  // Source mutations and ledger commit remain protected by ScriptLock.
+  const outcome = withHoursSaveLock_(() =>
     saveEditedTodayClientHours_(formData, workspace),
   );
+
+  if (!outcome || !outcome.result) {
+    throw new Error("The hours save operation returned an invalid result.");
+  }
+
+  // Run external synchronization AFTER the global lock has been released.
+  if (outcome.syncJob) {
+    runExternalTodayHoursSyncJob_(outcome.syncJob);
+  }
+
+  // Preserve the existing frontend response shape.
+  return outcome.result;
 }
 
 function saveEditedTodayClientHours_(formData, workspace) {
@@ -1201,10 +1222,13 @@ function saveEditedTodayClientHours_(formData, workspace) {
 
   if (!records.length) {
     return {
-      success: true,
-      message: "No changes to save.",
-      requestId,
-      duplicatePrevented: false,
+      result: {
+        success: true,
+        message: "No changes to save.",
+        requestId,
+        duplicatePrevented: false,
+      },
+      syncJob: null,
     };
   }
 
@@ -1297,32 +1321,37 @@ function saveEditedTodayClientHours_(formData, workspace) {
     }
 
     /*
-     * Source changes already committed. For external clients,
-     * retry the aggregate refresh without repeating those changes.
+     * Source changes already committed.
+     * Retry synchronization without repeating source mutations.
      */
     if (isExternal) {
-      SpreadsheetApp.flush();
-
-      const aggregation = combineExternalSheetData_(externalSpreadsheetId);
-
-      if (!aggregation || aggregation.success !== true) {
-        throw new Error(
-          `The previous hours operation was already saved, but the Projects summary could not be confirmed for "${clientName}".`,
-        );
-      }
-
-      // Source changes were already committed; refresh the internal copy.
-      refreshExistingExternalClientSnapshot_(
-        clientName,
-        externalSpreadsheetId,
-        managerSS,
+      updateTodayHoursSyncStatus_(
+        ledgerSheet,
+        previousOperation.rowNumber,
+        "PENDING",
       );
+
+      return {
+        result: {
+          ...previousResult,
+          duplicatePrevented: true,
+        },
+        syncJob: createExternalTodayHoursSyncJob_({
+          managerSpreadsheet: managerSS,
+          externalSpreadsheet: destinationSS,
+          clientName,
+          requestId,
+        }),
+      };
     }
 
     return {
-      ...previousResult,
-      requestId,
-      duplicatePrevented: true,
+      result: {
+        ...previousResult,
+        requestId,
+        duplicatePrevented: true,
+      },
+      syncJob: null,
     };
   }
 
@@ -1479,6 +1508,9 @@ function saveEditedTodayClientHours_(formData, workspace) {
    * the source edits/deletions/compaction.
    */
   const ledgerRowIndex = ledgerSheet.getLastRow();
+  const operationTimestamp = new Date().toISOString();
+
+  const initialSyncStatus = isExternal ? "PENDING" : "COMPLETED";
 
   mutationRequests.push({
     updateCells: {
@@ -1500,7 +1532,17 @@ function saveEditedTodayClientHours_(formData, workspace) {
             },
             {
               userEnteredValue: {
-                stringValue: new Date().toISOString(),
+                stringValue: operationTimestamp,
+              },
+            },
+            {
+              userEnteredValue: {
+                stringValue: initialSyncStatus,
+              },
+            },
+            {
+              userEnteredValue: {
+                stringValue: operationTimestamp,
               },
             },
           ],
@@ -1520,30 +1562,283 @@ function saveEditedTodayClientHours_(formData, workspace) {
   );
 
   /*
-   * This refresh is intentionally after the source batch.
-   * If it fails, the retry finds the ledger and refreshes again
-   * without applying the source changes twice.
+   * Source changes and PENDING status are already committed.
+   * Synchronize the external summary and internal snapshot.
    */
   if (isExternal) {
-    SpreadsheetApp.flush();
+    return {
+      result,
+      syncJob: createExternalTodayHoursSyncJob_({
+        managerSpreadsheet: managerSS,
+        externalSpreadsheet: destinationSS,
+        clientName,
+        requestId,
+      }),
+    };
+  }
 
-    const aggregation = combineExternalSheetData_(externalSpreadsheetId);
+  return {
+    result,
+    syncJob: null,
+  };
+}
 
-    if (!aggregation || aggregation.success !== true) {
+function acquireExternalTodayHoursSyncLease_(spreadsheetId, requestId) {
+  const id = String(spreadsheetId || "").trim();
+
+  if (!id) {
+    throw new Error("External spreadsheet ID is required for synchronization.");
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(GCB_TODAY_HOURS_SYNC_LEASE.LOCK_TIMEOUT_MS)) {
+    throw new Error(
+      "Unable to acquire synchronization coordination lock. Please retry.",
+    );
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    const propertyKey = GCB_TODAY_HOURS_SYNC_LEASE.PROPERTY_PREFIX + id;
+
+    const now = Date.now();
+    const existingRaw = properties.getProperty(propertyKey);
+
+    if (existingRaw) {
+      let existing;
+
+      try {
+        existing = JSON.parse(existingRaw);
+      } catch (error) {
+        // Malformed lease can be safely replaced while holding the lock.
+        existing = null;
+      }
+
+      if (existing && Number(existing.expiresAt) > now && existing.token) {
+        return {
+          acquired: false,
+          expiresAt: Number(existing.expiresAt),
+        };
+      }
+    }
+
+    const lease = {
+      token: Utilities.getUuid(),
+      requestId: String(requestId || ""),
+      spreadsheetId: id,
+      acquiredAt: now,
+      expiresAt: now + GCB_TODAY_HOURS_SYNC_LEASE.DURATION_MS,
+    };
+
+    properties.setProperty(propertyKey, JSON.stringify(lease));
+
+    return {
+      acquired: true,
+      token: lease.token,
+      propertyKey,
+      expiresAt: lease.expiresAt,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function releaseExternalTodayHoursSyncLease_(lease) {
+  if (!lease || !lease.acquired || !lease.token || !lease.propertyKey) {
+    return false;
+  }
+
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(GCB_TODAY_HOURS_SYNC_LEASE.LOCK_TIMEOUT_MS)) {
+    console.warn(
+      "[TodayHoursSync] Could not acquire lock to release synchronization lease.",
+    );
+
+    return false;
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const currentRaw = properties.getProperty(lease.propertyKey);
+
+    if (!currentRaw) {
+      return false;
+    }
+
+    let current;
+
+    try {
+      current = JSON.parse(currentRaw);
+    } catch (error) {
+      return false;
+    }
+
+    // Never release a lease owned by another execution.
+    if (current.token !== lease.token) {
+      return false;
+    }
+
+    properties.deleteProperty(lease.propertyKey);
+
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function requireExternalClientSnapshotSync_(
+  clientName,
+  externalSpreadsheetId,
+  managerSS,
+) {
+  const result = refreshExistingExternalClientSnapshot_(
+    clientName,
+    externalSpreadsheetId,
+    managerSS,
+  );
+
+  if (!result || result.synced !== true) {
+    if (result?.reason === "conflicting_internal_link") {
       throw new Error(
-        `Today's hours were saved, but the Projects summary could not be confirmed for "${clientName}".`,
+        `Hours were saved, but the internal client snapshot for "${clientName}" has a conflicting external spreadsheet link and requires manual reconciliation.`,
       );
     }
 
-    // Update the internal client tab with the latest summary values.
-    refreshExistingExternalClientSnapshot_(
-      clientName,
-      externalSpreadsheetId,
-      managerSS,
+    throw new Error(
+      `Hours were saved, but the internal client snapshot for "${clientName}" could not be refreshed.`,
     );
   }
 
   return result;
+}
+
+function createExternalTodayHoursSyncJob_({
+  managerSpreadsheet,
+  externalSpreadsheet,
+  clientName,
+  requestId,
+}) {
+  return {
+    managerSpreadsheet,
+    externalSpreadsheet,
+    clientName: String(clientName || "").trim(),
+    requestId: String(requestId || "").trim(),
+  };
+}
+
+function runExternalTodayHoursSyncJob_(job) {
+  if (
+    !job ||
+    !job.managerSpreadsheet ||
+    !job.externalSpreadsheet ||
+    !job.clientName ||
+    !job.requestId
+  ) {
+    throw new Error("Invalid external Today Hours synchronization job.");
+  }
+
+  const managerSpreadsheet = job.managerSpreadsheet;
+  const externalSpreadsheet = job.externalSpreadsheet;
+  const clientName = job.clientName;
+  const requestId = job.requestId;
+
+  const externalSpreadsheetId = externalSpreadsheet.getId();
+
+  // Acquire the per-spreadsheet lease.
+  const lease = acquireExternalTodayHoursSyncLease_(
+    externalSpreadsheetId,
+    requestId,
+  );
+
+  // Leave the operation PENDING if another sync currently owns the lease.
+  // A later retry can safely attempt synchronization again.
+  if (!lease.acquired) {
+    throw new Error(
+      "Another synchronization is already running for this external client. " +
+        "Your hours changes were saved, but synchronization is still pending. Please retry shortly.",
+    );
+  }
+
+  try {
+    // Expensive work runs WITHOUT holding the project-wide ScriptLock.
+    SpreadsheetApp.flush();
+
+    const aggregationResult = combineExternalSheetData_(externalSpreadsheetId);
+
+    if (!aggregationResult || aggregationResult.success !== true) {
+      throw new Error(
+        aggregationResult?.message ||
+          "Failed to aggregate external project hours.",
+      );
+    }
+
+    const snapshotResult = requireExternalClientSnapshotSync_(
+      clientName,
+      externalSpreadsheetId,
+      managerSpreadsheet,
+    );
+
+    if (!snapshotResult || snapshotResult.synced !== true) {
+      throw new Error(
+        snapshotResult?.message ||
+          "External client snapshot synchronization failed.",
+      );
+    }
+
+    // Only the short ledger update uses the global lock.
+    withHoursSaveLock_(() => {
+      const ledgerSheet = getTodayHoursOperationLedger_(externalSpreadsheet);
+
+      const operation = findTodayHoursOperation_(ledgerSheet, requestId);
+
+      if (!operation) {
+        throw new Error(
+          "The Today Hours operation could not be found in its ledger.",
+        );
+      }
+
+      updateTodayHoursSyncStatus_(
+        ledgerSheet,
+        operation.rowNumber,
+        "COMPLETED",
+      );
+    });
+
+    return {
+      success: true,
+      requestId,
+      syncStatus: "COMPLETED",
+    };
+  } catch (error) {
+    // Record failure without hiding the original synchronization error.
+    try {
+      withHoursSaveLock_(() => {
+        const ledgerSheet = getTodayHoursOperationLedger_(externalSpreadsheet);
+
+        const operation = findTodayHoursOperation_(ledgerSheet, requestId);
+
+        if (operation) {
+          updateTodayHoursSyncStatus_(
+            ledgerSheet,
+            operation.rowNumber,
+            "FAILED",
+          );
+        }
+      });
+    } catch (statusError) {
+      console.error(
+        "[TodayHoursSync] Failed to update operation status:",
+        statusError,
+      );
+    }
+
+    throw error;
+  } finally {
+    releaseExternalTodayHoursSyncLease_(lease);
+  }
 }
 
 function getTodayHoursOperationLedger_(spreadsheet) {
@@ -1554,6 +1849,9 @@ function getTodayHoursOperationLedger_(spreadsheet) {
   }
 
   const config = GCB_TODAY_HOURS_OPERATION_LEDGER;
+  const legacyHeaderCount = 5;
+  const totalHeaderCount = config.headers.length;
+
   let sheet = spreadsheet.getSheetByName(config.sheetName);
 
   if (!sheet) {
@@ -1561,21 +1859,83 @@ function getTodayHoursOperationLedger_(spreadsheet) {
   }
 
   if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, config.headers.length).setValues([config.headers]);
+    if (sheet.getMaxColumns() < totalHeaderCount) {
+      sheet.insertColumnsAfter(
+        sheet.getMaxColumns(),
+        totalHeaderCount - sheet.getMaxColumns(),
+      );
+    }
+
+    sheet.getRange(1, 1, 1, totalHeaderCount).setValues([config.headers]);
   } else {
-    const headers = sheet
-      .getRange(1, 1, 1, config.headers.length)
+    const existingHeaders = sheet
+      .getRange(1, 1, 1, legacyHeaderCount)
       .getValues()[0];
 
-    const headersMatch = config.headers.every(
-      (header, index) => headers[index] === header,
-    );
+    const legacyHeadersMatch = config.headers
+      .slice(0, legacyHeaderCount)
+      .every((header, index) => existingHeaders[index] === header);
 
-    if (!headersMatch) {
+    if (!legacyHeadersMatch) {
       throw new Error(
         "The today's-hours operation ledger has unexpected headers. " +
           "No changes were applied.",
       );
+    }
+
+    // Ensure columns F and G exist before inspecting them.
+    if (sheet.getMaxColumns() < totalHeaderCount) {
+      sheet.insertColumnsAfter(
+        sheet.getMaxColumns(),
+        totalHeaderCount - sheet.getMaxColumns(),
+      );
+    }
+
+    const syncHeaders = sheet
+      .getRange(1, legacyHeaderCount + 1, 1, 2)
+      .getValues()[0];
+
+    const expectedSyncHeaders = config.headers.slice(legacyHeaderCount);
+
+    const syncHeadersMatch = expectedSyncHeaders.every(
+      (header, index) => syncHeaders[index] === header,
+    );
+
+    if (!syncHeadersMatch) {
+      const syncHeadersBlank = syncHeaders.every(
+        (value) => value === "" || value === null,
+      );
+
+      if (!syncHeadersBlank) {
+        throw new Error(
+          "The today's-hours operation ledger has unexpected synchronization headers. " +
+            "No changes were applied.",
+        );
+      }
+
+      // Never overwrite existing data in the new columns.
+      const lastRow = sheet.getLastRow();
+
+      if (lastRow >= 2) {
+        const existingSyncData = sheet
+          .getRange(2, legacyHeaderCount + 1, lastRow - 1, 2)
+          .getValues();
+
+        const hasExistingData = existingSyncData.some((row) =>
+          row.some((value) => value !== "" && value !== null),
+        );
+
+        if (hasExistingData) {
+          throw new Error(
+            "The today's-hours operation ledger contains data in the new synchronization columns without matching headers. " +
+              "No changes were applied.",
+          );
+        }
+      }
+
+      sheet
+        .getRange(1, legacyHeaderCount + 1, 1, 2)
+        .setValues([expectedSyncHeaders]);
     }
   }
 
@@ -1608,7 +1968,7 @@ function findTodayHoursOperation_(ledgerSheet, requestId) {
     return null;
   }
 
-  const values = ledgerSheet.getRange(2, 1, lastRow - 1, 5).getValues();
+  const values = ledgerSheet.getRange(2, 1, lastRow - 1, 7).getValues();
 
   for (let index = 0; index < values.length; index++) {
     const row = values[index];
@@ -1628,12 +1988,37 @@ function findTodayHoursOperation_(ledgerSheet, requestId) {
     }
 
     return {
+      rowNumber: index + 2,
       fingerprint: String(row[1] || ""),
       result,
+      syncStatus: String(row[5] || "")
+        .trim()
+        .toUpperCase(),
+      syncUpdatedAt: row[6] || null,
     };
   }
 
   return null;
+}
+
+function updateTodayHoursSyncStatus_(ledgerSheet, rowNumber, status) {
+  const allowedStatuses = ["PENDING", "COMPLETED", "FAILED"];
+
+  if (!allowedStatuses.includes(status)) {
+    throw new Error("Invalid today-hours synchronization status.");
+  }
+
+  if (
+    !Number.isInteger(rowNumber) ||
+    rowNumber < 2 ||
+    rowNumber > ledgerSheet.getLastRow()
+  ) {
+    throw new Error("Invalid today-hours operation ledger row.");
+  }
+
+  ledgerSheet
+    .getRange(rowNumber, 6, 1, 2)
+    .setValues([[status, new Date().toISOString()]]);
 }
 
 function fingerprintTodayHoursOperation_(clientName, records) {

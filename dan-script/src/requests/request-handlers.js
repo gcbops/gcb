@@ -1308,7 +1308,6 @@ RequestManager.registerHandler(
   },
 );
 
-
 // update-client-record-status - Admin / Workforce
 RequestManager.registerHandler(
   "update-admin-client-record-status",
@@ -1439,7 +1438,6 @@ RequestManager.registerHandler(
   },
 );
 
-
 // formula-clone — Settings
 RequestManager.registerHandler(
   "formula-clone",
@@ -1448,7 +1446,12 @@ RequestManager.registerHandler(
       throw new Error("Missing request ID for formula clone.");
     }
 
-    const { target, sheetName, cloneMode } = payload || {};
+    const {
+      target,
+      sheetName,
+      cloneMode,
+      manualInputStrategy = "PRESERVE",
+    } = payload || {};
 
     if (!target || !sheetName || !cloneMode) {
       throw new Error("Formula clone configuration is incomplete.");
@@ -1478,6 +1481,7 @@ RequestManager.registerHandler(
         target,
         sheetName,
         cloneMode,
+        manualInputStrategy,
       ],
     );
 
@@ -1648,6 +1652,7 @@ RequestManager.registerHandler(
       sheetName || "",
       cellRef,
       formula,
+      requestId,
     ]);
 
     if (!result || typeof result !== "object") {

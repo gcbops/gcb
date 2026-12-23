@@ -5677,17 +5677,23 @@ tbody > tr > td {
 .gcb-login-logo {
   width: 46px;
   height: 46px;
+  flex: 0 0 46px; /* prevents squashing in the flex row */
 
   display: flex;
   align-items: center;
   justify-content: center;
 
   border-radius: 12px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+}
 
-  background: var(--gc-main-light);
-  color: var(--gc-main-color);
-
-  font-size: 18px;
+.gcb-login-logo img {
+  display: block;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
 }
 
 .gcb-login-title {
@@ -5713,23 +5719,20 @@ tbody > tr > td {
 }
 
 .gcb-login-content h1 {
-  margin: 0 0 8px;
-
-  font-size: 28px;
-  font-weight: 700;
-
-  color: #212529;
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #1e293b;
 }
 
 .gcb-login-content p {
   margin: 0 0 26px;
-
   font-size: 14px;
   line-height: 1.6;
-
-  color: #6c757d;
+  color: #64748b;
 }
-
 
 /* =========================================================
    63. GOOGLE LOGIN BUTTON

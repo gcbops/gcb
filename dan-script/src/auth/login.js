@@ -12,6 +12,13 @@ const GcbLoginModule = (() => {
       buttonText: document.querySelector(".gcb-google-login-text"),
       spinner: document.querySelector(".gcb-login-spinner"),
       error: document.getElementById("gcb-login-error"),
+
+      heading: document.getElementById("gcb-login-heading"),
+      description: document.getElementById("gcb-login-description"),
+      success: document.getElementById("gcb-login-success"),
+
+      help: document.querySelector(".gcb-login-account-help"),
+      note: document.querySelector(".gcb-login-note"),
     };
   }
 
@@ -54,6 +61,30 @@ const GcbLoginModule = (() => {
     }
 
     spinner?.classList.toggle("d-none", !loading);
+  }
+
+  function showAuthenticationSuccess() {
+    const { button, success, heading, description, help, note } = getElements();
+
+    // Hide the Google login button.
+    button?.classList.add("d-none");
+
+    // Show authentication success state.
+    success?.classList.remove("d-none");
+
+    // Update the login heading and description.
+    if (heading) {
+      heading.textContent = "You're signed in!";
+    }
+
+    if (description) {
+      description.textContent =
+        "Your Google account has been authenticated successfully.";
+    }
+
+    // Hide login-specific assistance.
+    help?.classList.add("d-none");
+    note?.classList.add("d-none");
   }
 
   function showError(message) {
@@ -224,7 +255,7 @@ const GcbLoginModule = (() => {
                 }
               }
 
-              setLoading(false);
+              showAuthenticationSuccess();
               return;
             }
 

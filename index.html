@@ -92,6 +92,7 @@
                 // Remove any stale ticket from the wrapper URL.
                 const url = new URL(window.location.href);
 
+                url.searchParams.delete("auth_ticket");
                 url.searchParams.delete("gcb_auth_ticket");
 
                 window.history.replaceState(
@@ -194,7 +195,10 @@
 
             const initialClient = initialUrl.searchParams.get("client") || "";
 
-            const initialAuthTicket = initialUrl.searchParams.get("gcb_auth_ticket") || "";
+            const initialAuthTicket =
+                initialUrl.searchParams.get("auth_ticket") ||
+                initialUrl.searchParams.get("gcb_auth_ticket") ||
+                "";
 
             const initialState = {
                 gcbPage: initialPage,
@@ -241,7 +245,11 @@
                             event.data.ticket.trim().length > 0
                         ) ||
                         event.data?.type === "GCB_AUTH_HANDOFF_COMPLETE" ||
-                        event.data?.type === "GCB_RELOAD_REQUEST"
+                        (
+                            event.data?.type === "GCB_NAVIGATION" &&
+                            typeof event.data?.page === "string" &&
+                            event.data.page.trim().length > 0
+                        )
                     );
 
                 if (!isCurrentIframe && !isTrustedNestedGasMessage) {
@@ -328,6 +336,7 @@
 
                     const url = new URL(window.location.href);
 
+                    url.searchParams.delete("auth_ticket");
                     url.searchParams.delete("gcb_auth_ticket");
 
                     window.history.replaceState(window.history.state, "", url);
@@ -349,10 +358,15 @@
                     return;
                 }
 
-                const page = event.data.page;
-                const client = event.data.client || "";
+                const page = String(event.data.page || "").trim();
+
+                const client =
+                    typeof event.data.client === "string"
+                        ? event.data.client.trim()
+                        : "";
 
                 if (!page) {
+                    console.warn("[GCB Wrapper] Navigation request has no page.");
                     return;
                 }
 

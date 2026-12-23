@@ -1485,6 +1485,28 @@ function getVerifiedBillingCSVExport_(workspace, fileId) {
   };
 }
 
+function getBillingCSVOperationState_(logSheet, operationKey) {
+  const operationRow = findBillingCSVOperationRow_(logSheet, operationKey);
+
+  if (!operationRow) {
+    return {
+      row: 0,
+      status: "",
+      fileId: "",
+    };
+  }
+
+  const existing = logSheet.getRange(operationRow, 1, 1, 9).getValues()[0];
+
+  return {
+    row: operationRow,
+    status: String(existing[8] || "")
+      .trim()
+      .toUpperCase(),
+    fileId: String(existing[6] || "").trim(),
+  };
+}
+
 function saveBillingRecordsCSV(
   sessionId,
   signature,
@@ -1525,211 +1547,277 @@ function saveBillingRecordsCSV(
   const operationKey = `${sessionId}:${stableRequestId}`;
 
   const lock = LockService.getScriptLock();
+
+  /**
+   * Check an existing operation.
+   *
+   * This helper must only be called while holding ScriptLock.
+   */
+  const inspectOperation = () => {
+    const logSheet = getBillingRecordsExportLogSheet_(spreadsheet);
+
+    return {
+      logSheet,
+      ...getBillingCSVOperationState_(logSheet, operationKey),
+    };
+  };
+
+  /**
+   * Preserve the existing completed-export verification behavior.
+   * This must run outside ScriptLock because it accesses Google Drive.
+   */
+  const returnExistingExport = (fileId) => {
+    if (!fileId) {
+      throw new Error(
+        "The previous CSV operation is marked completed, " +
+          "but its file ID is missing. Verify the export log before retrying.",
+      );
+    }
+
+    const verified = getVerifiedBillingCSVExport_(workspace, fileId);
+
+    return {
+      success: true,
+      url: verified.file.getUrl(),
+      fileId: verified.file.getId(),
+      name: verified.file.getName(),
+      startDate: verified.startDate,
+      endDate: verified.endDate,
+      recordCount: verified.recordCount,
+      reusedExisting: true,
+    };
+  };
+
+  /**
+   * Validate an existing operation.
+   *
+   * Returns the completed file ID when the operation is already completed.
+   * Throws when the operation is processing or has an unknown status.
+   */
+  const validateExistingOperation = (operation) => {
+    if (!operation.row) {
+      return null;
+    }
+
+    if (operation.status === "COMPLETED") {
+      return operation.fileId;
+    }
+
+    if (operation.status === "PROCESSING") {
+      throw new Error(
+        "This CSV request is already processing or its previous outcome " +
+          "is uncertain. Check this manager's BillingRecordsExport_Log " +
+          "and Google Drive before attempting another export.",
+      );
+    }
+
+    if (operation.status !== "FAILED") {
+      throw new Error(
+        `The previous CSV operation has an unknown status ("${operation.status || "blank"}"). ` +
+          "Verify the export log before retrying.",
+      );
+    }
+
+    return null;
+  };
+
+  // ============================================================
+  // PHASE 1: INITIAL OPERATION CHECK
+  // ============================================================
+
+  let existingFileId = null;
+
   lock.waitLock(30000);
 
   try {
-    const logSheet = getBillingRecordsExportLogSheet_(spreadsheet);
+    const operation = inspectOperation();
 
-    const existingRow = findBillingCSVOperationRow_(logSheet, operationKey);
+    existingFileId = validateExistingOperation(operation);
+  } finally {
+    lock.releaseLock();
+  }
 
-    if (existingRow) {
-      const existing = logSheet.getRange(existingRow, 1, 1, 9).getValues()[0];
+  // Verify completed exports outside the lock.
+  if (existingFileId) {
+    return returnExistingExport(existingFileId);
+  }
 
-      const status = String(existing[8] || "")
-        .trim()
-        .toUpperCase();
+  // ============================================================
+  // PHASE 2: RATE LIMITING
+  // ============================================================
 
-      if (status === "COMPLETED") {
-        const existingFileId = String(existing[6] || "").trim();
+  // These functions acquire their own ScriptLock internally.
+  // Never call them while holding the export operation lock.
+  enforceUserRateLimit("billing_export", sessionId, 5, 60);
+  enforceGlobalRateLimit("billing_export", 10, 60);
 
-        if (!existingFileId) {
-          throw new Error(
-            "The previous CSV operation is marked completed, " +
-              "but its file ID is missing. Verify the export log before retrying.",
-          );
-        }
+  // ============================================================
+  // PHASE 3: PREPARE EXPORT OUTSIDE THE LOCK
+  // ============================================================
 
-        const verified = getVerifiedBillingCSVExport_(
-          workspace,
-          existingFileId,
-        );
+  const records = getBillingRecordsForExportInternal(
+    spreadsheet,
+    startDate,
+    endDate,
+  );
 
-        return {
-          success: true,
-          url: verified.file.getUrl(),
-          fileId: verified.file.getId(),
-          name: verified.file.getName(),
-          startDate: verified.startDate,
-          endDate: verified.endDate,
-          recordCount: verified.recordCount,
-          reusedExisting: true,
-        };
-      }
+  if (!records.length) {
+    throw new Error(
+      "No Billing Records were found for the selected date range.",
+    );
+  }
 
-      if (status === "PROCESSING") {
-        throw new Error(
-          "This CSV request is already processing or its previous outcome " +
-            "is uncertain. Check this manager's BillingRecordsExport_Log " +
-            "and Google Drive before attempting another export.",
-        );
-      }
+  let folder;
 
-      if (status !== "FAILED") {
-        throw new Error(
-          `The previous CSV operation has an unknown status ("${status || "blank"}"). ` +
-            "Verify the export log before retrying.",
-        );
-      }
-    }
-
-    enforceUserRateLimit("billing_export", sessionId, 5, 60);
-    enforceGlobalRateLimit("billing_export", 10, 60);
-
-    const records = getBillingRecordsForExportInternal(
-      spreadsheet,
-      startDate,
-      endDate,
+  try {
+    folder = getManagerBillingReportsFolder_(workspace);
+  } catch (error) {
+    console.error(
+      "[Billing Export] Manager reports folder access failed:",
+      error,
     );
 
-    if (!records.length) {
-      throw new Error(
-        "No Billing Records were found for the selected date range.",
-      );
-    }
+    throw new Error(
+      "Google Drive access to this manager's reports folder is required. " +
+        `Details: ${error?.message || error}`,
+    );
+  }
 
-    let folder;
+  const headers = [
+    "Client",
+    "Type",
+    "Project",
+    "Hours",
+    "Date",
+    "Payment Status",
+  ];
 
-    try {
-      folder = getManagerBillingReportsFolder_(workspace);
-    } catch (error) {
-      console.error(
-        "[Billing Export] Manager reports folder access failed:",
-        error,
-      );
+  const rows = records.map((record) => [
+    record.client ?? "",
+    record.type ?? "",
+    record.project ?? "",
+    record.hours ?? 0,
+    record.date ?? "",
+    record.paymentStatus ?? "",
+  ]);
 
-      throw new Error(
-        "Google Drive access to this manager's reports folder is required. " +
-          `Details: ${error?.message || error}`,
-      );
-    }
+  const csvContent = [headers, ...rows]
+    .map((row) =>
+      row
+        .map((value) => {
+          const text = String(value ?? "");
+          return `"${text.replace(/"/g, '""')}"`;
+        })
+        .join(","),
+    )
+    .join("\r\n");
 
-    const headers = [
-      "Client",
-      "Type",
-      "Project",
-      "Hours",
-      "Date",
-      "Payment Status",
-    ];
+  const fileName = `Billing Records_${startDate}_to_${endDate}.csv`;
 
-    const rows = records.map((record) => [
-      record.client ?? "",
-      record.type ?? "",
-      record.project ?? "",
-      record.hours ?? 0,
-      record.date ?? "",
-      record.paymentStatus ?? "",
-    ]);
+  const blob = Utilities.newBlob(csvContent, "text/csv", fileName);
 
-    const csvContent = [headers, ...rows]
-      .map((row) =>
-        row
-          .map((value) => {
-            const text = String(value ?? "");
-            return `"${text.replace(/"/g, '""')}"`;
-          })
-          .join(","),
-      )
-      .join("\r\n");
+  // ============================================================
+  // PHASE 4: ATOMIC PROCESSING RESERVATION
+  // ============================================================
 
-    const fileName = `Billing Records_${startDate}_to_${endDate}.csv`;
+  let operationRow = 0;
+  let completedFileId = null;
 
-    const blob = Utilities.newBlob(csvContent, "text/csv", fileName);
+  lock.waitLock(30000);
 
-    // Register PROCESSING before attempting Drive file creation.
-    // An uncertain outcome must not trigger blind duplicate creation.
-    let operationRow = existingRow;
+  try {
+    // Recheck because another simultaneous request may have
+    // registered or completed this operation after Phase 1.
+    const operation = inspectOperation();
 
-    const processingRecord = [
-      new Date(),
-      startDate,
-      endDate,
-      0,
-      "",
-      "",
-      "",
-      operationKey,
-      "PROCESSING",
-    ];
+    completedFileId = validateExistingOperation(operation);
 
-    if (operationRow) {
-      logSheet.getRange(operationRow, 1, 1, 9).setValues([processingRecord]);
-    } else {
-      operationRow = logSheet.getLastRow() + 1;
+    if (!completedFileId) {
+      operationRow = operation.row || operation.logSheet.getLastRow() + 1;
 
-      logSheet.getRange(operationRow, 1, 1, 9).setValues([processingRecord]);
-    }
-
-    SpreadsheetApp.flush();
-
-    let createAttempted = false;
-
-    try {
-      createAttempted = true;
-
-      const file = folder.createFile(blob);
-
-      logBillingRecordsCSV({
-        spreadsheet,
-        file,
+      const processingRecord = [
+        new Date(),
         startDate,
         endDate,
-        recordCount: records.length,
+        0,
+        "",
+        "",
+        "",
         operationKey,
-        operationRow,
-      });
+        "PROCESSING",
+      ];
 
-      logBillingCSVGeneration_("SUCCESS", {
-        startedAt,
-        startDate,
-        endDate,
-        recordCount: records.length,
-        requestId,
-        managerId: workspace.managerId,
-      });
+      operation.logSheet
+        .getRange(operationRow, 1, 1, 9)
+        .setValues([processingRecord]);
 
-      return {
-        success: true,
-        url: file.getUrl(),
-        fileId: file.getId(),
-        name: file.getName(),
-        startDate,
-        endDate,
-        recordCount: records.length,
-        reusedExisting: false,
-      };
-    } catch (error) {
-      // Once file creation has been attempted, the outcome may be uncertain.
-      // Leave PROCESSING in that case to prevent blind duplicate creation.
-      if (!createAttempted) {
-        logSheet.getRange(operationRow, 9).setValue("FAILED");
-        SpreadsheetApp.flush();
-      }
-
-      logBillingCSVGeneration_("FAILED", {
-        startedAt,
-        startDate,
-        endDate,
-        recordCount: records.length,
-        error,
-        requestId,
-        managerId: workspace.managerId,
-      });
-
-      throw error;
+      SpreadsheetApp.flush();
     }
   } finally {
     lock.releaseLock();
+  }
+
+  // Another simultaneous request may have completed the export.
+  if (completedFileId) {
+    return returnExistingExport(completedFileId);
+  }
+
+  // ============================================================
+  // PHASE 5: DRIVE FILE CREATION OUTSIDE THE LOCK
+  // ============================================================
+
+  try {
+    const file = folder.createFile(blob);
+
+    // Update the already-reserved operation row.
+    // No ScriptLock is required here because the PROCESSING
+    // reservation prevents another request with this key
+    // from modifying the same operation.
+    logBillingRecordsCSV({
+      spreadsheet,
+      file,
+      startDate,
+      endDate,
+      recordCount: records.length,
+      operationKey,
+      operationRow,
+    });
+
+    logBillingCSVGeneration_("SUCCESS", {
+      startedAt,
+      startDate,
+      endDate,
+      recordCount: records.length,
+      requestId,
+      managerId: workspace.managerId,
+    });
+
+    return {
+      success: true,
+      url: file.getUrl(),
+      fileId: file.getId(),
+      name: file.getName(),
+      startDate,
+      endDate,
+      recordCount: records.length,
+      reusedExisting: false,
+    };
+  } catch (error) {
+    // Keep PROCESSING after the reservation has been created.
+    // Drive creation or completion logging may have succeeded
+    // even if a later operation throws. Do not mark FAILED or
+    // blindly allow another file to be created.
+    logBillingCSVGeneration_("FAILED", {
+      startedAt,
+      startDate,
+      endDate,
+      recordCount: records.length,
+      error,
+      requestId,
+      managerId: workspace.managerId,
+    });
+
+    throw error;
   }
 }
 
@@ -2564,14 +2652,7 @@ function reserveOrganizationBillingCSVOperation_(
 
     const existing = findOrganizationBillingCSVOperation_(sheet, operationKey);
 
-    if (existing?.status === "COMPLETED") {
-      return {
-        reserved: false,
-        operation: existing,
-      };
-    }
-
-    if (existing?.status === "PROCESSING") {
+    if (existing?.status === "COMPLETED" || existing?.status === "PROCESSING") {
       return {
         reserved: false,
         operation: existing,
@@ -2580,33 +2661,26 @@ function reserveOrganizationBillingCSVOperation_(
 
     const now = new Date();
 
-    if (existing) {
-      sheet.getRange(existing.row, 2).setValue("CSV");
-      sheet.getRange(existing.row, 3).setValue(startDate);
-      sheet.getRange(existing.row, 4).setValue(endDate);
-      sheet.getRange(existing.row, 5).clearContent();
-      sheet.getRange(existing.row, 7).setValue("PROCESSING");
-      sheet.getRange(existing.row, 8).clearContent();
-      sheet.getRange(existing.row, 9).setValue(0);
-      sheet
-        .getRange(existing.row, 10)
-        .setValue("Starting organization CSV export");
-      sheet.getRange(existing.row, 11).setValue(now);
-    } else {
-      sheet.appendRow([
-        now,
-        "CSV",
-        startDate,
-        endDate,
-        "",
-        operationKey,
-        "PROCESSING",
-        "",
-        0,
-        "Starting organization CSV export",
-        now,
-      ]);
-    }
+    const operationValues = [
+      now,
+      "CSV",
+      startDate,
+      endDate,
+      "",
+      operationKey,
+      "PROCESSING",
+      "",
+      0,
+      "Starting organization CSV export",
+      now,
+    ];
+
+    const operationRow = existing ? existing.row : sheet.getLastRow() + 1;
+
+    // One atomic row update instead of multiple individual writes.
+    sheet
+      .getRange(operationRow, 1, 1, ORGANIZATION_BILLING_CSV_HEADERS.length)
+      .setValues([operationValues]);
 
     SpreadsheetApp.flush();
 
@@ -2634,15 +2708,30 @@ function updateOrganizationBillingCSVProgress_(operationKey, stage) {
       );
     }
 
-    sheet
-      .getRange(operation.row, 10)
-      .setValue(
-        String(stage || "Processing organization CSV export").slice(0, 500),
-      );
+    // Do not allow delayed progress updates to overwrite a
+    // completed, retryable, or otherwise inactive operation.
+    if (operation.status !== "PROCESSING") {
+      return {
+        success: false,
+        status: operation.status,
+        skipped: true,
+      };
+    }
 
-    sheet.getRange(operation.row, 11).setValue(new Date());
+    const progressStage = String(
+      stage || "Processing organization CSV export",
+    ).slice(0, 500);
+
+    sheet
+      .getRange(operation.row, 10, 1, 2)
+      .setValues([[progressStage, new Date()]]);
 
     SpreadsheetApp.flush();
+
+    return {
+      success: true,
+      status: "PROCESSING",
+    };
   } finally {
     lock.releaseLock();
   }
@@ -2653,6 +2742,14 @@ function completeOrganizationBillingCSVOperation_(
   file,
   recordCount,
 ) {
+  if (!file || typeof file.getId !== "function") {
+    throw new Error("A valid organization CSV file is required.");
+  }
+
+  const fileId = file.getId();
+  const fileUrl = file.getUrl();
+  const fileName = file.getName();
+
   const lock = LockService.getScriptLock();
 
   lock.waitLock(30000);
@@ -2668,14 +2765,53 @@ function completeOrganizationBillingCSVOperation_(
       );
     }
 
+    // Make repeated completion calls safe for the same file.
+    if (operation.status === "COMPLETED") {
+      if (operation.fileId !== fileId) {
+        throw new Error(
+          "This organization CSV operation has already been completed " +
+            "with a different file. The existing result was preserved.",
+        );
+      }
+
+      return {
+        success: true,
+        status: "COMPLETED",
+        operationStatus: "COMPLETED",
+        reportType: "CSV",
+        reportName: fileName,
+        reportUrl: fileUrl,
+        url: fileUrl,
+        fileId,
+        recordCount: operation.recordCount,
+        startDate: operation.startDate,
+        endDate: operation.endDate,
+      };
+    }
+
+    // Recovery is allowed to complete a RETRYABLE operation.
+    if (operation.status !== "PROCESSING" && operation.status !== "RETRYABLE") {
+      throw new Error(
+        `Cannot complete an organization CSV operation with status "${operation.status || "blank"}".`,
+      );
+    }
+
     const now = new Date();
 
-    sheet.getRange(operation.row, 5).setValue(file.getUrl());
-    sheet.getRange(operation.row, 7).setValue("COMPLETED");
-    sheet.getRange(operation.row, 8).setValue(file.getId());
-    sheet.getRange(operation.row, 9).setValue(recordCount);
-    sheet.getRange(operation.row, 10).setValue("CSV export completed");
-    sheet.getRange(operation.row, 11).setValue(now);
+    // Update all completion fields together.
+    sheet
+      .getRange(operation.row, 5, 1, 7)
+      .setValues([
+        [
+          fileUrl,
+          operationKey,
+          "COMPLETED",
+          fileId,
+          recordCount,
+          "CSV export completed",
+          now,
+        ],
+      ]);
 
     SpreadsheetApp.flush();
 
@@ -2684,10 +2820,10 @@ function completeOrganizationBillingCSVOperation_(
       status: "COMPLETED",
       operationStatus: "COMPLETED",
       reportType: "CSV",
-      reportName: file.getName(),
-      reportUrl: file.getUrl(),
-      url: file.getUrl(),
-      fileId: file.getId(),
+      reportName: fileName,
+      reportUrl: fileUrl,
+      url: fileUrl,
+      fileId,
       recordCount,
       startDate: operation.startDate,
       endDate: operation.endDate,
@@ -2711,15 +2847,25 @@ function markOrganizationBillingCSVRetryable_(operationKey, error) {
       return;
     }
 
-    sheet.getRange(operation.row, 7).setValue("RETRYABLE");
+    // Do not let an old failure handler overwrite an unrelated
+    // operation state.
+    if (operation.status !== "PROCESSING" && operation.status !== "RETRYABLE") {
+      return;
+    }
+
+    const message = `Export failed: ${String(error?.message || error).slice(0, 450)}`;
 
     sheet
-      .getRange(operation.row, 10)
-      .setValue(
-        `Export failed: ${String(error?.message || error).slice(0, 450)}`,
-      );
-
-    sheet.getRange(operation.row, 11).setValue(new Date());
+      .getRange(operation.row, 7, 1, 5)
+      .setValues([
+        [
+          "RETRYABLE",
+          operation.fileId || "",
+          operation.recordCount || 0,
+          message,
+          new Date(),
+        ],
+      ]);
 
     SpreadsheetApp.flush();
   } finally {
@@ -3154,69 +3300,6 @@ const escapeCsvValue = (value, protectFormula = true) => {
 
   return `"${text.replace(/"/g, '""')}"`;
 };
-
-function recoverOrganizationBillingCSVOperation_(operationKey) {
-  const sheet = getOrganizationBillingCSVLogSheet_();
-
-  const operation = findOrganizationBillingCSVOperation_(sheet, operationKey);
-
-  if (!operation) {
-    return null;
-  }
-
-  if (operation.status === "COMPLETED") {
-    const verified = getVerifiedOrganizationBillingCSVExport_(operation.fileId);
-
-    return {
-      success: true,
-      status: "COMPLETED",
-      operationStatus: "COMPLETED",
-      reportType: "CSV",
-      reportName: verified.file.getName(),
-      reportUrl: verified.file.getUrl(),
-      url: verified.file.getUrl(),
-      fileId: verified.file.getId(),
-      recordCount: verified.recordCount,
-      startDate: verified.startDate,
-      endDate: verified.endDate,
-      recovered: true,
-    };
-  }
-
-  const folder = getOrganizationReportFolder_();
-  const files = folder.getFiles();
-
-  while (files.hasNext()) {
-    const file = files.next();
-
-    if (
-      file.isTrashed() ||
-      file.getMimeType() !== MimeType.CSV ||
-      file.getSize() <= 0
-    ) {
-      continue;
-    }
-
-    const description = String(file.getDescription() || "");
-
-    if (!description.includes(`Operation Key: ${operationKey}`)) {
-      continue;
-    }
-
-    const verified = completeOrganizationBillingCSVOperation_(
-      operationKey,
-      file,
-      operation.recordCount,
-    );
-
-    return {
-      ...verified,
-      recovered: true,
-    };
-  }
-
-  return null;
-}
 
 function recoverOrganizationBillingCSVOperation_(operationKey) {
   const sheet = getOrganizationBillingCSVLogSheet_();

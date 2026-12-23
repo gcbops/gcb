@@ -1692,7 +1692,7 @@ const AppUtils = (() => {
           : ""
       }
 
-      <div class="modal-body text-center">
+      <div class="modal-body">
         ${body}
       </div>
 

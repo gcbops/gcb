@@ -205,6 +205,51 @@ function recordAdminAuditLog_(session, entry = {}) {
     );
   }
 
+  // Resolve the sheet and validate its schema before locking.
+  const sheet = getAdminAuditLogSheet_();
+  const lastColumn = Math.max(sheet.getLastColumn(), 1);
+
+  const headers = sheet
+    .getRange(1, 1, 1, lastColumn)
+    .getValues()[0]
+    .map((header) => String(header || "").trim());
+
+  const missingHeaders = GCB_ADMIN_AUDIT_HEADERS.filter(
+    (header) => !headers.includes(header),
+  );
+
+  if (missingHeaders.length) {
+    throw new Error(
+      `Audit_Log is missing required columns: ${missingHeaders.join(", ")}`,
+    );
+  }
+
+  // Prepare the row before acquiring the lock.
+  const valuesByHeader = {
+    Timestamp: new Date(),
+    "Actor Email": String(session.email || "")
+      .trim()
+      .toLowerCase(),
+    "Actor Role": String(session.role || "").trim(),
+    Action: String(entry.action || "").trim(),
+    "Target Manager ID": String(entry.targetManagerId || "").trim(),
+    "Target Email": String(entry.targetEmail || "")
+      .trim()
+      .toLowerCase(),
+    "Resource Type": String(entry.resourceType || "").trim(),
+    "Resource ID": String(entry.resourceId || "").trim(),
+    Outcome: String(entry.outcome || "SUCCESS")
+      .trim()
+      .toUpperCase(),
+    Details: String(entry.details || "")
+      .trim()
+      .slice(0, 2000),
+    "Request ID": String(entry.requestId || "").trim(),
+  };
+
+  const row = headers.map((header) => valuesByHeader[header] ?? "");
+
+  // Serialize only the actual append operation.
   const lock = LockService.getScriptLock();
 
   if (!lock.tryLock(10000)) {
@@ -212,52 +257,7 @@ function recordAdminAuditLog_(session, entry = {}) {
   }
 
   try {
-    const sheet = getAdminAuditLogSheet_();
-    const lastColumn = Math.max(sheet.getLastColumn(), 1);
-
-    const headers = sheet
-      .getRange(1, 1, 1, lastColumn)
-      .getValues()[0]
-      .map((header) => String(header || "").trim());
-
-    const missingHeaders = GCB_ADMIN_AUDIT_HEADERS.filter(
-      (header) => !headers.includes(header),
-    );
-
-    if (missingHeaders.length) {
-      throw new Error(
-        `Audit_Log is missing required columns: ${missingHeaders.join(", ")}`,
-      );
-    }
-
-    const timestamp = new Date();
-
-    const valuesByHeader = {
-      Timestamp: timestamp,
-      "Actor Email": String(session.email || "")
-        .trim()
-        .toLowerCase(),
-      "Actor Role": String(session.role || "").trim(),
-      Action: String(entry.action || "").trim(),
-      "Target Manager ID": String(entry.targetManagerId || "").trim(),
-      "Target Email": String(entry.targetEmail || "")
-        .trim()
-        .toLowerCase(),
-      "Resource Type": String(entry.resourceType || "").trim(),
-      "Resource ID": String(entry.resourceId || "").trim(),
-      Outcome: String(entry.outcome || "SUCCESS")
-        .trim()
-        .toUpperCase(),
-      Details: String(entry.details || "")
-        .trim()
-        .slice(0, 2000),
-      "Request ID": String(entry.requestId || "").trim(),
-    };
-
-    const row = headers.map((header) => valuesByHeader[header] ?? "");
-
     sheet.appendRow(row);
-
     return true;
   } finally {
     lock.releaseLock();
@@ -272,8 +272,12 @@ function recordAdminAuditLog_(session, entry = {}) {
  * Reads a registry sheet and converts its rows into objects
  * using the sheet's header names.
  */
-function getAdminRegistryRecords_(sheetName, requiredHeaders) {
-  const sheet = getAdminRegistrySheet_(sheetName);
+function getAdminRegistryRecords_(
+  sheetName,
+  requiredHeaders,
+  existingSheet = null,
+) {
+  const sheet = existingSheet || getAdminRegistrySheet_(sheetName);
   const lastRow = sheet.getLastRow();
   const lastColumn = sheet.getLastColumn();
 
@@ -853,6 +857,16 @@ function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
     throw new Error(`Invalid capability selected: ${invalidCapability}`);
   }
 
+  const registrySS = getAdminRegistrySpreadsheet_();
+
+  const sheet = registrySS.getSheetByName(GCB_ADMIN_SHEETS.AUTHORIZED_USERS);
+
+  const managersSheet = registrySS.getSheetByName(GCB_ADMIN_SHEETS.MANAGERS);
+
+  if (!sheet || !managersSheet) {
+    throw new Error("The central registry is missing a required sheet.");
+  }
+
   const lock = LockService.getScriptLock();
 
   if (!lock.tryLock(10000)) {
@@ -863,7 +877,6 @@ function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
   let managerUpdate = null;
 
   try {
-    const sheet = getAdminAuthorizedUsersSheet_();
     const values = sheet.getDataRange().getValues();
 
     if (!values.length) {
@@ -980,7 +993,6 @@ function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
 
     // If this is an existing manager, also update Managers.Enabled.
     if (currentRole === "manager") {
-      const managersSheet = getAdminManagersSheet_();
       const managerValues = managersSheet.getDataRange().getValues();
 
       if (!managerValues.length) {
@@ -1160,14 +1172,12 @@ function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
   };
 }
 
+
 /**
  * Creates an authorized user in the central AUTHORIZED_USERS registry.
  *
  * New users start with a blank Google Sub.
  * The existing authentication flow binds their Google identity on first login.
- */
-/**
- * Creates an authorized user.
  *
  * Manager accounts additionally receive:
  * - Operational Drive folder
@@ -1176,6 +1186,11 @@ function updateAdminAuthorizedUserInternal_(sessionId, signature, payload) {
  * - Backup folder
  * - Reports folder
  * - Managers registry record
+ *
+ * Creation is split into:
+ * 1. Reservation under a short ScriptLock.
+ * 2. Drive provisioning without a ScriptLock.
+ * 3. Registry commit under a short ScriptLock.
  */
 function createAdminAuthorizedUserInternal_(
   sessionId,
@@ -1187,10 +1202,13 @@ function createAdminAuthorizedUserInternal_(
   const email = String(payload.email || "")
     .trim()
     .toLowerCase();
+
   const role = String(payload.role || "")
     .trim()
     .toLowerCase();
+
   const enabled = payload.enabled !== false;
+
   const capabilities = Array.isArray(payload.capabilities)
     ? [
         ...new Set(
@@ -1207,7 +1225,10 @@ function createAdminAuthorizedUserInternal_(
     );
   }
 
-  const availableOptions = getAdminAuthorizedUserOptions(sessionId, signature);
+  const availableOptions = getAdminAuthorizedUserOptions(
+    sessionId,
+    signature,
+  );
 
   const invalidCapability = capabilities.find(
     (item) => !availableOptions.capabilities.includes(item),
@@ -1241,131 +1262,45 @@ function createAdminAuthorizedUserInternal_(
     throw new Error("Manager Name must not exceed 100 characters.");
   }
 
-  const lock = LockService.getScriptLock();
-  const createdDriveResources = [];
-  let authorizedRowNumber = null;
-  let managerRowNumber = null;
-  let managerId = "";
+  let reservation = null;
   let managerWorkspace = null;
+  let result = null;
 
-  let result;
-  let operationError = null;
-
-  lock.waitLock(30000);
+  // Track resources locally as an additional cleanup safeguard.
+  const createdDriveResources = [];
 
   try {
-    const usersSheet = getAdminAuthorizedUsersSheet_();
-    const usersValues = usersSheet.getDataRange().getValues();
-    const userHeaders = usersValues[0].map(String);
+    // =========================================================
+    // PHASE 1: RESERVE EMAIL AND MANAGER ID
+    // =========================================================
 
-    const userColumn = {};
-    userHeaders.forEach((header, index) => {
-      userColumn[header.trim()] = index;
-    });
+    reservation = reserveAdminAuthorizedUserCreation_(
+      email,
+      role,
+    );
 
-    const requiredUserHeaders = [
-      "Email",
-      "Google Sub",
-      "Enabled",
-      "Role",
-      "Capabilities",
-      "Notes",
-    ];
-
-    requiredUserHeaders.forEach((header) => {
-      if (userColumn[header] === undefined) {
-        throw new Error(`AUTHORIZED_USERS is missing the "${header}" column.`);
-      }
-    });
-
-    const existingUser = usersValues.slice(1).some((row) => {
-      return (
-        String(row[userColumn.Email] || "")
-          .trim()
-          .toLowerCase() === email
-      );
-    });
-
-    if (existingUser) {
-      throw new Error("A user with this email address already exists.");
-    }
-
-    const userRow = new Array(userHeaders.length).fill("");
-
-    userRow[userColumn.Email] = email;
-    userRow[userColumn["Google Sub"]] = "";
-    userRow[userColumn.Enabled] = enabled;
-    userRow[userColumn.Role] = role;
-    userRow[userColumn.Capabilities] = capabilities.join(",");
-    userRow[userColumn.Notes] = notes;
+    // =========================================================
+    // PHASE 2: PROVISION DRIVE RESOURCES WITHOUT SCRIPTLOCK
+    // =========================================================
 
     if (role === "manager") {
-      const managersSheet = getAdminManagersSheet_();
-      const managerValues = managersSheet.getDataRange().getValues();
-      const managerHeaders = managerValues[0].map(String);
-
-      const managerColumn = {};
-      managerHeaders.forEach((header, index) => {
-        managerColumn[header.trim()] = index;
-      });
-
-      const requiredManagerHeaders = [
-        "Manager ID",
-        "Manager Name",
-        "Login Email",
-        "Enabled",
-        "Operational Spreadsheet ID",
-        "External Sheets Folder ID",
-        "Backup Folder ID",
-        "Reports Folder ID",
-        "Operational Folder ID",
-        "Notes",
-        "Created At",
-        "Updated At",
-      ];
-
-      requiredManagerHeaders.forEach((header) => {
-        if (managerColumn[header] === undefined) {
-          throw new Error(`Managers is missing the "${header}" column.`);
-        }
-      });
-
-      const existingManager = managerValues.slice(1).some((row) => {
-        return (
-          String(row[managerColumn["Login Email"]] || "")
-            .trim()
-            .toLowerCase() === email
-        );
-      });
-
-      if (existingManager) {
-        throw new Error(
-          "A manager record with this email address already exists.",
-        );
-      }
-
-      // Generate the next manager ID.
-      let highestId = 0;
-
-      managerValues.slice(1).forEach((row) => {
-        const currentId = String(row[managerColumn["Manager ID"]] || "").trim();
-
-        const match = currentId.match(/^MGR-(\d+)$/i);
-
-        if (match) {
-          highestId = Math.max(highestId, Number(match[1]));
-        }
-      });
-
-      managerId = `MGR-${String(highestId + 1).padStart(4, "0")}`;
-
-      // Read required Drive configuration.
       const properties = PropertiesService.getScriptProperties();
 
-      const operationalRootId = properties.getProperty("MAIN_SHEETS_FOLDER_ID");
-      const backupRootId = properties.getProperty("MAIN_BACKUPS_FOLDER_ID");
-      const reportsRootId = properties.getProperty("MAIN_REPORTS_FOLDER_ID");
-      const templateId = properties.getProperty("MAIN_SHEET_TEMPLATE_ID");
+      const operationalRootId = properties.getProperty(
+        "MAIN_SHEETS_FOLDER_ID",
+      );
+
+      const backupRootId = properties.getProperty(
+        "MAIN_BACKUPS_FOLDER_ID",
+      );
+
+      const reportsRootId = properties.getProperty(
+        "MAIN_REPORTS_FOLDER_ID",
+      );
+
+      const templateId = properties.getProperty(
+        "MAIN_SHEET_TEMPLATE_ID",
+      );
 
       if (
         !operationalRootId ||
@@ -1379,9 +1314,14 @@ function createAdminAuthorizedUserInternal_(
       }
 
       // Validate the parent folders and template before creating anything.
-      const operationalRoot = DriveApp.getFolderById(operationalRootId);
+      const operationalRoot = DriveApp.getFolderById(
+        operationalRootId,
+      );
+
       const backupRoot = DriveApp.getFolderById(backupRootId);
+
       const reportsRoot = DriveApp.getFolderById(reportsRootId);
+
       const templateFile = DriveApp.getFileById(templateId);
 
       if (templateFile.getMimeType() !== MimeType.GOOGLE_SHEETS) {
@@ -1390,51 +1330,92 @@ function createAdminAuthorizedUserInternal_(
         );
       }
 
-      // Folder names.
-      const operationalFolderName = `${managerId} — ${managerName.toUpperCase()}`;
+      const managerId = reservation.managerId;
+
+      if (!managerId) {
+        throw new Error(
+          "The manager ID reservation is missing. Please retry account creation.",
+        );
+      }
+
+      const operationalFolderName =
+        `${managerId} — ${managerName.toUpperCase()}`;
 
       const backupFolderName = `${managerId} — Backups`;
+
       const reportsFolderName = `${managerId} — Reports`;
 
-      // Create operational folder.
-      const operationalFolder = operationalRoot.createFolder(
-        operationalFolderName,
-      );
-      createdDriveResources.push(operationalFolder);
+      /**
+       * Record every newly created resource immediately.
+       * If reservation tracking fails, the outer catch will still
+       * know about the resource and attempt to clean it up.
+       */
+      const registerCreatedResource = (resource, type) => {
+        const resourceRecord = {
+          type,
+          id: resource.getId(),
+        };
 
-      // Create empty External Sheets folder.
-      const externalFolder = operationalFolder.createFolder("External Sheets");
-      createdDriveResources.push(externalFolder);
+        createdDriveResources.push(resourceRecord);
+
+        trackAdminCreateReservationResource_(
+          reservation,
+          resourceRecord,
+        );
+
+        return resource;
+      };
+
+      // Create operational folder.
+      const operationalFolder = registerCreatedResource(
+        operationalRoot.createFolder(operationalFolderName),
+        "folder",
+      );
+
+      // Create External Sheets folder.
+      const externalFolder = registerCreatedResource(
+        operationalFolder.createFolder("External Sheets"),
+        "folder",
+      );
 
       // Create backup folder.
-      const backupFolder = backupRoot.createFolder(backupFolderName);
-      createdDriveResources.push(backupFolder);
+      const backupFolder = registerCreatedResource(
+        backupRoot.createFolder(backupFolderName),
+        "folder",
+      );
 
       // Create reports folder.
-      const reportsFolder = reportsRoot.createFolder(reportsFolderName);
-      createdDriveResources.push(reportsFolder);
+      const reportsFolder = registerCreatedResource(
+        reportsRoot.createFolder(reportsFolderName),
+        "folder",
+      );
 
-      // Convert the manager name to title case for the spreadsheet filename.
+      // Preserve the existing spreadsheet filename format.
       const spreadsheetName =
         managerName
           .toLowerCase()
           .replace(/\b\w/g, (character) => character.toUpperCase()) +
         " - Manual Sheets";
 
-      // Clone the blank operational template into the manager folder.
-      const copiedSpreadsheet = templateFile.makeCopy(
-        spreadsheetName,
-        operationalFolder,
+      // Clone the blank operational template.
+      const copiedSpreadsheet = registerCreatedResource(
+        templateFile.makeCopy(
+          spreadsheetName,
+          operationalFolder,
+        ),
+        "file",
       );
-      createdDriveResources.push(copiedSpreadsheet);
 
       const spreadsheetId = copiedSpreadsheet.getId();
 
-      // Open and verify the copied operational spreadsheet.
-      const managerSpreadsheet = SpreadsheetApp.openById(spreadsheetId);
+      // Open and configure the copied spreadsheet.
+      const managerSpreadsheet = SpreadsheetApp.openById(
+        spreadsheetId,
+      );
 
-      // Set the manager account creation date in Lab 3.0!BE15.
-      const systemSheet = managerSpreadsheet.getSheetByName("Lab 3.0");
+      const systemSheet = managerSpreadsheet.getSheetByName(
+        "Lab 3.0",
+      );
 
       if (!systemSheet) {
         throw new Error(
@@ -1442,37 +1423,11 @@ function createAdminAuthorizedUserInternal_(
         );
       }
 
-      const creationDate = new Date();
-
+      // Preserve the existing creation-date location and format.
       systemSheet
         .getRange("BE15")
-        .setValue(creationDate)
+        .setValue(new Date())
         .setNumberFormat("m/d/yyyy");
-
-      // Build the Managers record using header names.
-      const managerRow = new Array(managerHeaders.length).fill("");
-
-      managerRow[managerColumn["Manager ID"]] = managerId;
-      managerRow[managerColumn["Manager Name"]] = managerName.toUpperCase();
-      managerRow[managerColumn["Login Email"]] = email;
-      managerRow[managerColumn.Enabled] = enabled;
-      managerRow[managerColumn["Operational Spreadsheet ID"]] = spreadsheetId;
-      managerRow[managerColumn["External Sheets Folder ID"]] =
-        externalFolder.getId();
-      managerRow[managerColumn["Backup Folder ID"]] = backupFolder.getId();
-      managerRow[managerColumn["Reports Folder ID"]] = reportsFolder.getId();
-      managerRow[managerColumn["Operational Folder ID"]] =
-        operationalFolder.getId();
-      managerRow[managerColumn.Notes] = notes;
-      managerRow[managerColumn["Created At"]] = new Date();
-      managerRow[managerColumn["Updated At"]] = new Date();
-
-      // Write both registry records.
-      managersSheet.appendRow(managerRow);
-      managerRowNumber = managersSheet.getLastRow();
-
-      usersSheet.appendRow(userRow);
-      authorizedRowNumber = usersSheet.getLastRow();
 
       managerWorkspace = {
         managerId,
@@ -1483,78 +1438,103 @@ function createAdminAuthorizedUserInternal_(
         backupFolderId: backupFolder.getId(),
         reportsFolderId: reportsFolder.getId(),
       };
-
-      result = {
-        success: true,
-        message: "Manager account and workspace created successfully.",
-        manager: managerWorkspace,
-      };
-    } else {
-      // Non-manager accounts only need AUTHORIZED_USERS.
-      usersSheet.appendRow(userRow);
-      authorizedRowNumber = usersSheet.getLastRow();
-
-      result = {
-        success: true,
-        message: "User account created successfully.",
-      };
     }
+
+    // =========================================================
+    // PHASE 3: COMMIT REGISTRY RECORDS UNDER SHORT SCRIPTLOCK
+    // =========================================================
+
+    result = commitAdminAuthorizedUserCreation_(
+      reservation,
+      {
+        enabled,
+        capabilities,
+        notes,
+      },
+      managerWorkspace,
+    );
+
+    // The commit helper removes the reservation after successful writes.
+    // Clear local references so the success path cannot clean up resources.
+    createdDriveResources.length = 0;
   } catch (error) {
-    operationError = error;
+    console.error(
+      "Authorized user creation failed:",
+      email,
+      role,
+      error,
+    );
 
-    // Remove any registry rows created by this operation.
-    try {
-      const managersSheet = getAdminManagersSheet_();
-
-      if (managerRowNumber) {
-        managersSheet.deleteRow(managerRowNumber);
-      }
-    } catch (rollbackError) {
-      console.error("Manager registry rollback failed:", rollbackError);
-    }
-
-    try {
-      const usersSheet = getAdminAuthorizedUsersSheet_();
-
-      if (authorizedRowNumber) {
-        usersSheet.deleteRow(authorizedRowNumber);
-      }
-    } catch (rollbackError) {
-      console.error("Authorized user rollback failed:", rollbackError);
-    }
-
-    // Remove only resources created by this operation.
-    createdDriveResources.reverse().forEach((resource) => {
+    // Release only this operation's reservation.
+    if (reservation) {
       try {
-        resource.setTrashed(true);
-      } catch (rollbackError) {
-        console.error("Drive rollback failed:", rollbackError);
+        releaseAdminCreateReservation_(reservation);
+      } catch (releaseError) {
+        console.error(
+          "Account-creation reservation release failed:",
+          releaseError,
+        );
       }
-    });
-  } finally {
-    lock.releaseLock();
+    }
+
+    // Clean up only resources created by this operation.
+    // This happens outside the ScriptLock.
+    if (createdDriveResources.length) {
+      const cleanupFailures = cleanupAdminCreateResources_(
+        createdDriveResources.slice().reverse(),
+      );
+
+      if (cleanupFailures.length) {
+        console.error(
+          "Some resources from the failed account creation could not be cleaned up:",
+          cleanupFailures,
+        );
+      }
+    }
+
+    throw error;
   }
 
-  if (operationError) {
-    throw operationError;
-  }
+  // =========================================================
+  // AUDIT AFTER REGISTRY COMMIT AND LOCK RELEASE
+  // =========================================================
 
-  // Audit only after releasing the ScriptLock.
   try {
     recordAdminAuditLog_(session, {
-      action: role === "manager" ? "CREATE_MANAGER" : "CREATE_AUTHORIZED_USER",
-      targetManagerId: managerId,
+      action:
+        role === "manager"
+          ? "CREATE_MANAGER"
+          : "CREATE_AUTHORIZED_USER",
+
+      targetManagerId:
+        role === "manager"
+          ? reservation.managerId
+          : "",
+
       targetEmail: email,
-      resourceType: role === "manager" ? "MANAGER" : "AUTHORIZED_USER",
-      resourceId: role === "manager" ? managerId : email,
+
+      resourceType:
+        role === "manager"
+          ? "MANAGER"
+          : "AUTHORIZED_USER",
+
+      resourceId:
+        role === "manager"
+          ? reservation.managerId
+          : email,
+
       outcome: "SUCCESS",
+
       details:
         role === "manager"
           ? `Created manager workspace and account. Operational Spreadsheet: ${managerWorkspace.spreadsheetId}`
           : `Created ${role} account.`,
     });
   } catch (auditError) {
-    console.error("Admin audit logging failed:", auditError);
+    console.error(
+      "Admin audit logging failed:",
+      auditError,
+    );
 
     result.warning =
       "The account was created, but the audit log could not be written.";
@@ -1562,6 +1542,7 @@ function createAdminAuthorizedUserInternal_(
 
   return result;
 }
+
 
 /**
  * Public endpoint: update authorized-user access.
@@ -1651,6 +1632,712 @@ function createAdminAuthorizedUser(sessionId, signature, payload = {}) {
 
     throw error;
   }
+}
+
+
+/**
+ * Temporary reservations for authorized-user creation.
+ *
+ * Reservations are stored in Script Properties and coordinated
+ * with the project-wide ScriptLock.
+ */
+const ADMIN_CREATE_RESERVATION_PREFIX_ =
+  "GCB_ADMIN_CREATE_RESERVATION_";
+
+const ADMIN_CREATE_RESERVATION_TTL_MS_ = 15 * 60 * 1000;
+
+
+/**
+ * Generates a stable property key for a normalized email address.
+ */
+function getAdminCreateReservationKey_(email) {
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(email || "").trim().toLowerCase(),
+    Utilities.Charset.UTF_8,
+  );
+
+  const hash = digest
+    .map((byte) => ("0" + (byte & 0xff).toString(16)).slice(-2))
+    .join("");
+
+  return ADMIN_CREATE_RESERVATION_PREFIX_ + hash;
+}
+
+
+/**
+ * Parses a reservation property safely.
+ */
+function parseAdminCreateReservation_(raw) {
+  if (!raw) return null;
+
+  try {
+    const reservation = JSON.parse(raw);
+
+    if (
+      !reservation ||
+      typeof reservation !== "object" ||
+      !reservation.token ||
+      !reservation.email ||
+      !Number.isFinite(Number(reservation.expiresAt)) ||
+      !Array.isArray(reservation.resources)
+    ) {
+      return null;
+    }
+
+    return reservation;
+  } catch (error) {
+    console.error("Invalid account-creation reservation:", error);
+    return null;
+  }
+}
+
+
+/**
+ * Deletes only Drive resources recorded by a reservation.
+ *
+ * This function must be called outside the ScriptLock.
+ */
+function cleanupAdminCreateResources_(resources = []) {
+  const failures = [];
+
+  resources.forEach((resource) => {
+    if (!resource || !resource.id) return;
+
+    try {
+      if (resource.type === "folder") {
+        DriveApp.getFolderById(resource.id).setTrashed(true);
+      } else if (resource.type === "file") {
+        DriveApp.getFileById(resource.id).setTrashed(true);
+      } else {
+        throw new Error("Unknown Drive resource type.");
+      }
+    } catch (error) {
+      failures.push({
+        id: resource.id,
+        type: resource.type,
+        message: error.message,
+      });
+
+      console.error(
+        "Account-creation Drive cleanup failed:",
+        resource.id,
+        error,
+      );
+    }
+  });
+
+  return failures;
+}
+
+
+/**
+ * Reserves an email address and, for managers, a manager ID.
+ *
+ * The lock protects duplicate checks and reservation creation only.
+ */
+function reserveAdminAuthorizedUserCreation_(email, role) {
+  const lock = LockService.getScriptLock();
+  const properties = PropertiesService.getScriptProperties();
+
+  const reservationKey = getAdminCreateReservationKey_(email);
+
+  let reservation = null;
+  let expiredResources = [];
+  let operationError = null;
+
+  lock.waitLock(30000);
+
+  try {
+    const now = Date.now();
+    const existingRaw = properties.getProperty(reservationKey);
+    const existingReservation =
+      parseAdminCreateReservation_(existingRaw);
+
+    if (
+      existingReservation &&
+      Number(existingReservation.expiresAt) > now
+    ) {
+      throw new Error(
+        "An account creation for this email address is already in progress. Please wait and try again.",
+      );
+    }
+
+    // Reclaim an expired reservation for this email.
+    if (existingReservation) {
+      expiredResources = existingReservation.resources || [];
+    }
+
+    if (existingRaw) {
+      properties.deleteProperty(reservationKey);
+    }
+
+    const usersSheet = getAdminAuthorizedUsersSheet_();
+    const usersValues = usersSheet.getDataRange().getValues();
+
+    if (!usersValues.length) {
+      throw new Error("AUTHORIZED_USERS does not contain a header row.");
+    }
+
+    const userHeaders = usersValues[0].map((header) =>
+      String(header || "").trim(),
+    );
+
+    const userColumn = {};
+
+    userHeaders.forEach((header, index) => {
+      userColumn[header] = index;
+    });
+
+    [
+      "Email",
+      "Google Sub",
+      "Enabled",
+      "Role",
+      "Capabilities",
+      "Notes",
+    ].forEach((header) => {
+      if (userColumn[header] === undefined) {
+        throw new Error(
+          `AUTHORIZED_USERS is missing the "${header}" column.`,
+        );
+      }
+    });
+
+    const existingUser = usersValues.slice(1).some((row) => {
+      return (
+        String(row[userColumn.Email] || "")
+          .trim()
+          .toLowerCase() === email
+      );
+    });
+
+    if (existingUser) {
+      throw new Error("A user with this email address already exists.");
+    }
+
+    let managerId = "";
+
+    if (role === "manager") {
+      const managersSheet = getAdminManagersSheet_();
+      const managerValues = managersSheet.getDataRange().getValues();
+
+      if (!managerValues.length) {
+        throw new Error("Managers does not contain a header row.");
+      }
+
+      const managerHeaders = managerValues[0].map((header) =>
+        String(header || "").trim(),
+      );
+
+      const managerColumn = {};
+
+      managerHeaders.forEach((header, index) => {
+        managerColumn[header] = index;
+      });
+
+      const requiredManagerHeaders = [
+        "Manager ID",
+        "Manager Name",
+        "Login Email",
+        "Enabled",
+        "Operational Spreadsheet ID",
+        "External Sheets Folder ID",
+        "Backup Folder ID",
+        "Reports Folder ID",
+        "Operational Folder ID",
+        "Notes",
+        "Created At",
+        "Updated At",
+      ];
+
+      requiredManagerHeaders.forEach((header) => {
+        if (managerColumn[header] === undefined) {
+          throw new Error(`Managers is missing the "${header}" column.`);
+        }
+      });
+
+      const existingManager = managerValues.slice(1).some((row) => {
+        return (
+          String(row[managerColumn["Login Email"]] || "")
+            .trim()
+            .toLowerCase() === email
+        );
+      });
+
+      if (existingManager) {
+        throw new Error(
+          "A manager record with this email address already exists.",
+        );
+      }
+
+      let highestId = 0;
+
+      managerValues.slice(1).forEach((row) => {
+        const currentId = String(
+          row[managerColumn["Manager ID"]] || "",
+        ).trim();
+
+        const match = currentId.match(/^MGR-(\d+)$/i);
+
+        if (match) {
+          highestId = Math.max(highestId, Number(match[1]));
+        }
+      });
+
+      // Include manager IDs reserved by other active operations.
+      const allProperties = properties.getProperties();
+
+      Object.keys(allProperties).forEach((key) => {
+        if (!key.startsWith(ADMIN_CREATE_RESERVATION_PREFIX_)) {
+          return;
+        }
+
+        if (key === reservationKey) return;
+
+        const activeReservation = parseAdminCreateReservation_(
+          allProperties[key],
+        );
+
+        if (
+          !activeReservation ||
+          Number(activeReservation.expiresAt) <= now
+        ) {
+          return;
+        }
+
+        const match = String(
+          activeReservation.managerId || "",
+        ).match(/^MGR-(\d+)$/i);
+
+        if (match) {
+          highestId = Math.max(highestId, Number(match[1]));
+        }
+      });
+
+      managerId = `MGR-${String(highestId + 1).padStart(4, "0")}`;
+    }
+
+    reservation = {
+      token: Utilities.getUuid(),
+      email,
+      role,
+      managerId,
+      createdAt: now,
+      expiresAt: now + ADMIN_CREATE_RESERVATION_TTL_MS_,
+      resources: [],
+    };
+
+    properties.setProperty(
+      reservationKey,
+      JSON.stringify(reservation),
+    );
+  } catch (error) {
+    operationError = error;
+  } finally {
+    lock.releaseLock();
+  }
+
+  // Never perform Drive operations while holding the ScriptLock.
+  if (expiredResources.length) {
+    const failures = cleanupAdminCreateResources_(expiredResources);
+
+    if (failures.length) {
+      console.error(
+        "Some expired reservation resources could not be cleaned up:",
+        failures,
+      );
+    }
+  }
+
+  if (operationError) {
+    throw operationError;
+  }
+
+  return reservation;
+}
+
+
+/**
+ * Renews a reservation and records a newly created Drive resource.
+ *
+ * Throws if the reservation expired, was replaced, or no longer exists.
+ */
+function trackAdminCreateReservationResource_(
+  reservation,
+  resource,
+) {
+  const lock = LockService.getScriptLock();
+  const properties = PropertiesService.getScriptProperties();
+
+  const reservationKey = getAdminCreateReservationKey_(
+    reservation.email,
+  );
+
+  let operationError = null;
+
+  lock.waitLock(30000);
+
+  try {
+    const current = parseAdminCreateReservation_(
+      properties.getProperty(reservationKey),
+    );
+
+    if (
+      !current ||
+      current.token !== reservation.token ||
+      Number(current.expiresAt) <= Date.now()
+    ) {
+      throw new Error(
+        "The account-creation reservation expired or was replaced. The operation cannot continue.",
+      );
+    }
+
+    current.resources.push({
+      type: resource.type,
+      id: resource.id,
+    });
+
+    current.expiresAt =
+      Date.now() + ADMIN_CREATE_RESERVATION_TTL_MS_;
+
+    properties.setProperty(
+      reservationKey,
+      JSON.stringify(current),
+    );
+
+    reservation.expiresAt = current.expiresAt;
+    reservation.resources = current.resources;
+  } catch (error) {
+    operationError = error;
+  } finally {
+    lock.releaseLock();
+  }
+
+  if (operationError) {
+    throw operationError;
+  }
+}
+
+
+/**
+ * Removes a reservation only when its token still matches.
+ */
+function releaseAdminCreateReservation_(reservation) {
+  if (!reservation || !reservation.email || !reservation.token) {
+    return;
+  }
+
+  const lock = LockService.getScriptLock();
+  const properties = PropertiesService.getScriptProperties();
+
+  const reservationKey = getAdminCreateReservationKey_(
+    reservation.email,
+  );
+
+  lock.waitLock(30000);
+
+  try {
+    const current = parseAdminCreateReservation_(
+      properties.getProperty(reservationKey),
+    );
+
+    if (current && current.token === reservation.token) {
+      properties.deleteProperty(reservationKey);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/**
+ * Commits the registry records for a reserved account creation.
+ *
+ * Drive provisioning must already be complete.
+ */
+function commitAdminAuthorizedUserCreation_(
+  reservation,
+  payload,
+  managerWorkspace = null,
+) {
+  const lock = LockService.getScriptLock();
+  const properties = PropertiesService.getScriptProperties();
+
+  const reservationKey = getAdminCreateReservationKey_(
+    reservation.email,
+  );
+
+  const email = reservation.email;
+  const role = reservation.role;
+
+  const enabled = payload.enabled !== false;
+  const capabilities = Array.isArray(payload.capabilities)
+    ? payload.capabilities
+    : [];
+
+  const notes = String(payload.notes || "").trim();
+
+  let result = null;
+  let operationError = null;
+
+  let usersSheet = null;
+  let managersSheet = null;
+
+  let authorizedRowNumber = null;
+  let managerRowNumber = null;
+
+  let authorizedRowWritten = false;
+  let managerRowWritten = false;
+
+  lock.waitLock(30000);
+
+  try {
+    const currentReservation = parseAdminCreateReservation_(
+      properties.getProperty(reservationKey),
+    );
+
+    if (
+      !currentReservation ||
+      currentReservation.token !== reservation.token ||
+      Number(currentReservation.expiresAt) <= Date.now()
+    ) {
+      throw new Error(
+        "The account-creation reservation expired or was replaced. No registry records were committed.",
+      );
+    }
+
+    usersSheet = getAdminAuthorizedUsersSheet_();
+
+    const usersValues = usersSheet.getDataRange().getValues();
+
+    if (!usersValues.length) {
+      throw new Error("AUTHORIZED_USERS does not contain a header row.");
+    }
+
+    const userHeaders = usersValues[0].map((header) =>
+      String(header || "").trim(),
+    );
+
+    const userColumn = {};
+
+    userHeaders.forEach((header, index) => {
+      userColumn[header] = index;
+    });
+
+    [
+      "Email",
+      "Google Sub",
+      "Enabled",
+      "Role",
+      "Capabilities",
+      "Notes",
+    ].forEach((header) => {
+      if (userColumn[header] === undefined) {
+        throw new Error(
+          `AUTHORIZED_USERS is missing the "${header}" column.`,
+        );
+      }
+    });
+
+    const existingUser = usersValues.slice(1).some((row) => {
+      return (
+        String(row[userColumn.Email] || "")
+          .trim()
+          .toLowerCase() === email
+      );
+    });
+
+    if (existingUser) {
+      throw new Error("A user with this email address already exists.");
+    }
+
+    const userRow = new Array(userHeaders.length).fill("");
+
+    userRow[userColumn.Email] = email;
+    userRow[userColumn["Google Sub"]] = "";
+    userRow[userColumn.Enabled] = enabled;
+    userRow[userColumn.Role] = role;
+    userRow[userColumn.Capabilities] = capabilities.join(",");
+    userRow[userColumn.Notes] = notes;
+
+    let managerRow = null;
+
+    if (role === "manager") {
+      if (!managerWorkspace || !reservation.managerId) {
+        throw new Error(
+          "Manager workspace information is missing. No registry records were committed.",
+        );
+      }
+
+      managersSheet = getAdminManagersSheet_();
+
+      const managerValues = managersSheet.getDataRange().getValues();
+
+      if (!managerValues.length) {
+        throw new Error("Managers does not contain a header row.");
+      }
+
+      const managerHeaders = managerValues[0].map((header) =>
+        String(header || "").trim(),
+      );
+
+      const managerColumn = {};
+
+      managerHeaders.forEach((header, index) => {
+        managerColumn[header] = index;
+      });
+
+      const requiredManagerHeaders = [
+        "Manager ID",
+        "Manager Name",
+        "Login Email",
+        "Enabled",
+        "Operational Spreadsheet ID",
+        "External Sheets Folder ID",
+        "Backup Folder ID",
+        "Reports Folder ID",
+        "Operational Folder ID",
+        "Notes",
+        "Created At",
+        "Updated At",
+      ];
+
+      requiredManagerHeaders.forEach((header) => {
+        if (managerColumn[header] === undefined) {
+          throw new Error(`Managers is missing the "${header}" column.`);
+        }
+      });
+
+      const existingManager = managerValues.slice(1).some((row) => {
+        return (
+          String(row[managerColumn["Login Email"]] || "")
+            .trim()
+            .toLowerCase() === email
+        );
+      });
+
+      if (existingManager) {
+        throw new Error(
+          "A manager record with this email address already exists.",
+        );
+      }
+
+      const managerIdExists = managerValues.slice(1).some((row) => {
+        return (
+          String(row[managerColumn["Manager ID"]] || "").trim() ===
+          reservation.managerId
+        );
+      });
+
+      if (managerIdExists) {
+        throw new Error(
+          "The reserved Manager ID is already in use. Please retry account creation.",
+        );
+      }
+
+      managerRow = new Array(managerHeaders.length).fill("");
+
+      managerRow[managerColumn["Manager ID"]] = reservation.managerId;
+      managerRow[managerColumn["Manager Name"]] =
+        managerWorkspace.managerName;
+      managerRow[managerColumn["Login Email"]] = email;
+      managerRow[managerColumn.Enabled] = enabled;
+      managerRow[managerColumn["Operational Spreadsheet ID"]] =
+        managerWorkspace.spreadsheetId;
+      managerRow[managerColumn["External Sheets Folder ID"]] =
+        managerWorkspace.externalFolderId;
+      managerRow[managerColumn["Backup Folder ID"]] =
+        managerWorkspace.backupFolderId;
+      managerRow[managerColumn["Reports Folder ID"]] =
+        managerWorkspace.reportsFolderId;
+      managerRow[managerColumn["Operational Folder ID"]] =
+        managerWorkspace.operationalFolderId;
+      managerRow[managerColumn.Notes] = notes;
+      managerRow[managerColumn["Created At"]] = new Date();
+      managerRow[managerColumn["Updated At"]] = new Date();
+    }
+
+    // Write the manager record first, then the authorized-user record.
+    // The ScriptLock protects these coordinated writes from other
+    // code paths that use the same project-wide lock.
+    if (managerRow) {
+      managerRowNumber = managersSheet.getLastRow() + 1;
+
+      managersSheet
+        .getRange(managerRowNumber, 1, 1, managerRow.length)
+        .setValues([managerRow]);
+
+      managerRowWritten = true;
+    }
+
+    authorizedRowNumber = usersSheet.getLastRow() + 1;
+
+    usersSheet
+      .getRange(authorizedRowNumber, 1, 1, userRow.length)
+      .setValues([userRow]);
+
+    authorizedRowWritten = true;
+
+    // Clear only this operation's reservation.
+    const latestReservation = parseAdminCreateReservation_(
+      properties.getProperty(reservationKey),
+    );
+
+    if (
+      !latestReservation ||
+      latestReservation.token !== reservation.token
+    ) {
+      throw new Error(
+        "The account-creation reservation changed during commit.",
+      );
+    }
+
+    properties.deleteProperty(reservationKey);
+
+    result =
+      role === "manager"
+        ? {
+            success: true,
+            message: "Manager account and workspace created successfully.",
+            manager: managerWorkspace,
+          }
+        : {
+            success: true,
+            message: "User account created successfully.",
+          };
+  } catch (error) {
+    operationError = error;
+
+    // Compensating rollback. Google Sheets does not provide a
+    // transaction spanning these two registry writes.
+    if (authorizedRowWritten && usersSheet) {
+      try {
+        usersSheet.deleteRow(authorizedRowNumber);
+      } catch (rollbackError) {
+        console.error(
+          "Authorized user registry rollback failed:",
+          rollbackError,
+        );
+      }
+    }
+
+    if (managerRowWritten && managersSheet) {
+      try {
+        managersSheet.deleteRow(managerRowNumber);
+      } catch (rollbackError) {
+        console.error("Manager registry rollback failed:", rollbackError);
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  if (operationError) {
+    throw operationError;
+  }
+
+  return result;
 }
 
 /**
@@ -2377,20 +3064,6 @@ function verifyAdminAccountDeletionOTP(sessionId, signature, targetEmail, otp) {
   return result;
 }
 
-/**
- * Permanently removes an account's authorization.
- *
- * Manager:
- * - Removes AUTHORIZED_USERS row.
- * - Sets Managers.Enabled to FALSE.
- * - Updates Managers.Updated At.
- * - Preserves all manager resources and historical data.
- *
- * Non-manager:
- * - Removes AUTHORIZED_USERS row only.
- *
- * Requires a valid, single-use deletion token.
- */
 function deleteAdminAuthorizedUser(
   sessionId,
   signature,
@@ -2408,7 +3081,7 @@ function deleteAdminAuthorizedUser(
   let targetUser = null;
   let targetManager = null;
   let targetGoogleSub = "";
-  let managerSheet = null;
+
   let managerRowNumber = 0;
   let previousManagerEnabled;
   let previousManagerUpdatedAt;
@@ -2420,8 +3093,11 @@ function deleteAdminAuthorizedUser(
     session = requireAdminSession_(sessionId, signature);
 
     const adminEmail = normalizeAdminDeletionEmail_(session.email);
-
     const adminGoogleSub = String(session.googleSub || "").trim();
+
+    if (!adminGoogleSub) {
+      throw new Error("The administrator identity could not be verified.");
+    }
 
     if (
       !normalizedTargetEmail ||
@@ -2443,6 +3119,33 @@ function deleteAdminAuthorizedUser(
       throw new Error("You cannot delete your own administrator account.");
     }
 
+    // Resolve registry resources before acquiring the global ScriptLock.
+    const registrySpreadsheet = getAdminRegistrySpreadsheet_();
+
+    const authorizedUsersSheet = registrySpreadsheet.getSheetByName(
+      GCB_ADMIN_SHEETS.AUTHORIZED_USERS,
+    );
+
+    const managersSheet = registrySpreadsheet.getSheetByName(
+      GCB_ADMIN_SHEETS.MANAGERS,
+    );
+
+    if (!authorizedUsersSheet || !managersSheet) {
+      throw new Error("The central registry is missing a required sheet.");
+    }
+
+    const managerLastColumn = managersSheet.getLastColumn();
+
+    const managerHeaders = managerLastColumn
+      ? managersSheet
+          .getRange(1, 1, 1, managerLastColumn)
+          .getDisplayValues()[0]
+          .map((header) => String(header).trim())
+      : [];
+
+    const managerEnabledColumn = managerHeaders.indexOf("Enabled") + 1;
+    const managerUpdatedAtColumn = managerHeaders.indexOf("Updated At") + 1;
+
     lock = LockService.getScriptLock();
 
     if (!lock.tryLock(10000)) {
@@ -2452,6 +3155,7 @@ function deleteAdminAuthorizedUser(
     }
 
     try {
+      // Validate and consume the one-time deletion authorization.
       const state = getAdminDeletionState_(adminGoogleSub);
       const now = Date.now();
 
@@ -2473,6 +3177,7 @@ function deleteAdminAuthorizedUser(
 
       if (now > Number(state.deletionTokenExpiresAt || 0)) {
         state.deletionTokenHash = "";
+        state.deletionTokenExpiresAt = 0;
         saveAdminDeletionState_(adminGoogleSub, state);
 
         throw new Error(
@@ -2502,10 +3207,11 @@ function deleteAdminAuthorizedUser(
 
       saveAdminDeletionState_(adminGoogleSub, state);
 
-      // Read the current authorization records while holding the lock.
+      // Read the latest records while holding the lock.
       const authorizedUsers = getAdminRegistryRecords_(
         GCB_ADMIN_SHEETS.AUTHORIZED_USERS,
         GCB_ACCOUNT_DELETION_CONFIG.AUTHORIZED_USER_HEADERS,
+        authorizedUsersSheet,
       );
 
       targetUser = authorizedUsers.find(
@@ -2550,9 +3256,16 @@ function deleteAdminAuthorizedUser(
 
       // Manager records are retained, but their access is disabled.
       if (targetRole === "manager") {
+        if (!managerEnabledColumn || !managerUpdatedAtColumn) {
+          throw new Error(
+            'The Managers sheet is missing the required "Enabled" or "Updated At" column.',
+          );
+        }
+        
         const managers = getAdminRegistryRecords_(
           GCB_ADMIN_SHEETS.MANAGERS,
           GCB_ACCOUNT_DELETION_CONFIG.MANAGER_HEADERS,
+          managersSheet,
         );
 
         const matchingManagers = managers.filter(
@@ -2576,63 +3289,78 @@ function deleteAdminAuthorizedUser(
         targetManager = matchingManagers[0];
         managerRowNumber = Number(targetManager._rowNumber);
 
-        managerSheet = getAdminRegistrySheet_(GCB_ADMIN_SHEETS.MANAGERS);
+        if (!Number.isInteger(managerRowNumber) || managerRowNumber < 2) {
+          throw new Error("The manager registry row could not be identified.");
+        }
 
-        const enabledColumn = getAdminDeletionColumnIndex_(
-          managerSheet,
-          "Enabled",
-        );
-
-        const updatedAtColumn = getAdminDeletionColumnIndex_(
-          managerSheet,
-          "Updated At",
-        );
-
-        previousManagerEnabled = managerSheet
-          .getRange(managerRowNumber, enabledColumn)
+        previousManagerEnabled = managersSheet
+          .getRange(managerRowNumber, managerEnabledColumn)
           .getValue();
 
-        previousManagerUpdatedAt = managerSheet
-          .getRange(managerRowNumber, updatedAtColumn)
+        previousManagerUpdatedAt = managersSheet
+          .getRange(managerRowNumber, managerUpdatedAtColumn)
           .getValue();
 
-        managerSheet.getRange(managerRowNumber, enabledColumn).setValue(false);
-
-        managerSheet
-          .getRange(managerRowNumber, updatedAtColumn)
-          .setValue(new Date());
-
+        // Mark for rollback before the first write. This also covers
+        // a failure between the two manager-field updates.
         managerWasUpdated = true;
+
+        managersSheet
+          .getRange(managerRowNumber, managerEnabledColumn)
+          .setValue(false);
+
+        managersSheet
+          .getRange(managerRowNumber, managerUpdatedAtColumn)
+          .setValue(new Date());
       }
 
       // Remove the authorization row using its actual row number.
-      const authorizedUsersSheet = getAdminRegistrySheet_(
-        GCB_ADMIN_SHEETS.AUTHORIZED_USERS,
-      );
+      const authorizedRowNumber = Number(targetUser._rowNumber);
 
-      authorizedUsersSheet.deleteRow(Number(targetUser._rowNumber));
+      if (!Number.isInteger(authorizedRowNumber) || authorizedRowNumber < 2) {
+        throw new Error(
+          "The authorized-user registry row could not be identified.",
+        );
+      }
+
+      authorizedUsersSheet.deleteRow(authorizedRowNumber);
 
       mutationCommitted = true;
+
+      // Clear temporary authorization data while still holding the lock.
+      // Preserve request rate-limit counters.
+      try {
+        const currentState = getAdminDeletionState_(adminGoogleSub);
+
+        if (currentState) {
+          currentState.targetEmail = "";
+          currentState.adminEmail = "";
+          currentState.sessionHash = "";
+          currentState.salt = "";
+          currentState.otpHash = "";
+          currentState.otpExpiresAt = 0;
+          currentState.deletionTokenHash = "";
+          currentState.deletionTokenExpiresAt = 0;
+          currentState.attempts = 0;
+
+          saveAdminDeletionState_(adminGoogleSub, currentState);
+        }
+      } catch (cleanupError) {
+        console.error(
+          "[AccountDeletion] Temporary state cleanup failed:",
+          cleanupError.message,
+        );
+      }
     } catch (error) {
       // Restore the manager record if authorization removal failed.
       if (managerWasUpdated && !mutationCommitted) {
         try {
-          const enabledColumn = getAdminDeletionColumnIndex_(
-            managerSheet,
-            "Enabled",
-          );
-
-          const updatedAtColumn = getAdminDeletionColumnIndex_(
-            managerSheet,
-            "Updated At",
-          );
-
-          managerSheet
-            .getRange(managerRowNumber, enabledColumn)
+          managersSheet
+            .getRange(managerRowNumber, managerEnabledColumn)
             .setValue(previousManagerEnabled);
 
-          managerSheet
-            .getRange(managerRowNumber, updatedAtColumn)
+          managersSheet
+            .getRange(managerRowNumber, managerUpdatedAtColumn)
             .setValue(previousManagerUpdatedAt);
         } catch (rollbackError) {
           console.error(
@@ -2646,31 +3374,6 @@ function deleteAdminAuthorizedUser(
     } finally {
       lock.releaseLock();
       lock = null;
-    }
-
-    // Mutation is committed. Temporary authorization can be removed.
-    try {
-      const state = getAdminDeletionState_(adminGoogleSub);
-
-      if (state) {
-        // Clear sensitive authorization data but retain rate-limit counters.
-        state.targetEmail = "";
-        state.adminEmail = "";
-        state.sessionHash = "";
-        state.salt = "";
-        state.otpHash = "";
-        state.otpExpiresAt = 0;
-        state.deletionTokenHash = "";
-        state.deletionTokenExpiresAt = 0;
-        state.attempts = 0;
-
-        saveAdminDeletionState_(adminGoogleSub, state);
-      }
-    } catch (cleanupError) {
-      console.error(
-        "[AccountDeletion] Temporary state cleanup failed:",
-        cleanupError.message,
-      );
     }
 
     // Revoke sessions only after the registry mutation has committed.

@@ -161,18 +161,6 @@ function getCurrentYearTargetChartData(sessionId, signature) {
   }
 }
 
-function withChartGeneratorLock_(callback) {
-  const lock = LockService.getScriptLock();
-
-  lock.waitLock(30000);
-
-  try {
-    return callback();
-  } finally {
-    lock.releaseLock();
-  }
-}
-
 function getCurrentMonthLogChartData(sessionId, signature, month, year) {
   const workspace = getManagerWorkspaceForCapability_(
     sessionId,

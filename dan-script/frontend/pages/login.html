@@ -3,7 +3,14 @@
 
     <div class="gcb-login-brand">
       <div class="gcb-login-logo">
-        <i class="fa-solid fa-chart-line"></i>
+        <img
+          src="https://s12.gifyu.com/images/b32iB.png"
+          alt="Go Crayons GS logo"
+          width="26"
+          height="26"
+          loading="eager"
+          decoding="async"
+        >
       </div>
 
       <div>
@@ -19,12 +26,12 @@
 
     <div class="gcb-login-content">
 
-      <h1>
+      <h1 id="gcb-login-heading">
         Welcome back
       </h1>
 
-      <p>
-        Sign in with your authorized Google account to continue.
+      <p id="gcb-login-description">
+        Sign in with your authorized Google account to access your workspace.
       </p>
 
       <button
@@ -49,6 +56,40 @@
           </div>
         </span>
       </button>
+
+      <!-- AUTHENTICATION SUCCESS STATE -->
+      <div
+        id="gcb-login-success"
+        class="gcb-login-success d-none"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="d-flex align-items-center gap-3 p-3 rounded-3 bg-light">
+
+          <div class="text-success fs-4">
+            <i class="fa-solid fa-circle-check"></i>
+          </div>
+
+          <div class="flex-grow-1">
+            <div class="fw-semibold">
+              Google account verified
+            </div>
+
+            <div class="text-muted small">
+              Connecting to your GCB workspace...
+            </div>
+          </div>
+
+          <div class="text-secondary">
+            <i class="fa-solid fa-spinner fa-spin"></i>
+          </div>
+
+        </div>
+
+        <div class="text-muted small text-center mt-3">
+          Please wait while we securely open your dashboard.
+        </div>
+      </div>
 
       <div
         id="gcb-login-error"

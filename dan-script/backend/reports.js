@@ -292,10 +292,14 @@ function saveReportPDF(
     .toUpperCase();
 
   const writeOperationLog = (entry) => {
-    if (typeof onOperationLog === "function") {
-      onOperationLog(entry);
-    } else {
-      recordGcbOperationLog_(entry);
+    try {
+      if (typeof onOperationLog === "function") {
+        onOperationLog(entry);
+      } else {
+        recordGcbOperationLog_(entry);
+      }
+    } catch (logError) {
+      console.warn("[Report Operation Log] Failed:", logError);
     }
   };
 
@@ -543,6 +547,12 @@ function saveReportPDFInternal(config, workspace) {
         );
       }
 
+      const operationPdfName = getCustomReportOperationFileName_(
+        pdfName,
+        operationKey,
+      );
+
+      // 1. Reuse an existing verified file when its ID is available.
       file = operation.fileId
         ? getVerifiedCustomReportFileById_(
             workspace,
@@ -551,33 +561,35 @@ function saveReportPDFInternal(config, workspace) {
           )
         : null;
 
+      // 2. Otherwise search using the deterministic filename.
       if (!file) {
-        file = findCustomReportFileByOperationKey_(
+        const candidate = findCustomReportFileByOperationKey_(
           workspace,
           operationKey,
           pdfName,
         );
+
+        if (
+          candidate &&
+          !candidate.isTrashed() &&
+          candidate.getMimeType() === MimeType.PDF &&
+          candidate.getName() === operationPdfName
+        ) {
+          file = candidate;
+        }
       }
 
+      // 3. Create the PDF only when no reusable file exists.
       if (!file) {
-        const operationPdfName = getCustomReportOperationFileName_(
-          pdfName,
-          operationKey,
-        );
-
         file = folder.createFile(blob.copyBlob().setName(operationPdfName));
       }
 
+      // 4. Restore the operation marker.
       markCustomReportFile_(file, operationKey);
 
       fileUrl = file.getUrl();
-
-      reportLogSheet
-        .getRange(operationRow, 4, 1, 4)
-        .setValues([[fileUrl, operationKey, "PROCESSING", file.getId()]]);
-
-      SpreadsheetApp.flush();
     } else {
+      // Legacy/non-idempotent report saving.
       file = folder.createFile(blob);
       fileUrl = file.getUrl();
 
@@ -594,8 +606,25 @@ function saveReportPDFInternal(config, workspace) {
       throw new Error("The saved PDF could not be verified.");
     }
 
+    if (file.getMimeType() !== MimeType.PDF) {
+      throw new Error("The saved file is not a valid PDF.");
+    }
+
     if (file.getUrl() !== fileUrl) {
       throw new Error("The saved PDF URL does not match the created file.");
+    }
+
+    if (operationKey && operationRow >= 2) {
+      const expectedName = getCustomReportOperationFileName_(
+        pdfName,
+        operationKey,
+      );
+
+      if (file.getName() !== expectedName) {
+        throw new Error(
+          "The saved PDF filename does not match the expected operation file.",
+        );
+      }
     }
 
     const parents = file.getParents();
@@ -617,21 +646,16 @@ function saveReportPDFInternal(config, workspace) {
     // -------------------------------------------------------
 
     if (operationKey && operationRow >= 2) {
-      reportLogSheet
-        .getRange(operationRow, 1, 1, 7)
-        .setValues([
-          [
-            new Date(),
-            reportNum,
-            reportName,
-            fileUrl,
-            operationKey,
-            "COMPLETED",
-            file.getId(),
-          ],
-        ]);
+      completeCustomReportOperation_(
+        reportLogSheet,
+        operationKey,
+        operationRow,
+        reportNum,
+        reportName,
+        fileUrl,
+        file.getId(),
+      );
 
-      SpreadsheetApp.flush();
       setProgress("Report completed");
     }
 
@@ -648,6 +672,77 @@ function saveReportPDFInternal(config, workspace) {
     );
 
     throw error;
+  }
+}
+
+function completeCustomReportOperation_(
+  sheet,
+  operationKey,
+  operationRow,
+  reportNum,
+  reportName,
+  fileUrl,
+  fileId,
+) {
+  if (!sheet || !operationKey || operationRow < 2 || !fileUrl || !fileId) {
+    throw new Error("Invalid custom report completion details.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    const current = findCustomReportOperation_(sheet, operationKey);
+
+    if (!current || current.row !== operationRow) {
+      throw new Error(
+        "The custom report operation could not be verified before completion.",
+      );
+    }
+
+    if (current.status === "COMPLETED") {
+      // Idempotent completion: accept only the same saved PDF.
+      if (current.fileId === fileId && current.fileUrl === fileUrl) {
+        return {
+          success: true,
+          alreadyCompleted: true,
+        };
+      }
+
+      throw new Error(
+        "The operation was already completed with a different PDF.",
+      );
+    }
+
+    if (current.status !== "PROCESSING") {
+      throw new Error(
+        `Cannot complete report operation with status "${current.status}".`,
+      );
+    }
+
+    // One atomic row update.
+    sheet
+      .getRange(operationRow, 1, 1, 7)
+      .setValues([
+        [
+          new Date(),
+          reportNum,
+          reportName,
+          fileUrl,
+          operationKey,
+          "COMPLETED",
+          fileId,
+        ],
+      ]);
+
+    SpreadsheetApp.flush();
+
+    return {
+      success: true,
+      alreadyCompleted: false,
+    };
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -843,15 +938,6 @@ function findCustomReportFileByOperationKey_(
   return null;
 }
 
-/**
- * Finds a custom PDF generation operation by its stable request ID.
- *
- * Existing report history remains in columns A:D.
- * Operation tracking uses columns E:G:
- * E = Operation Key
- * F = Operation Status
- * G = Drive File ID
- */
 function findCustomReportOperation_(sheet, operationKey) {
   const lastRow = sheet.getLastRow();
 
@@ -859,24 +945,33 @@ function findCustomReportOperation_(sheet, operationKey) {
     return null;
   }
 
-  // Read only the operation-tracking column.
-  const keys = sheet.getRange(2, 5, lastRow - 1, 1).getDisplayValues();
+  const spreadsheetId = sheet.getParent().getId();
+  const escapedSheetName = sheet.getName().replace(/'/g, "''");
+  const range = `'${escapedSheetName}'!A2:G${lastRow}`;
 
-  for (let i = keys.length - 1; i >= 0; i--) {
-    if (keys[i][0] === operationKey) {
-      const row = i + 2;
+  const response = Sheets.Spreadsheets.Values.get(spreadsheetId, range, {
+    valueRenderOption: "UNFORMATTED_VALUE",
+  });
 
-      return {
-        row,
-        operationKey,
-        date: sheet.getRange(row, 1).getValue(),
-        reportNum: sheet.getRange(row, 2).getValue(),
-        reportName: sheet.getRange(row, 3).getValue(),
-        fileUrl: sheet.getRange(row, 4).getValue(),
-        status: sheet.getRange(row, 6).getDisplayValue(),
-        fileId: sheet.getRange(row, 7).getDisplayValue(),
-      };
+  const rows = response.values || [];
+
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i] || [];
+
+    if (String(row[4] || "") !== operationKey) {
+      continue;
     }
+
+    return {
+      row: i + 2,
+      operationKey,
+      date: row[0] ?? null,
+      reportNum: row[1] ?? "",
+      reportName: row[2] ?? "",
+      fileUrl: row[3] ?? "",
+      status: String(row[5] || ""),
+      fileId: String(row[6] || ""),
+    };
   }
 
   return null;
@@ -900,6 +995,7 @@ function ensureCustomReportOperationColumns_(sheet) {
     ]);
 }
 
+
 function updateCustomReportProgress_(sheet, operationRow, stage) {
   if (!sheet || !Number.isInteger(operationRow) || operationRow < 2) {
     throw new Error("Invalid custom report operation.");
@@ -909,8 +1005,9 @@ function updateCustomReportProgress_(sheet, operationRow, stage) {
     .getRange(operationRow, 8, 1, 2)
     .setValues([[String(stage || ""), new Date()]]);
 
-  SpreadsheetApp.flush();
+  return true;
 }
+
 
 function getCompletedCustomReportResult_(workspace, operation) {
   if (!workspace?.managerId || !workspace?.spreadsheet) {
@@ -1063,14 +1160,10 @@ function recoverCustomReportOperation_(workspace, sheet, operation) {
 
     const markers = String(file.getDescription() || "").split(/\r?\n/);
 
-    // Either the marker or the operation-specific filename
-    // establishes the association with this operation.
-    return (
-      markers.includes(
-        getCustomReportOperationMarker_(operation.operationKey),
-      ) || file.getName() === deterministicFileName
-    );
-  };
+    // The deterministic filename and verified report-folder
+    // membership are sufficient to establish operation ownership.
+    return true;
+  };;
 
   let file = null;
 
@@ -1082,60 +1175,182 @@ function recoverCustomReportOperation_(workspace, sheet, operation) {
       if (isVerifiedFile(candidate)) {
         file = candidate;
       }
-    } catch (error) {
+    } catch (_) {
       file = null;
     }
   }
 
-  // 2. If the saved ID is missing or invalid, search by deterministic name.
+  // 2. Search by deterministic operation filename if necessary.
   if (!file) {
-    const reportType = /yearly/i.test(sheet.getName()) ? "yearly" : "monthly";
-
-    const expectedPdfName = `${
-      reportType === "yearly" ? "YearlyReport" : "MonthlyReport"
-    }_${operation.reportNum}.pdf`;
-
-    file = findCustomReportFileByOperationKey_(
+    const candidate = findCustomReportFileByOperationKey_(
       workspace,
       operation.operationKey,
       expectedPdfName,
     );
+
+    if (candidate && isVerifiedFile(candidate)) {
+      file = candidate;
+    }
   }
 
   if (!file) {
     return null;
   }
 
-  // Restore the operation marker if the PDF was saved but the
-  // previous execution stopped before its marker was written.
+  // Restore the marker outside ScriptLock.
   markCustomReportFile_(file, operation.operationKey);
-
-  const fileUrl = file.getUrl();
-
-  sheet
-    .getRange(operation.row, 1, 1, 7)
-    .setValues([
-      [
-        operation.date || new Date(),
-        operation.reportNum,
-        operation.reportName,
-        fileUrl,
-        operation.operationKey,
-        "COMPLETED",
-        file.getId(),
-      ],
-    ]);
-
-  SpreadsheetApp.flush();
 
   return {
     success: true,
-    reusedExisting: true,
     reportName: String(operation.reportName || ""),
     reportNum: operation.reportNum,
-    reportUrl: fileUrl,
+    reportUrl: file.getUrl(),
     reportId: file.getId(),
+    file,
   };
+}
+
+// function commitRecoveredCustomReportOperation_(sheet, operationKey, recovered) {
+//   if (!sheet || !operationKey || !recovered?.reportId) {
+//     throw new Error("Invalid recovered custom report operation.");
+//   }
+
+//   const lock = LockService.getScriptLock();
+//   lock.waitLock(30000);
+
+//   try {
+//     const current = findCustomReportOperation_(sheet, operationKey);
+
+//     if (!current) {
+//       throw new Error(
+//         "Report operation could not be found during recovery commit.",
+//       );
+//     }
+
+//     // Another execution may have completed it while Drive was checked.
+//     if (current.status === "COMPLETED") {
+//       return {
+//         alreadyCompleted: true,
+//         operation: current,
+//       };
+//     }
+
+//     // Never overwrite a newer or unexpected operation state.
+//     if (current.status !== "PROCESSING") {
+//       return {
+//         alreadyCompleted: false,
+//         operation: current,
+//       };
+//     }
+
+//     sheet
+//       .getRange(current.row, 1, 1, 7)
+//       .setValues([
+//         [
+//           current.date || new Date(),
+//           current.reportNum,
+//           current.reportName,
+//           recovered.reportUrl,
+//           operationKey,
+//           "COMPLETED",
+//           recovered.reportId,
+//         ],
+//       ]);
+
+//     SpreadsheetApp.flush();
+
+//     return {
+//       alreadyCompleted: false,
+//       operation: {
+//         ...current,
+//         status: "COMPLETED",
+//         fileUrl: recovered.reportUrl,
+//         fileId: recovered.reportId,
+//       },
+//     };
+//   } finally {
+//     lock.releaseLock();
+//   }
+// }
+
+
+function commitRecoveredCustomReportOperation_(sheet, operationKey, recovered) {
+  if (
+    !sheet ||
+    !operationKey ||
+    !recovered?.reportId ||
+    !recovered?.reportUrl
+  ) {
+    throw new Error("Invalid recovered custom report operation.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    const current = findCustomReportOperation_(sheet, operationKey);
+
+    if (!current) {
+      throw new Error(
+        "Report operation could not be found during recovery commit.",
+      );
+    }
+
+    // Another execution may have completed it while Drive was checked.
+    if (current.status === "COMPLETED") {
+      const sameFile =
+        String(current.fileId || "") === String(recovered.reportId) &&
+        String(current.fileUrl || "") === String(recovered.reportUrl);
+
+      if (!sameFile) {
+        throw new Error(
+          "The report operation was completed using a different PDF. " +
+            "The recovered file cannot replace the existing completed result.",
+        );
+      }
+
+      return {
+        alreadyCompleted: true,
+        operation: current,
+      };
+    }
+
+    // Never overwrite a newer or unexpected operation state.
+    if (current.status !== "PROCESSING") {
+      return {
+        alreadyCompleted: false,
+        operation: current,
+      };
+    }
+
+    sheet
+      .getRange(current.row, 1, 1, 7)
+      .setValues([
+        [
+          current.date || new Date(),
+          current.reportNum,
+          current.reportName,
+          recovered.reportUrl,
+          operationKey,
+          "COMPLETED",
+          recovered.reportId,
+        ],
+      ]);
+
+    SpreadsheetApp.flush();
+
+    return {
+      alreadyCompleted: false,
+      operation: {
+        ...current,
+        status: "COMPLETED",
+        fileUrl: recovered.reportUrl,
+        fileId: recovered.reportId,
+      },
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function reconcileFailedCustomReportOperation_(
@@ -1152,54 +1367,100 @@ function reconcileFailedCustomReportOperation_(
     throw new Error("Invalid report operation for reconciliation.");
   }
 
-  // First check whether the PDF was actually saved.
-  // If found, this restores the operation to COMPLETED.
+  const operationKey = operation.operationKey;
+
+  // -------------------------------------------------------
+  // 1. CHECK DRIVE OUTSIDE SCRIPTLOCK
+  // -------------------------------------------------------
+
   const recovered = recoverCustomReportOperation_(workspace, sheet, operation);
 
   if (recovered) {
-    return recovered;
-  }
-
-  // Re-read the operation to avoid overwriting a newer state.
-  const currentOperation = findCustomReportOperation_(
-    sheet,
-    operation.operationKey,
-  );
-
-  if (!currentOperation) {
-    throw new Error(
-      "Report operation could not be found during reconciliation.",
+    const commit = commitRecoveredCustomReportOperation_(
+      sheet,
+      operationKey,
+      recovered,
     );
+
+    if (commit.alreadyCompleted) {
+      return getCompletedCustomReportResult_(workspace, commit.operation);
+    }
+
+    if (commit.operation.status === "COMPLETED") {
+      return {
+        success: true,
+        reusedExisting: true,
+        reportName: recovered.reportName,
+        reportNum: recovered.reportNum,
+        reportUrl: recovered.reportUrl,
+        reportId: recovered.reportId,
+      };
+    }
   }
+
+  // -------------------------------------------------------
+  // 2. RECHECK AND UPDATE STATE UNDER SCRIPTLOCK
+  // -------------------------------------------------------
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  let currentOperation;
+  let markedRetryable = false;
+
+  try {
+    currentOperation = findCustomReportOperation_(sheet, operationKey);
+
+    if (!currentOperation) {
+      throw new Error(
+        "Report operation could not be found during reconciliation.",
+      );
+    }
+
+    // Another execution may have completed the operation.
+    if (currentOperation.status === "COMPLETED") {
+      // Result verification must happen after releasing the lock.
+    } else if (currentOperation.status === "PROCESSING") {
+      sheet.getRange(currentOperation.row, 6).setValue("RETRYABLE");
+      markedRetryable = true;
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  // -------------------------------------------------------
+  // 3. HANDLE THE RESULT OUTSIDE SCRIPTLOCK
+  // -------------------------------------------------------
 
   if (currentOperation.status === "COMPLETED") {
     return getCompletedCustomReportResult_(workspace, currentOperation);
   }
 
-  if (currentOperation.status !== "PROCESSING") {
+  if (!markedRetryable) {
     return {
       success: false,
       status: currentOperation.status,
-      operationKey: operation.operationKey,
+      operationKey,
     };
   }
 
-  // The original generation failed and no recoverable PDF was found.
-  // The operation can now safely be retried.
-  sheet.getRange(currentOperation.row, 6).setValue("RETRYABLE");
-
-  updateCustomReportProgress_(
-    sheet,
-    currentOperation.row,
-    "Previous generation failed — safe to retry",
-  );
-
-  SpreadsheetApp.flush();
+  try {
+    updateCustomReportProgress_(
+      sheet,
+      currentOperation.row,
+      "Previous generation failed — safe to retry",
+    );
+  } catch (progressError) {
+    console.warn(
+      "[Custom Report] Failed to update retry progress:",
+      progressError,
+    );
+  }
 
   return {
     success: false,
     status: "RETRYABLE",
-    operationKey: operation.operationKey,
+    operationKey,
     message:
       "The previous report generation failed without producing a recoverable PDF. The same request can be retried.",
   };
@@ -1725,7 +1986,6 @@ function generateCustomReportPDF(
       reportType: "monthly",
       logSheet: "MonthlyReport_Log",
     },
-
     yearly: {
       reportType: "yearly",
       logSheet: "YearlyReport_Log",
@@ -1742,35 +2002,45 @@ function generateCustomReportPDF(
     max: new Date().getFullYear(),
   });
 
-  // The Slides renderer needs the selected year directly.
   if (reportType === "yearly") {
     config.year = reportYear;
   }
 
-  const lock = LockService.getScriptLock();
-  let lockAcquired = false;
   let deferredOperationLog = null;
+  let operationRow = null;
+  let monthlyPeriod = null;
+  let reportNum;
+  let reportName;
 
   try {
+    const lock = LockService.getScriptLock();
+
+    // -------------------------------------------------------
+    // 1. INITIAL IDEMPOTENCY CHECK
+    // -------------------------------------------------------
+
+    let logSheet;
+    let existingOperation;
+
     lock.waitLock(30000);
-    lockAcquired = true;
 
-    const logSheet = ss.getSheetByName(config.logSheet);
+    try {
+      logSheet = ss.getSheetByName(config.logSheet);
 
-    if (!logSheet) {
-      throw new Error(`Report log sheet "${config.logSheet}" not found.`);
+      if (!logSheet) {
+        throw new Error(`Report log sheet "${config.logSheet}" not found.`);
+      }
+
+      ensureCustomReportOperationColumns_(logSheet);
+
+      existingOperation = findCustomReportOperation_(logSheet, operationKey);
+    } finally {
+      lock.releaseLock();
     }
 
-    ensureCustomReportOperationColumns_(logSheet);
-
     // -------------------------------------------------------
-    // 1. IDEMPOTENCY CHECK
+    // 2. HANDLE EXISTING COMPLETED OPERATION
     // -------------------------------------------------------
-
-    const existingOperation = findCustomReportOperation_(
-      logSheet,
-      operationKey,
-    );
 
     if (existingOperation?.status === "COMPLETED") {
       return {
@@ -1778,6 +2048,10 @@ function generateCustomReportPDF(
         type: reportType,
       };
     }
+
+    // -------------------------------------------------------
+    // 3. RECOVER EXISTING PROCESSING OPERATION
+    // -------------------------------------------------------
 
     if (existingOperation?.status === "PROCESSING") {
       console.log("[Custom Report Recovery] Existing operation:", {
@@ -1787,7 +2061,6 @@ function generateCustomReportPDF(
         reportNum: existingOperation.reportNum,
         reportName: existingOperation.reportName,
         fileId: existingOperation.fileId,
-        fileUrl: existingOperation.fileUrl,
       });
 
       const recovered = recoverCustomReportOperation_(
@@ -1796,29 +2069,69 @@ function generateCustomReportPDF(
         existingOperation,
       );
 
-      console.log("[Custom Report Recovery] Recovery result:", recovered);
-
       if (recovered) {
+        const commit = commitRecoveredCustomReportOperation_(
+          logSheet,
+          operationKey,
+          recovered,
+        );
+
+        if (commit.alreadyCompleted) {
+          return {
+            ...getCompletedCustomReportResult_(workspace, commit.operation),
+            type: reportType,
+          };
+        }
+
+        if (commit.operation.status === "COMPLETED") {
+          return {
+            success: true,
+            reusedExisting: true,
+            type: reportType,
+            reportName: recovered.reportName,
+            reportNum: recovered.reportNum,
+            reportUrl: recovered.reportUrl,
+            reportId: recovered.reportId,
+            year: reportYear,
+            ...(reportType === "monthly"
+              ? {
+                  month: String(recovered.reportName || "").replace(
+                    / \d{4} Performance$/,
+                    "",
+                  ),
+                }
+              : {}),
+          };
+        }
+      }
+
+      const latestOperation = (() => {
+        lock.waitLock(30000);
+
+        try {
+          return findCustomReportOperation_(logSheet, operationKey);
+        } finally {
+          lock.releaseLock();
+        }
+      })();
+
+      if (latestOperation?.status === "COMPLETED") {
         return {
-          ...recovered,
+          ...getCompletedCustomReportResult_(workspace, latestOperation),
           type: reportType,
         };
       }
 
-      console.error("[Custom Report Recovery] No matching PDF found.", {
-        operationKey,
-        reportFolderId: getReportFolder(workspace).getId(),
-      });
+      if (latestOperation?.status !== "PROCESSING") {
+        throw new Error(
+          `The report operation changed to "${latestOperation?.status || "UNKNOWN"}" ` +
+            "during recovery. Please check its current status before retrying.",
+        );
+      }
 
       throw new Error(
         "This report request is still marked PROCESSING, but no matching saved PDF could be verified. " +
           "The operation requires reconciliation before it can be retried safely.",
-      );
-    }
-
-    if (existingOperation?.status === "RETRYABLE") {
-      console.info(
-        `[Custom Report] Retrying abandoned operation: ${operationKey}`,
       );
     }
 
@@ -1829,8 +2142,14 @@ function generateCustomReportPDF(
       );
     }
 
+    if (existingOperation?.status === "RETRYABLE") {
+      console.info(
+        `[Custom Report] Retrying abandoned operation: ${operationKey}`,
+      );
+    }
+
     // -------------------------------------------------------
-    // 2. RATE LIMITS
+    // 4. RATE LIMITS — OUTSIDE SCRIPTLOCK
     // -------------------------------------------------------
 
     if (!existingOperation) {
@@ -1839,12 +2158,8 @@ function generateCustomReportPDF(
     }
 
     // -------------------------------------------------------
-    // 3. VALIDATE REPORT TYPE
+    // 5. VALIDATE REPORT TYPE — OUTSIDE SCRIPTLOCK
     // -------------------------------------------------------
-
-    let reportNum;
-    let reportName;
-    let monthlyPeriod = null;
 
     if (reportType === "monthly") {
       monthlyPeriod = getMonthlyReportPeriod_(month, reportYear);
@@ -1880,43 +2195,68 @@ function generateCustomReportPDF(
     }
 
     // -------------------------------------------------------
-    // 4. RESERVE OPERATION
+    // 6. RESERVE OPERATION — SHORT SCRIPTLOCK
     // -------------------------------------------------------
 
-    const operationRow =
-      existingOperation?.status === "RETRYABLE"
-        ? existingOperation.row
-        : logSheet.getLastRow() + 1;
+    let completedDuringReservation = null;
 
-    logSheet
-      .getRange(operationRow, 1, 1, 7)
-      .setValues([
-        [
-          existingOperation?.date || new Date(),
-          reportNum,
-          reportName,
-          "",
-          operationKey,
-          "PROCESSING",
-          "",
-        ],
-      ]);
+    lock.waitLock(30000);
 
-    SpreadsheetApp.flush();
+    try {
+      // Recheck because another execution may have started
+      // or completed this request during validation.
+      const currentOperation = findCustomReportOperation_(
+        logSheet,
+        operationKey,
+      );
+
+      if (currentOperation?.status === "COMPLETED") {
+        completedDuringReservation = currentOperation;
+      } else if (currentOperation?.status === "PROCESSING") {
+        throw new Error(
+          "Another execution is already processing this report request. " +
+            "Please wait for it to finish before retrying.",
+        );
+      } else if (currentOperation && currentOperation.status !== "RETRYABLE") {
+        throw new Error(
+          `This report request has status "${currentOperation.status || "UNKNOWN"}". ` +
+            "Reconcile the operation before retrying.",
+        );
+      } else {
+        operationRow = currentOperation?.row || logSheet.getLastRow() + 1;
+
+        logSheet
+          .getRange(operationRow, 1, 1, 7)
+          .setValues([
+            [
+              currentOperation?.date || new Date(),
+              reportNum,
+              reportName,
+              "",
+              operationKey,
+              "PROCESSING",
+              "",
+            ],
+          ]);
+
+        SpreadsheetApp.flush();
+      }
+    } finally {
+      lock.releaseLock();
+    }
+
+    if (completedDuringReservation) {
+      return {
+        ...getCompletedCustomReportResult_(
+          workspace,
+          completedDuringReservation,
+        ),
+        type: reportType,
+      };
+    }
 
     // -------------------------------------------------------
-    // 5.1 RELEASE LOCK BEFORE YEARLY RENDERING
-    // -------------------------------------------------------
-
-    lock.releaseLock();
-    lockAcquired = false;
-
-    // Both monthly and yearly PDF rendering run without holding
-    // the global script lock. The lock is used only for operation
-    // reservation and idempotency checks.
-
-    // -------------------------------------------------------
-    // 5.2 GENERATE AND SAVE PDF
+    // 7. GENERATE AND SAVE PDF — NO SCRIPTLOCK
     // -------------------------------------------------------
 
     let fileUrl;
@@ -1962,7 +2302,10 @@ function generateCustomReportPDF(
           );
 
           if (reconciliation?.success) {
-            return reconciliation;
+            return {
+              ...reconciliation,
+              type: reportType,
+            };
           }
         }
       } catch (reconciliationError) {
@@ -1976,7 +2319,7 @@ function generateCustomReportPDF(
     }
 
     // -------------------------------------------------------
-    // 6. VERIFY COMPLETED OPERATION
+    // 8. VERIFY COMPLETED OPERATION
     // -------------------------------------------------------
 
     let operation;
@@ -2028,36 +2371,23 @@ function generateCustomReportPDF(
     }
 
     // -------------------------------------------------------
-    // 7. RETURN RESULT
+    // 9. RETURN RESULT
     // -------------------------------------------------------
 
-    const response = {
+    return {
       success: true,
       reusedExisting: false,
       type: reportType,
       reportName: String(operation.reportName || ""),
-
-      // Use the normalized report period instead of the
-      // potentially Date-valued spreadsheet cell.
       reportNum: reportType === "monthly" ? monthlyPeriod.monthKey : reportYear,
-
       reportUrl: String(operation.fileUrl || ""),
       reportId: String(operation.fileId || ""),
       year: reportYear,
-
       ...(reportType === "monthly" ? { month: monthlyPeriod.monthName } : {}),
     };
-
-    return response;
   } finally {
-    // Release the report-generation lock first.
-    if (lockAcquired) {
-      lock.releaseLock();
-      lockAcquired = false;
-    }
-
-    // Write the deferred central operation log only after
-    // the script lock has been released.
+    // The central operation log must never run while holding
+    // the report-generation ScriptLock.
     if (deferredOperationLog) {
       recordGcbOperationLog_(deferredOperationLog);
     }

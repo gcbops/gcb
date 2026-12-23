@@ -1975,6 +1975,7 @@ const settingsConfigurationPage = (() => {
     AppUtils.openModal(MODAL_ID, {
       size: "md",
       placement: "center",
+      scrollable: true,
 
       header: `
         <div>
@@ -2091,6 +2092,13 @@ const settingsConfigurationPage = (() => {
                 id="formulaInjectionCell"
                 placeholder="B39"
                 autocomplete="off"
+                style="text-transform: uppercase"
+                autocapitalize="characters"
+                oninput="
+                  const s = this.selectionStart, e = this.selectionEnd;
+                  this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                  this.setSelectionRange(s, e);
+                "
               >
 
               <div class="form-text">
@@ -2184,50 +2192,196 @@ const settingsConfigurationPage = (() => {
           </div>
         </div>
 
+        
         <div id="formulaCloneReviewScreen" class="d-none">
+
+          <!-- HEADER -->
           <div class="mb-4">
-            <h5 class="mb-1">Review Template Clone</h5>
-            <p class="text-muted mb-0">
-              Review the deployment details and backup plan before proceeding.
+            <div class="d-flex align-items-center gap-2 mb-1">
+              <span class="badge bg-primary">FINAL REVIEW</span>
+              <span class="small text-muted">Formula Clone</span>
+            </div>
+
+            <h5 class="mb-1 fw-bold">Review Template Deployment</h5>
+
+            <p class="text-muted small mb-0">
+              Review the source, deployment configuration, destination sheets,
+              and backup plan before starting the operation.
             </p>
           </div>
 
+          <!-- DEPLOYMENT CONFIGURATION -->
           <div class="card card-shadow-sm border-0 mb-3">
-            <div class="card-body">
+            <div class="card-body p-3 p-lg-4">
+
+              <div class="d-flex align-items-center justify-content-between mb-3">
+                <h6 class="fw-bold mb-0">Deployment Configuration</h6>
+                <i class="fa fa-sliders text-muted"></i>
+              </div>
+
               <div id="formulaCloneReviewDetails"></div>
+
             </div>
           </div>
 
+          <!-- WHAT WILL BE DEPLOYED -->
           <div class="card card-shadow-sm border-0 mb-3">
-            <div class="card-body">
-              <h6 class="mb-2">Destination Sheets</h6>
+            <div class="card-body p-3 p-lg-4">
+
+              <div class="d-flex align-items-center gap-2 mb-3">
+                <i class="fa fa-copy text-muted"></i>
+                <h6 class="fw-bold mb-0">Deployment Changes</h6>
+              </div>
+
+              <div id="formulaCloneReviewChanges"></div>
+
+              <div class="small text-muted mt-3">
+                Only the selected existing destination tab will be modified.
+                Other tabs in the destination spreadsheets will remain untouched.
+              </div>
+
+            </div>
+          </div>
+
+          <!-- DESTINATIONS -->
+          <div class="card card-shadow-sm border-0 mb-3">
+            <div class="card-body p-3 p-lg-4">
+
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                  <h6 class="fw-bold mb-0">Destination Sheets</h6>
+                  <small class="text-muted">
+                    Eligible spreadsheets included in this operation.
+                  </small>
+                </div>
+
+                <span
+                  class="badge bg-light text-dark"
+                  id="formulaCloneReviewDestinationCount"
+                >
+                  0 Destinations
+                </span>
+              </div>
+
               <div id="formulaCloneReviewDestinations"></div>
+
             </div>
           </div>
 
+          <!-- BACKUP PLAN -->
           <div class="card card-shadow-sm border-0 mb-3">
-            <div class="card-body">
-              <h6 class="mb-2">Backup Plan</h6>
-              <p class="mb-1">
-                <i class="pe-7s-file"></i>
-                Spreadsheet backups for every eligible destination
+            <div class="card-body p-3 p-lg-4">
+
+              <div class="d-flex align-items-center gap-2 mb-3">
+                <i class="fa fa-shield text-muted"></i>
+                <h6 class="fw-bold mb-0">Backup & Recovery Plan</h6>
+              </div>
+
+              <p class="text-muted small mb-3">
+                All required backups must be completed successfully before
+                Formula Clone is allowed to modify any destination spreadsheet.
               </p>
-              <p class="mb-0">
-                <i class="pe-7s-note2"></i>
-                TXT audit backup containing existing formulas and static values
-              </p>
-              <small class="text-muted">
-                Both backup types will be saved in your configured Google Drive backup folder
-                before any destination is modified.
-              </small>
+
+              <!-- SOURCE SNAPSHOT -->
+              <div class="d-flex gap-3 mb-3">
+                <div
+                  class="rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0"
+                  style="width: 38px; height: 38px;"
+                >
+                  <i class="fa fa-camera text-muted"></i>
+                </div>
+
+                <div class="min-w-0">
+                  <div class="fw-semibold small">Source Spreadsheet Snapshot</div>
+                  <div class="text-muted small">
+                    A full copy of the source spreadsheet is created to preserve
+                    the original template used for this deployment.
+                  </div>
+                </div>
+              </div>
+
+              <!-- DESTINATION BACKUPS -->
+              <div class="d-flex gap-3 mb-3">
+                <div
+                  class="rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0"
+                  style="width: 38px; height: 38px;"
+                >
+                  <i class="fa fa-file-excel text-muted"></i>
+                </div>
+
+                <div class="min-w-0">
+                  <div class="fw-semibold small">Destination Spreadsheet Backups</div>
+                  <div class="text-muted small">
+                    A full spreadsheet backup is created for every eligible
+                    destination before its selected tab is modified.
+                  </div>
+                </div>
+              </div>
+
+              <!-- TXT AUDIT -->
+              <div class="d-flex gap-3">
+                <div
+                  class="rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0"
+                  style="width: 38px; height: 38px;"
+                >
+                  <i class="fa fa-file-text text-muted"></i>
+                </div>
+
+                <div class="min-w-0">
+                  <div class="fw-semibold small">TXT Audit Backups</div>
+                  <div class="text-muted small">
+                    A readable audit copy of the existing destination data,
+                    including captured formulas and static values, is generated
+                    for each destination.
+                  </div>
+                </div>
+              </div>
+
+              <hr class="my-3">
+
+              <!-- BACKUP LOCATION -->
+              <div class="small">
+                <div class="text-muted mb-1">Backup Storage Location</div>
+
+                <div class="d-flex align-items-center gap-2">
+                  <i class="fa fa-folder-open text-muted"></i>
+                  <strong>Formula Clone Backups</strong>
+                </div>
+
+                <div class="text-muted mt-1">
+                  Organized by date and individual deployment operation.
+                </div>
+              </div>
+
+              <div class="alert alert-light border small mt-3 mb-0">
+                <i class="fa fa-info-circle me-1"></i>
+                Deployment will remain blocked if any required destination
+                backup is missing or incomplete.
+              </div>
+
             </div>
           </div>
 
+          <!-- DEPLOYMENT SAFETY -->
           <div class="alert alert-warning mb-0">
-            <strong>Important:</strong> This operation will modify the selected destination
-            tabs. Confirm only after reviewing the destinations and backup plan.
+            <div class="d-flex gap-2">
+              <i class="fa fa-exclamation-triangle mt-1"></i>
+
+              <div>
+                <strong>Before you proceed</strong>
+
+                <div class="small mt-1">
+                  This operation will modify the selected destination tabs.
+                  Review the deployment mode and destination list carefully.
+                  Once a destination has been modified, an unsuccessful operation
+                  may require manual recovery using its backup.
+                </div>
+              </div>
+            </div>
           </div>
+
         </div>
+
       `,
 
       footer: `
@@ -2390,10 +2544,18 @@ const settingsConfigurationPage = (() => {
             return;
           }
 
+          const manualInputStrategy =
+            config.cloneMode === "full"
+              ? $modal
+                  .find('input[name="formulaCloneManualInputStrategy"]:checked')
+                  .val() || "PRESERVE"
+              : "OVERRIDE";
+
           executeFormulaCloneRequest({
             target: config.target,
             sheetName: config.sheetName,
             cloneMode: config.cloneMode,
+            manualInputStrategy,
           });
         });
       },
@@ -2471,90 +2633,6 @@ const settingsConfigurationPage = (() => {
 
     syncFormulaInjectionScope($modal);
     syncFormulaInjectionMode($modal);
-  }
-
-  function renderFormulaCloneReview($modal, config) {
-    const { target, sheetName, cloneMode, preview } = config;
-
-    const targetLabel =
-      target === "main" ? "Main Sheets" : "External Client Sheets";
-
-    const modeLabels = {
-      full: "Full Copy",
-      formulas: "Formulas Only",
-      formatting: "Formatting Only",
-    };
-
-    const eligible = preview.eligible || [];
-    const skipped = preview.skipped || [];
-
-    const escape = (value) => AppUtils.escapeHtml(String(value ?? ""));
-
-    $modal.find("#formulaCloneReviewDetails").html(`
-    <div class="row">
-      <div class="col-md-6 mb-3">
-        <small class="text-muted d-block">Target</small>
-        <strong>${escape(targetLabel)}</strong>
-      </div>
-
-      <div class="col-md-6 mb-3">
-        <small class="text-muted d-block">Template Tab</small>
-        <strong>${escape(sheetName)}</strong>
-      </div>
-
-      <div class="col-md-6 mb-3">
-        <small class="text-muted d-block">Clone Operation</small>
-        <strong>${escape(modeLabels[cloneMode] || cloneMode)}</strong>
-      </div>
-
-      <div class="col-md-6 mb-3">
-        <small class="text-muted d-block">Eligible Destinations</small>
-        <strong>${eligible.length}</strong>
-      </div>
-
-      <div class="col-md-6">
-        <small class="text-muted d-block">Skipped Destinations</small>
-        <strong>${skipped.length}</strong>
-      </div>
-    </div>
-  `);
-
-    const destinationRows = eligible
-      .map(
-        (item) => `
-    <div class="d-flex justify-content-between align-items-center border-bottom py-2">
-      <span>${escape(item.spreadsheetName || item.name || "Spreadsheet")}</span>
-      <span class="text-muted">${escape(item.sheetName || sheetName)}</span>
-    </div>
-  `,
-      )
-      .join("");
-
-    const skippedRows = skipped
-      .map(
-        (item) => `
-    <div class="d-flex justify-content-between align-items-center border-bottom py-2">
-      <span>${escape(item.spreadsheetName || item.name || "Spreadsheet")}</span>
-      <small class="text-muted">${escape(item.reason || "Skipped")}</small>
-    </div>
-  `,
-      )
-      .join("");
-
-    $modal.find("#formulaCloneReviewDestinations").html(`
-    ${destinationRows || '<p class="text-muted mb-0">No eligible destinations found.</p>'}
-
-    ${
-      skipped.length
-        ? `
-      <div class="mt-3">
-        <strong class="text-warning">Skipped</strong>
-        ${skippedRows}
-      </div>
-    `
-        : ""
-    }
-  `);
   }
 
   function syncFormulaInjectionMode($modal) {
@@ -2787,7 +2865,7 @@ const settingsConfigurationPage = (() => {
       formula: formulaResult.value,
     };
   }
-
+  
   async function previewAndExecuteFormulaClone($modal, $btn) {
     const target = $modal.find("#formulaInjectionTarget").val();
     const sheetName = $modal.find("#formulaIndividualSheetName").val();
@@ -2798,7 +2876,17 @@ const settingsConfigurationPage = (() => {
       return;
     }
 
+    AppUtils.showDashboardToast("Preparing the preview.", "info");
+
     const loading = AppUtils.setButtonLoading($btn[0], "Reviewing Request");
+
+    let restored = false;
+
+    const restoreLoading = () => {
+      if (restored) {return;}
+      restored = true;
+      loading.restore();
+    };
 
     try {
       const [sessionId, signature] = await getAuthArgs();
@@ -2808,6 +2896,8 @@ const settingsConfigurationPage = (() => {
         args: [sessionId, signature, target, sheetName, cloneMode],
 
         onSuccess: (result) => {
+          restoreLoading();
+
           if (!result || !result.success) {
             AppUtils.showError(
               result?.message || "Unable to prepare the clone preview.",
@@ -2815,32 +2905,27 @@ const settingsConfigurationPage = (() => {
             return;
           }
 
-          // Backend returns "destinations", not "eligible".
           const eligible = Array.isArray(result.destinations)
             ? result.destinations
             : [];
 
-          const eligibleCount = eligible.length;
-
           const preview = {
             ...result,
             eligible,
-            eligibleCount,
+            eligibleCount: eligible.length,
           };
 
-          $modal.data("formulaCloneReview", {
+          const config = {
             target,
             sheetName,
             cloneMode,
+            manualInputStrategy: "PRESERVE",
             preview,
-          });
+          };
 
-          renderFormulaCloneReview($modal, {
-            target,
-            sheetName,
-            cloneMode,
-            preview,
-          });
+          $modal.data("formulaCloneReview", config);
+
+          renderFormulaCloneReview($modal, config);
 
           // Switch to clone review.
           $modal.find("#formula-injection-main").addClass("d-none");
@@ -2854,27 +2939,339 @@ const settingsConfigurationPage = (() => {
 
           $modal.find(".btn-back-clone").removeClass("d-none");
 
-          // Deploy is available only when destinations exist.
+          // Deploy is available only when eligible destinations exist.
           $modal
             .find(".btn-confirm-clone")
-            .prop("disabled", eligibleCount === 0)
-            .toggleClass("d-none", eligibleCount === 0);
+            .prop("disabled", eligible.length === 0)
+            .toggleClass("d-none", eligible.length === 0);
         },
 
         onError: (error) => {
-          AppUtils.showError(error.message || "Clone preview failed.");
-          loading.restore();
+          restoreLoading();
+
+          AppUtils.showError(error?.message || "Clone preview failed.");
         },
       });
     } catch (error) {
+      restoreLoading();
+
       AppUtils.showError(error.message || "Authentication failed.");
-      loading.restore();
-    } finally {
-      loading.restore();
     }
   }
 
-  function executeFormulaCloneRequest({ target, sheetName, cloneMode }) {
+  function renderFormulaCloneReview($modal, config) {
+    const { target, sheetName, cloneMode, preview } = config;
+
+    const destinations = Array.isArray(preview.eligible)
+      ? preview.eligible
+      : [];
+
+    const skipped = Array.isArray(preview.skipped) ? preview.skipped : [];
+
+    const targetLabels = {
+      main: "Main Sheets",
+      "external-main": "External Client Sheets",
+    };
+
+    const cloneModes = {
+      full: {
+        label: "Full Copy",
+        description:
+          "Copies formulas, values, and formatting from the source tab.",
+        icon: "fa-copy",
+      },
+
+      formulas: {
+        label: "Formulas Only",
+        description:
+          "Applies the source formulas to matching destination tabs without performing a full template copy.",
+        icon: "fa-calculator",
+      },
+
+      formatting: {
+        label: "Formatting Only",
+        description:
+          "Applies the source tab's formatting to matching destination tabs.",
+        icon: "fa-paint-brush",
+      },
+    };
+
+    const mode = cloneModes[cloneMode] || {
+      label: cloneMode,
+      description: "Selected clone operation.",
+      icon: "fa-copy",
+    };
+
+    const escapeHtml = (value) => AppUtils.escapeHtml(String(value ?? ""));
+
+    const targetLabel = targetLabels[target] || target;
+
+    // -------------------------------------------------------
+    // DEPLOYMENT CONFIGURATION
+    // -------------------------------------------------------
+
+    $modal.find("#formulaCloneReviewDetails").html(`
+      <div class="row g-3">
+
+        <div class="col-6">
+          <div class="small text-muted mb-1">Spreadsheet Target</div>
+          <div class="fw-semibold">
+            ${escapeHtml(targetLabel)}
+          </div>
+        </div>
+
+        <div class="col-6">
+          <div class="small text-muted mb-1">Deployment Mode</div>
+          <div class="fw-semibold">
+            ${escapeHtml(mode.label)}
+          </div>
+        </div>
+
+        <div class="col-12">
+          <div class="small text-muted mb-1">Source Template Tab</div>
+          <div class="fw-semibold">
+            <i class="fa fa-table text-muted me-1"></i>
+            ${escapeHtml(sheetName)}
+          </div>
+        </div>
+
+        <div class="col-12">
+          <div class="small text-muted mb-1">Eligible Destinations</div>
+          <div class="fw-semibold">
+            ${destinations.length} spreadsheets
+          </div>
+        </div>
+
+      </div>
+    `);
+
+    // -------------------------------------------------------
+    // DEPLOYMENT CHANGES
+    // -------------------------------------------------------
+
+    $modal.find("#formulaCloneReviewChanges").html(`
+      <div class="d-flex align-items-start gap-3">
+
+        <div
+          class="rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0"
+          style="width: 38px; height: 38px;"
+        >
+          <i class="fa ${escapeHtml(mode.icon)} text-muted"></i>
+        </div>
+
+        <div>
+          <div class="fw-semibold">
+            ${escapeHtml(mode.label)}
+          </div>
+
+          <div class="small text-muted">
+            ${escapeHtml(mode.description)}
+          </div>
+        </div>
+
+      </div>
+    `);
+
+    // -------------------------------------------------------
+    // MANUAL INPUT PRESERVATION
+    // -------------------------------------------------------
+
+    const manualInputTotal = Number(preview.manualInputTotal) || 0;
+    const formulaConflictTotal = Number(preview.formulaConflictTotal) || 0;
+
+    const isFullCopy = cloneMode === "full";
+
+    const strategyHtml = isFullCopy
+      ? `
+    <div class="border rounded-3 p-3 mt-3">
+
+      <div class="fw-semibold mb-1">
+        Manual Input Protection
+      </div>
+
+      <div class="small text-muted mb-3">
+        ${
+          manualInputTotal > 0
+            ? `${manualInputTotal} potential manual input(s) detected across the destination tabs.`
+            : "No potential manual inputs were detected in the destination tabs."
+        }
+      </div>
+
+      <div class="form-check mb-3">
+        <input
+          class="form-check-input"
+          type="radio"
+          name="formulaCloneManualInputStrategy"
+          id="formulaClonePreserveInputs"
+          value="PRESERVE"
+          checked
+        >
+
+        <label
+          class="form-check-label"
+          for="formulaClonePreserveInputs"
+        >
+          <span class="fw-semibold">Preserve manual inputs</span>
+          <span class="d-block small text-muted">
+            Keep detected destination values while updating the template.
+          </span>
+        </label>
+      </div>
+
+      <div class="form-check">
+        <input
+          class="form-check-input"
+          type="radio"
+          name="formulaCloneManualInputStrategy"
+          id="formulaCloneOverrideInputs"
+          value="OVERRIDE"
+        >
+
+        <label
+          class="form-check-label"
+          for="formulaCloneOverrideInputs"
+        >
+          <span class="fw-semibold">Override manual inputs</span>
+          <span class="d-block small text-muted">
+            Replace destination values with the source template.
+          </span>
+        </label>
+      </div>
+
+      ${
+        formulaConflictTotal > 0
+          ? `
+            <div class="small text-muted border-top pt-2 mt-3">
+              <i class="fa fa-info-circle me-1"></i>
+              ${formulaConflictTotal} formula conflict(s) detected.
+              These follow the selected clone mode and are not protected
+              by the manual-input preservation setting.
+            </div>
+          `
+          : ""
+      }
+
+    </div>
+  `
+      : "";
+
+    $modal.find("#formulaCloneReviewChanges").append(strategyHtml);
+
+    // -------------------------------------------------------
+    // DESTINATION COUNT
+    // -------------------------------------------------------
+
+    $modal
+      .find("#formulaCloneReviewDestinationCount")
+      .text(`${destinations.length} Destinations`);
+
+    // -------------------------------------------------------
+    // DESTINATION LIST
+    // -------------------------------------------------------
+
+    if (!destinations.length) {
+      $modal.find("#formulaCloneReviewDestinations").html(`
+        <div class="text-center py-4">
+          <i class="fa fa-folder-open text-muted fa-2x mb-2"></i>
+          <div class="fw-semibold">No eligible destinations</div>
+          <div class="small text-muted">
+            No matching destination tabs were found for this configuration.
+          </div>
+        </div>
+      `);
+    } else {
+      const destinationHtml = destinations
+        .map((item, index) => {
+          const spreadsheetName = item.spreadsheetName || "Unnamed Spreadsheet";
+
+          const destinationSheet = item.sheetName || sheetName;
+
+          const managerId = item.managerId || "";
+
+          return `
+          <div class="d-flex align-items-start gap-3 py-3 ${
+            index < destinations.length - 1 ? "border-bottom" : ""
+          }">
+
+            <div
+              class="rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0"
+              style="width: 36px; height: 36px;"
+            >
+              <i class="fa fa-file-excel text-muted"></i>
+            </div>
+
+            <div class="min-w-0 flex-grow-1">
+
+              <div class="fw-semibold text-break">
+                ${escapeHtml(spreadsheetName)}
+              </div>
+
+              <div class="small text-muted">
+                Destination tab:
+                <strong>${escapeHtml(destinationSheet)}</strong>
+              </div>
+
+              ${
+                managerId
+                  ? `
+                    <div class="small text-muted">
+                      Manager ID: ${escapeHtml(managerId)}
+                    </div>
+                  `
+                  : ""
+              }
+
+            </div>
+
+            <span class="badge bg-light text-success flex-shrink-0">
+              Eligible
+            </span>
+
+          </div>
+        `;
+        })
+        .join("");
+
+      $modal.find("#formulaCloneReviewDestinations").html(destinationHtml);
+    }
+
+    $modal
+      .find("#formulaCloneReviewDestinations")
+      .find(".formula-clone-skipped")
+      .remove();
+
+    // -------------------------------------------------------
+    // SKIPPED DESTINATIONS
+    // -------------------------------------------------------
+
+    // Optional information, only displayed when supplied by backend.
+
+    if (skipped.length) {
+      const skippedHtml = `
+        <div class="formula-clone-skipped mt-3 pt-3 border-top">
+
+          <div class="small fw-semibold text-muted mb-2">
+            ${skipped.length} Skipped Destinations
+          </div>
+
+          <div class="small text-muted">
+            Some destinations were excluded from this operation.
+            They will not be modified.
+          </div>
+
+        </div>
+      `;
+
+      $modal.find("#formulaCloneReviewDestinations").append(skippedHtml);
+    }
+  }
+
+  function executeFormulaCloneRequest({
+    target,
+    sheetName,
+    cloneMode,
+    manualInputStrategy = "PRESERVE",
+  }) {
     try {
       const requestId = RequestManager.enqueue(
         "formula-clone",
@@ -2882,6 +3279,7 @@ const settingsConfigurationPage = (() => {
           target,
           sheetName,
           cloneMode,
+          manualInputStrategy,
         },
         `Formula Clone — ${sheetName}`,
       );
